@@ -6,14 +6,20 @@ import { SiteHeader } from "@/components/site-header";
 import { ThemeProvider } from "@/components/theme-provider";
 import "./globals.css";
 
+// Same stacks as the design (Inter, system-ui, sans-serif / 'JetBrains Mono', monospace),
+// so glyphs Inter's subset lacks, such as →, fall back to the same font.
 const inter = Inter({
   variable: "--font-sans",
   subsets: ["latin"],
+  fallback: ["system-ui", "sans-serif"],
+  adjustFontFallback: false,
 });
 
 const jetbrainsMono = JetBrains_Mono({
   variable: "--font-jetbrains-mono",
   subsets: ["latin"],
+  fallback: ["monospace"],
+  adjustFontFallback: false,
 });
 
 export const metadata: Metadata = {

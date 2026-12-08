@@ -1,10 +1,13 @@
 import { Suspense } from "react";
 import Image from "next/image";
 import Link from "next/link";
+import { connection } from "next/server";
 
+import { RemoteLogo } from "@/components/remote-logo";
 import { getCoinImageUrl } from "@/lib/coingecko";
 
 async function SolanaLogo() {
+  await connection();
   let src: string | null = null;
   try {
     src = await getCoinImageUrl("solana");
@@ -12,15 +15,7 @@ async function SolanaLogo() {
     console.error("Solana logo unavailable:", error);
   }
   if (!src) return null;
-  return (
-    <Image
-      src={src}
-      alt=""
-      width={18}
-      height={18}
-      className="block size-[18px] rounded-full"
-    />
-  );
+  return <RemoteLogo src={src} size={18} className="block size-[18px]" />;
 }
 
 export function SiteFooter() {

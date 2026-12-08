@@ -1,25 +1,43 @@
+import { Suspense } from "react";
 import Image from "next/image";
 import Link from "next/link";
+import { connection } from "next/server";
 
 import { LiveDot } from "@/components/live-dot";
 import { MainNav, VenuesLink } from "@/components/site-nav";
 import { ThemeToggle } from "@/components/theme-toggle";
+import { UpdatedAgo } from "@/components/updated-ago";
 import { Button } from "@/components/ui/button";
+import { getSolanaPerpTickers } from "@/lib/coingecko";
+import { formatInteger } from "@/lib/math";
+import { SOLANA_VENUES } from "@/lib/venues";
 
-/** Pre-formatted figures from src/lib/math.ts; null until the scanner has real data. */
-type DataSnapshot = { venuesLive: string; updatedAgo: string };
-
-function DataStatus({ snapshot }: { snapshot: DataSnapshot | null }) {
+/** Venue count and data age; dashes while loading or when CoinGecko is unavailable. */
+function DataStatus({ venuesLive, fetchedAt }: { venuesLive: number | null; fetchedAt: number | null }) {
+  const live = venuesLive !== null && fetchedAt !== null;
   return (
     <p className="flex items-center gap-2 text-[13px] text-muted-foreground max-sm:hidden">
-      <LiveDot live={snapshot !== null} />
+      <LiveDot live={live} />
       <span>
         <span className="sr-only">Data status: </span>
-        <b className="font-medium text-foreground">{snapshot?.venuesLive ?? "—"}</b> venues
-        live · updated {snapshot ? `${snapshot.updatedAgo} ago` : "—"}
+        <b className="font-medium text-foreground">{venuesLive === null ? "—" : formatInteger(venuesLive)}</b>{" "}
+        venues live · updated {fetchedAt === null ? "—" : <UpdatedAgo fetchedAt={fetchedAt} />}
       </span>
     </p>
   );
+}
+
+async function LiveDataStatus() {
+  await connection();
+  let status: { venuesLive: number; fetchedAt: number } | null = null;
+  try {
+    const { tickers, fetchedAt } = await getSolanaPerpTickers();
+    const venuesLive = SOLANA_VENUES.filter((v) => tickers.some((t) => t.venueId === v.id)).length;
+    status = { venuesLive, fetchedAt };
+  } catch {
+    // CoinGecko unavailable: keep the dashes.
+  }
+  return <DataStatus venuesLive={status?.venuesLive ?? null} fetchedAt={status?.fetchedAt ?? null} />;
 }
 
 export function SiteHeader() {
@@ -49,7 +67,9 @@ export function SiteHeader() {
         </Link>
         <MainNav />
         <div className="flex-1" />
-        <DataStatus snapshot={null} />
+        <Suspense fallback={<DataStatus venuesLive={null} fetchedAt={null} />}>
+          <LiveDataStatus />
+        </Suspense>
         <VenuesLink />
         <ThemeToggle />
         <Button className="max-sm:flex-none">

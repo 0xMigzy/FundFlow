@@ -3,40 +3,203 @@ import "server-only";
 import { cacheLife } from "next/cache";
 import { z } from "zod";
 
-const DEFAULT_BASE_URL = "https://pro-api.coingecko.com/api/v3";
+import { SOLANA_VENUE_IDS } from "@/lib/venues";
 
-const marketsSchema = z.array(z.object({ id: z.string(), image: z.url() }));
+const DEFAULT_BASE_URL = "https://pro-api.coingecko.com/api/v3";
+const PAGE_SIZE = 250;
 
 function client() {
-  const apiKey = process.env.COINGECKO_API_KEY;
-  if (!apiKey) return null;
   const baseUrl = process.env.COINGECKO_BASE_URL || DEFAULT_BASE_URL;
-  // Paid plans authenticate on pro-api.coingecko.com, the free Demo plan on api.coingecko.com.
-  const header = new URL(baseUrl).hostname.startsWith("pro-api.")
-    ? "x-cg-pro-api-key"
-    : "x-cg-demo-api-key";
-  return { baseUrl, headers: { [header]: apiKey } };
+  const apiKey = process.env.COINGECKO_API_KEY;
+  const host = new URL(baseUrl).hostname;
+  // The paid API (pro-api.) needs a key; the public API (api.) works with a Demo
+  // key or, rate-limited, without one.
+  if (!apiKey && host.startsWith("pro-api.")) return null;
+  const headers: Record<string, string> = {};
+  if (apiKey) headers[host.startsWith("pro-api.") ? "x-cg-pro-api-key" : "x-cg-demo-api-key"] = apiKey;
+  return { baseUrl, headers };
 }
 
-/**
- * Logo URL for a CoinGecko coin id (the `image` field of /coins/markets).
- * Returns null when no API key is configured; throws when the request fails so
- * a failure is not cached.
- */
-export async function getCoinImageUrl(coinId: string): Promise<string | null> {
+export class CoinGeckoUnavailableError extends Error {}
+
+async function get<T>(path: string, params: Record<string, string>, schema: z.ZodType<T>): Promise<T> {
+  const api = client();
+  if (!api) throw new CoinGeckoUnavailableError("CoinGecko API key is not configured");
+  const url = `${api.baseUrl}${path}?${new URLSearchParams(params)}`;
+  const res = await fetch(url, { headers: api.headers, signal: AbortSignal.timeout(10_000) });
+  if (!res.ok) throw new CoinGeckoUnavailableError(`CoinGecko ${path} returned ${res.status}`);
+  return schema.parse(await res.json());
+}
+
+// ---------------------------------------------------------------------------
+// Derivatives
+
+const tickerSchema = z.object({
+  symbol: z.string(),
+  index_id: z.string().nullable(),
+  coin_id: z.string().nullable(),
+  rwa_id: z.string().nullable().optional(),
+  exchange_id: z.string(),
+  contract_type: z.string(),
+  spread: z.number().nullable(),
+  funding_rate: z.number().nullable(),
+  open_interest: z.number().nullable(),
+  volume_24h: z.number().nullable(),
+  last_traded_at: z.number(),
+});
+
+export type PerpTicker = {
+  venueId: string;
+  symbol: string;
+  indexId: string | null;
+  coinId: string | null;
+  rwaId: string | null;
+  /** CoinGecko funding rate: percent per the venue's funding interval. */
+  fundingRatePercent: number;
+  /** Bid-ask spread in percent, when the venue reports it. */
+  spreadPercent: number | null;
+  openInterestUsd: number;
+  volume24hUsd: number;
+};
+
+/** Every perpetual on the Solana venues, straight from CoinGecko (no cache). */
+export async function fetchSolanaPerpTickers(): Promise<PerpTicker[]> {
+  const tickers: PerpTicker[] = [];
+  for (let page = 1; page <= 10; page++) {
+    const rows = await get(
+      "/derivatives",
+      {
+        exchange_ids: SOLANA_VENUE_IDS.join(","),
+        contract_type: "perpetual",
+        per_page: String(PAGE_SIZE),
+        page: String(page),
+      },
+      z.array(tickerSchema)
+    );
+    for (const t of rows) {
+      if (t.contract_type !== "perpetual" || t.funding_rate === null) continue;
+      tickers.push({
+        venueId: t.exchange_id,
+        symbol: t.symbol,
+        indexId: t.index_id,
+        coinId: t.coin_id,
+        rwaId: t.rwa_id ?? null,
+        fundingRatePercent: t.funding_rate,
+        spreadPercent: t.spread,
+        openInterestUsd: t.open_interest ?? 0,
+        volume24hUsd: t.volume_24h ?? 0,
+      });
+    }
+    if (rows.length < PAGE_SIZE) break;
+  }
+  return tickers;
+}
+
+/** Solana perp tickers, refreshed every 2 minutes. */
+export async function getSolanaPerpTickers(): Promise<{ tickers: PerpTicker[]; fetchedAt: number }> {
+  "use cache";
+  cacheLife({ stale: 60, revalidate: 120, expire: 3600 });
+  return { tickers: await fetchSolanaPerpTickers(), fetchedAt: Date.now() };
+}
+
+const exchangeSchema = z.object({ id: z.string(), name: z.string(), image: z.string().nullable() });
+
+/** Logo URL per derivatives exchange id. */
+export async function getExchangeLogos(): Promise<Record<string, string>> {
   "use cache";
   cacheLife("days");
+  const rows = await get("/derivatives/exchanges", { per_page: String(PAGE_SIZE) }, z.array(exchangeSchema));
+  return Object.fromEntries(rows.filter((r) => r.image).map((r) => [r.id, r.image as string]));
+}
 
-  const api = client();
-  if (!api) return null;
+// ---------------------------------------------------------------------------
+// Coins and real-world assets
 
-  const url = `${api.baseUrl}/coins/markets?vs_currency=usd&ids=${encodeURIComponent(coinId)}`;
-  const res = await fetch(url, {
-    headers: api.headers,
-    signal: AbortSignal.timeout(5000),
-  });
-  if (!res.ok) throw new Error(`CoinGecko /coins/markets returned ${res.status}`);
+const coinMarketSchema = z.object({ id: z.string(), symbol: z.string(), name: z.string(), image: z.string() });
 
-  const coin = marketsSchema.parse(await res.json()).find((c) => c.id === coinId);
-  return coin?.image ?? null;
+export type AssetInfo = { symbol: string; name: string; image: string };
+
+/** Symbol, name and logo per coin id. */
+export async function getCoins(ids: readonly string[]): Promise<Record<string, AssetInfo>> {
+  "use cache";
+  cacheLife("hours");
+  if (ids.length === 0) return {};
+  const rows = await get(
+    "/coins/markets",
+    { vs_currency: "usd", ids: [...ids].sort().join(","), per_page: String(PAGE_SIZE) },
+    z.array(coinMarketSchema)
+  );
+  return Object.fromEntries(
+    rows.map((r) => [r.id, { symbol: r.symbol.toUpperCase(), name: r.name, image: r.image }])
+  );
+}
+
+/** Ids of the largest coins (by market cap) in a CoinGecko category. */
+export async function getCategoryCoinIds(categoryId: string): Promise<string[]> {
+  "use cache";
+  cacheLife("days");
+  const rows = await get(
+    "/coins/markets",
+    { vs_currency: "usd", category: categoryId, order: "market_cap_desc", per_page: String(PAGE_SIZE) },
+    z.array(z.object({ id: z.string() }))
+  );
+  return rows.map((r) => r.id);
+}
+
+const rwaSchema = z.object({
+  id: z.string(),
+  symbol: z.string(),
+  name: z.string(),
+  asset_type: z.string(),
+  image: z.string().nullable(),
+});
+
+export type RwaInfo = AssetInfo & { assetType: string };
+
+/** Symbol, name, logo and asset type (stock, etf, commodity) per RWA id. */
+export async function getRwas(ids: readonly string[]): Promise<Record<string, RwaInfo>> {
+  "use cache";
+  cacheLife("days");
+  if (ids.length === 0) return {};
+  const rows = await get(
+    "/rwas/markets",
+    { ids: [...ids].sort().join(","), include_non_tokenized: "true", per_page: String(PAGE_SIZE) },
+    z.array(rwaSchema)
+  );
+  return Object.fromEntries(
+    rows
+      .filter((r) => r.image)
+      .map((r) => [
+        r.id,
+        { symbol: r.symbol.toUpperCase(), name: r.name, image: r.image as string, assetType: r.asset_type },
+      ])
+  );
+}
+
+const WRAPPED_SOL_MINT = "So11111111111111111111111111111111111111112";
+
+const coinListSchema = z.array(
+  z.object({ id: z.string(), platforms: z.record(z.string(), z.string().nullable()).optional() })
+);
+
+/** Solana token mint (what Jupiter swaps) per coin id, for every coin that has one. */
+export async function getSolanaMints(): Promise<Record<string, string>> {
+  "use cache";
+  cacheLife("days");
+  const coins = await get("/coins/list", { include_platform: "true" }, coinListSchema);
+  const mints: Record<string, string> = {};
+  for (const c of coins) {
+    const mint = c.platforms?.solana;
+    if (mint) mints[c.id] = mint;
+  }
+  // SOL itself is native; Jupiter trades it as wrapped SOL.
+  mints.solana = WRAPPED_SOL_MINT;
+  return mints;
+}
+
+/** Logo URL for a coin id, or null when CoinGecko isn't configured. Throws when the request fails. */
+export async function getCoinImageUrl(coinId: string): Promise<string | null> {
+  if (!client()) return null;
+  const coins = await getCoins([coinId]);
+  return coins[coinId]?.image ?? null;
 }

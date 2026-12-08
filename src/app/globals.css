@@ -4,6 +4,14 @@
 
 @custom-variant dark (&:is(.dark *));
 
+/* The design sets line-height 1.5 on all text; Tailwind's size utilities default tighter. */
+@theme {
+  --text-xs--line-height: 1.5;
+  --text-sm--line-height: 1.5;
+  --text-base--line-height: 1.5;
+  --text-lg--line-height: 1.5;
+}
+
 @theme inline {
   --color-background: var(--background);
   --color-foreground: var(--foreground);
@@ -72,6 +80,16 @@
     100% {
       transform: scale(2.8);
       opacity: 0;
+    }
+  }
+
+  --animate-skeleton: skeleton-shimmer 1.4s linear infinite;
+  @keyframes skeleton-shimmer {
+    from {
+      background-position: 200% 0;
+    }
+    to {
+      background-position: -200% 0;
     }
   }
 }
