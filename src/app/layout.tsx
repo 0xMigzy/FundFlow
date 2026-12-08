@@ -1,5 +1,9 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import { Inter, JetBrains_Mono } from "next/font/google";
+
+import { SiteFooter } from "@/components/site-footer";
+import { SiteHeader } from "@/components/site-header";
+import { ThemeProvider } from "@/components/theme-provider";
 import "./globals.css";
 
 const inter = Inter({
@@ -21,15 +25,42 @@ export const metadata: Metadata = {
     "Scan Solana perp venues for funding-rate hedges: spot-perp and perp-perp carry, ranked by net yield.",
 };
 
+export const viewport: Viewport = {
+  viewportFit: "cover",
+  themeColor: [
+    { media: "(prefers-color-scheme: light)", color: "#ffffff" },
+    { media: "(prefers-color-scheme: dark)", color: "#141922" },
+  ],
+};
+
 export default function RootLayout({
   children,
 }: Readonly<{ children: React.ReactNode }>) {
   return (
     <html
       lang="en"
-      className={`${inter.variable} ${jetbrainsMono.variable} h-full antialiased`}
+      suppressHydrationWarning
+      className={`${inter.variable} ${jetbrainsMono.variable} antialiased`}
     >
-      <body className="min-h-full flex flex-col">{children}</body>
+      <body className="min-h-dvh">
+        <ThemeProvider attribute="class" defaultTheme="system" enableSystem disableTransitionOnChange>
+          <a
+            href="#main"
+            className="absolute -top-12 left-4 z-50 rounded-md border border-input bg-card px-3.5 py-2.5 text-foreground focus:top-3"
+          >
+            Skip to content
+          </a>
+          <SiteHeader />
+          <main
+            id="main"
+            tabIndex={-1}
+            className="mx-auto flex max-w-[1328px] flex-col gap-6 px-6 pt-7 pb-10 outline-none max-sm:gap-5 max-sm:px-4 max-sm:pt-5 max-sm:pb-[calc(100px+env(safe-area-inset-bottom))]"
+          >
+            {children}
+            <SiteFooter />
+          </main>
+        </ThemeProvider>
+      </body>
     </html>
   );
 }
