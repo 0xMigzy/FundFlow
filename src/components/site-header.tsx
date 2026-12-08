@@ -7,8 +7,8 @@ import { LiveDot } from "@/components/live-dot";
 import { MainNav, VenuesLink } from "@/components/site-nav";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { UpdatedAgo } from "@/components/updated-ago";
-import { Button } from "@/components/ui/button";
-import { getSolanaPerpTickers } from "@/lib/coingecko";
+import { WalletButton, type WalletPrices } from "@/components/wallet/wallet-button";
+import { getSolanaPerpTickers, getUsdPrices } from "@/lib/coingecko";
 import { formatInteger } from "@/lib/math";
 import { SOLANA_VENUES } from "@/lib/venues";
 
@@ -38,6 +38,19 @@ async function LiveDataStatus() {
     // CoinGecko unavailable: keep the dashes.
   }
   return <DataStatus venuesLive={status?.venuesLive ?? null} fetchedAt={status?.fetchedAt ?? null} />;
+}
+
+/** The wallet button with SOL and USDC prices from CoinGecko, for valuing balances. */
+async function WalletWithPrices() {
+  await connection();
+  let prices: WalletPrices = null;
+  try {
+    const usd = await getUsdPrices(["solana", "usd-coin"]);
+    prices = { sol: usd.solana ?? null, usdc: usd["usd-coin"] ?? null };
+  } catch {
+    // CoinGecko unavailable: balances show without dollar values.
+  }
+  return <WalletButton prices={prices} />;
 }
 
 export function SiteHeader() {
@@ -72,11 +85,9 @@ export function SiteHeader() {
         </Suspense>
         <VenuesLink />
         <ThemeToggle />
-        <Button className="max-sm:flex-none">
-          <span>
-            Connect<span className="max-sm:sr-only"> wallet</span>
-          </span>
-        </Button>
+        <Suspense fallback={<WalletButton prices={null} />}>
+          <WalletWithPrices />
+        </Suspense>
       </div>
     </header>
   );

@@ -206,3 +206,16 @@ export async function getCoinImageUrl(coinId: string): Promise<string | null> {
   const coins = await getCoins([coinId]);
   return coins[coinId]?.image ?? null;
 }
+
+// ---------------------------------------------------------------------------
+// Prices
+
+const simplePriceSchema = z.record(z.string(), z.object({ usd: z.number().optional() }));
+
+/** USD price per coin id (missing ids left out), refreshed every 2 minutes. */
+export async function getUsdPrices(ids: readonly string[]): Promise<Record<string, number>> {
+  "use cache";
+  cacheLife({ stale: 60, revalidate: 120, expire: 3600 });
+  const rows = await get("/simple/price", { ids: [...ids].sort().join(","), vs_currencies: "usd" }, simplePriceSchema);
+  return Object.fromEntries(Object.entries(rows).flatMap(([id, p]) => (p.usd === undefined ? [] : [[id, p.usd]])));
+}

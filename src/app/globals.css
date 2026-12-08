@@ -293,6 +293,136 @@
   }
 }
 
+/*
+ * Wallet adapter's stock modal (WalletModalProvider), drawn with our tokens.
+ * Its own stylesheet isn't imported: it loads a Google font and fixed colours.
+ */
+.wallet-adapter-modal {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  overflow-y: auto;
+  opacity: 0;
+  transition: opacity 150ms linear;
+}
+.wallet-adapter-modal-fade-in {
+  opacity: 1;
+}
+.wallet-adapter-modal-overlay {
+  position: fixed;
+  inset: 0;
+  background: rgb(0 0 0 / 0.4);
+}
+.wallet-adapter-modal-container {
+  display: flex;
+  min-height: calc(100dvh - 6rem);
+  margin: 3rem 1rem;
+  align-items: center;
+  justify-content: center;
+}
+.wallet-adapter-modal-wrapper {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  max-width: 400px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--card);
+  color: var(--foreground);
+  box-shadow: var(--shadow-lg);
+  font-family: var(--font-sans);
+}
+.wallet-adapter-modal-title {
+  margin: 0;
+  padding: 24px 64px 12px 24px;
+  font-size: 18px;
+  line-height: 1.4;
+  font-weight: 600;
+}
+.wallet-adapter-modal-button-close {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  display: flex;
+  width: 44px;
+  height: 44px;
+  align-items: center;
+  justify-content: center;
+  border-radius: 8px;
+  color: var(--muted-foreground);
+}
+.wallet-adapter-modal-button-close:hover {
+  background: var(--muted);
+  color: var(--foreground);
+}
+.wallet-adapter-modal-button-close svg {
+  fill: currentColor;
+}
+.wallet-adapter-modal-list {
+  margin: 0;
+  padding: 0 12px 12px;
+  list-style: none;
+}
+.wallet-adapter-modal-wrapper .wallet-adapter-button {
+  display: flex;
+  width: 100%;
+  min-height: 48px;
+  align-items: center;
+  gap: 12px;
+  padding: 0 12px;
+  border-radius: 8px;
+  font-size: 15px;
+  font-weight: 500;
+  color: var(--foreground);
+  text-align: left;
+}
+.wallet-adapter-modal-wrapper .wallet-adapter-button:hover {
+  background: var(--muted);
+}
+.wallet-adapter-button-start-icon,
+.wallet-adapter-button-start-icon img {
+  display: flex;
+  width: 28px;
+  height: 28px;
+  border-radius: 6px;
+}
+.wallet-adapter-modal-list .wallet-adapter-button span {
+  margin-left: auto;
+  font-size: 13px;
+  color: var(--muted-foreground);
+}
+.wallet-adapter-modal-list-more {
+  display: flex;
+  min-height: 44px;
+  align-items: center;
+  gap: 8px;
+  align-self: flex-end;
+  margin: 0 12px 12px;
+  padding: 0 12px;
+  border-radius: 8px;
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--accent-foreground);
+}
+.wallet-adapter-modal-list-more svg {
+  fill: currentColor;
+}
+.wallet-adapter-modal-list-more-icon-rotate {
+  transform: rotate(180deg);
+}
+.wallet-adapter-modal-middle {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 0 24px 24px;
+  color: var(--muted-foreground);
+}
+.wallet-adapter-collapse {
+  width: 100%;
+}
+
 /* Design focus treatment: 2px solid ring with 2px offset. Unlayered so it beats outline-none. */
 :is(
     a[href],

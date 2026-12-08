@@ -156,6 +156,18 @@ const SOURCES = [
     refresh: "Hourly",
   },
   {
+    name: "CoinGecko API",
+    endpoint: "/simple/price",
+    use: "SOL and USDC prices, to value your wallet balance",
+    refresh: "Every 2 minutes",
+  },
+  {
+    name: "Solana RPC",
+    endpoint: "getBalance · getTokenAccountsByOwner",
+    use: "Your wallet's SOL and USDC balances, once connected (FundFlow only reads your public address)",
+    refresh: "Every minute while connected",
+  },
+  {
     name: "FundFlow snapshots",
     endpoint: "CoinGecko /derivatives, stored hourly",
     use: "GMTrade's funding history (it publishes none) and 24-hour changes",
@@ -203,7 +215,10 @@ export default function MethodologyPage() {
         <h2 id="method-sources" className={H2}>
           Where the data comes from
         </h2>
-        <p className={LEAD}>Market data is from the CoinGecko API, with fees and funding history from Jupiter and the venues.</p>
+        <p className={LEAD}>
+          Market data is from the CoinGecko API, with fees and funding history from Jupiter and the venues. Your balances
+          come from your wallet&apos;s public address.
+        </p>
         <div role="region" aria-labelledby="method-sources" tabIndex={0} className="relative overflow-x-auto">
           <table className="table-cards table-cards-flat w-full min-w-[640px] border-collapse text-sm">
             <thead>

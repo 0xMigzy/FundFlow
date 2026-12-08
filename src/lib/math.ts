@@ -145,6 +145,27 @@ export function secondsSince(thenMs: number, nowMs: number): number {
 }
 
 // ---------------------------------------------------------------------------
+// Wallet balances
+
+const LAMPORTS_PER_SOL = 1_000_000_000;
+
+export function lamportsToSol(lamports: number): number {
+  return lamports / LAMPORTS_PER_SOL;
+}
+
+/** Sums raw token amounts (integer strings, as the RPC returns them) exactly, then scales by decimals. */
+export function sumTokenUnits(rawAmounts: readonly string[], decimals: number): number {
+  const total = rawAmounts.reduce((sum, raw) => sum + BigInt(raw), BigInt(0));
+  const scale = BigInt(10) ** BigInt(decimals);
+  return Number(total / scale) + Number(total % scale) / Number(scale);
+}
+
+/** A token balance in dollars. */
+export function valueUsd(amount: number, priceUsd: number): number {
+  return amount * priceUsd;
+}
+
+// ---------------------------------------------------------------------------
 // Formatting
 
 const MINUS = "−";
@@ -196,6 +217,17 @@ export function formatDecimalDays(days: number, { short = false }: { short?: boo
   const value = days.toFixed(1);
   if (short) return `${value}d`;
   return `${value} ${value === "1.0" ? "day" : "days"}`;
+}
+
+/** Token balance with two to `maxDecimals` decimals: 1.23456 (4) → "1.2346", 40 (2) → "40.00". */
+export function formatTokenAmount(amount: number, maxDecimals: number): string {
+  return amount.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: maxDecimals });
+}
+
+/** Token balance for tight spaces: two decimals, then compact from 10,000 (12,345.6 → "12.3k", 9,000,003 → "9M"). */
+export function formatTokenAmountShort(amount: number): string {
+  if (amount < 10_000) return formatTokenAmount(amount, 2);
+  return amount.toLocaleString("en-US", { notation: "compact", maximumFractionDigits: 1 }).replace("K", "k");
 }
 
 /** 43 → "43.0 bps"; from 100 up, whole bps: 1834.2 → "1,834 bps". */

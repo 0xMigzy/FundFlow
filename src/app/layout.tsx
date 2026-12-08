@@ -4,7 +4,9 @@ import { Inter, JetBrains_Mono } from "next/font/google";
 import { SiteFooter } from "@/components/site-footer";
 import { SiteHeader } from "@/components/site-header";
 import { ThemeProvider } from "@/components/theme-provider";
+import { Toaster } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
+import { WalletProviders } from "@/components/wallet/wallet-providers";
 import "./globals.css";
 
 // Same stacks as the design (Inter, system-ui, sans-serif / 'JetBrains Mono', monospace),
@@ -52,21 +54,24 @@ export default function RootLayout({
       <body className="min-h-dvh">
         <ThemeProvider attribute="class" defaultTheme="system" enableSystem disableTransitionOnChange>
           <TooltipProvider>
-          <a
-            href="#main"
-            className="absolute -top-12 left-4 z-50 rounded-md border border-input bg-card px-3.5 py-2.5 text-foreground focus:top-3"
-          >
-            Skip to content
-          </a>
-          <SiteHeader />
-          <main
-            id="main"
-            tabIndex={-1}
-            className="mx-auto flex max-w-[1328px] flex-col gap-6 px-6 pt-7 pb-10 outline-none max-sm:gap-5 max-sm:px-4 max-sm:pt-5 max-sm:pb-[calc(100px+env(safe-area-inset-bottom))]"
-          >
-            {children}
-            <SiteFooter />
-          </main>
+            <WalletProviders>
+              <a
+                href="#main"
+                className="absolute -top-12 left-4 z-50 rounded-md border border-input bg-card px-3.5 py-2.5 text-foreground focus:top-3"
+              >
+                Skip to content
+              </a>
+              <SiteHeader />
+              <main
+                id="main"
+                tabIndex={-1}
+                className="mx-auto flex max-w-[1328px] flex-col gap-6 px-6 pt-7 pb-10 outline-none max-sm:gap-5 max-sm:px-4 max-sm:pt-5 max-sm:pb-[calc(100px+env(safe-area-inset-bottom))]"
+              >
+                {children}
+                <SiteFooter />
+              </main>
+              <Toaster />
+            </WalletProviders>
           </TooltipProvider>
         </ThemeProvider>
       </body>

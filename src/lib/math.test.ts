@@ -12,6 +12,11 @@ import {
   formatInteger,
   formatPercent,
   formatPoints,
+  formatTokenAmount,
+  formatTokenAmountShort,
+  lamportsToSol,
+  sumTokenUnits,
+  valueUsd,
   formatUsd,
   fundingAprFromHourlyRate,
   fundingFlipped,
@@ -212,5 +217,32 @@ describe("formatting", () => {
     expect(formatDecimalDays(2.986)).toBe("3.0 days");
     expect(formatDecimalDays(1.02)).toBe("1.0 day");
     expect(formatDecimalDays(2.986, { short: true })).toBe("3.0d");
+  });
+});
+
+describe("wallet balances", () => {
+  it("converts lamports and token units without float drift", () => {
+    expect(lamportsToSol(1_250_000_000)).toBe(1.25);
+    // Two USDC accounts: 40 and 0.5 USDC (6 decimals).
+    expect(sumTokenUnits(["40000000", "500000"], 6)).toBe(40.5);
+    expect(sumTokenUnits([], 6)).toBe(0);
+  });
+
+  it("values a balance in dollars", () => {
+    expect(valueUsd(1.25, 150)).toBe(187.5);
+  });
+
+  it("formats token amounts with at least two decimals", () => {
+    expect(formatTokenAmount(1.23456789, 4)).toBe("1.2346");
+    expect(formatTokenAmount(40, 2)).toBe("40.00");
+    expect(formatTokenAmount(1234.5, 2)).toBe("1,234.50");
+    expect(formatTokenAmount(0, 4)).toBe("0.00");
+  });
+
+  it("shortens token amounts for the header", () => {
+    expect(formatTokenAmountShort(1.23456)).toBe("1.23");
+    expect(formatTokenAmountShort(9_999.99)).toBe("9,999.99");
+    expect(formatTokenAmountShort(12_345.6)).toBe("12.3k");
+    expect(formatTokenAmountShort(9_000_003.43)).toBe("9M");
   });
 });

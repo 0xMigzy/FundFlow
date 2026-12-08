@@ -8,6 +8,8 @@ Work in progress — built from 1 December 2026 for the Superteam Long Tail hack
 
 Copy `.env.example` to `.env.local` and fill it in. Market data comes from the CoinGecko API (`COINGECKO_API_KEY`), spot prices from Jupiter (`JUPITER_API_KEY`; optional, without it quotes are rate-limited), and funding history lives in Turso (`TURSO_DATABASE_URL`, `TURSO_AUTH_TOKEN`).
 
+Wallets connect through Solana's wallet adapter (Wallet Standard; Mobile Wallet Adapter on Android). The browser's Solana connection talks only to `/api/rpc`, which forwards a fixed list of JSON-RPC methods (balances, history, sending and simulating signed transactions) to `SOLANA_RPC_URL`, rate-limited per IP in Turso. The RPC URL stays on the server.
+
 ### Funding history
 
 Point an external cron at the snapshot route once an hour (`.github/workflows/snapshot.yml` does this):
