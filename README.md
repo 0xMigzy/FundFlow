@@ -10,10 +10,16 @@ Copy `.env.example` to `.env.local` and fill it in. Market data comes from the C
 
 ### Funding history
 
-"Biggest moves today" compares funding rates with a snapshot from 24 hours earlier. Point an external cron at the snapshot route once an hour:
+Point an external cron at the snapshot route once an hour (`.github/workflows/snapshot.yml` does this):
 
 ```sh
-curl -H "Authorization: Bearer $CRON_SECRET" https://<your-deployment>/api/cron/snapshot
+curl --max-time 280 -H "Authorization: Bearer $CRON_SECRET" https://<your-deployment>/api/cron/snapshot
 ```
 
-The route creates its table on first run and keeps eight days of hourly snapshots.
+Each run:
+
+- stores every Solana perp's funding rate (for "Biggest moves today" and the "Funding flipped" flag);
+- tops up the last 7 days of hourly funding per market for risk grades, from the Phoenix, Pacifica and BULK APIs, and from the hourly CoinGecko rate for GMTrade, which publishes no history. A fresh database fills over a few runs; until a market has 7 days it shows "Building history";
+- after answering, quotes a batch of spot legs on Jupiter. Spot + perp fees use the stored quotes.
+
+The route creates its tables on first run and keeps eight days of data.

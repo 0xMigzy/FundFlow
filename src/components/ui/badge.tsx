@@ -20,6 +20,9 @@ const badgeVariants = cva(
         link: "text-primary underline-offset-4 hover:underline",
         positive: "bg-positive-bg text-positive",
         warning: "bg-warning-bg text-warning",
+        "grade-a": "bg-grade-a-bg text-grade-a",
+        "grade-b": "bg-grade-b-bg text-grade-b",
+        "grade-c": "bg-grade-c-bg text-grade-c",
       },
     },
     defaultVariants: {

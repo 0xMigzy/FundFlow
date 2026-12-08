@@ -5,7 +5,10 @@ import {
   breakEvenDays,
   dailyFundingUsd,
   formatAge,
+  formatBps,
+  formatCompactUsd,
   formatDays,
+  formatDecimalDays,
   formatInteger,
   formatPercent,
   formatPoints,
@@ -15,8 +18,12 @@ import {
   fundingOverDaysUsd,
   hourlyRateFromPercent,
   mean,
+  positiveShare,
+  standardDeviation,
   netApr,
   netExposureUsd,
+  priceDifference,
+  spotPerpFeesBps,
   roundTripCostUsd,
   secondsSince,
   shareOfMax,
@@ -61,6 +68,19 @@ describe("rates", () => {
   it("averages values and returns null for none", () => {
     expect(mean([0.1, 0.2, 0.6])).toBeCloseTo(0.3, 12);
     expect(mean([])).toBeNull();
+  });
+
+  it("measures the share of strictly positive values; zero is not positive", () => {
+    expect(positiveShare([0.1, -0.2, 0, 0.3])).toBe(0.5);
+    expect(positiveShare([0, 0, 0])).toBe(0);
+    expect(positiveShare([])).toBeNull();
+  });
+
+  it("computes the population standard deviation", () => {
+    // Mean 5, squared deviations 9,1,1,1,0,0,4,16 → variance 4.
+    expect(standardDeviation([2, 4, 4, 4, 5, 5, 7, 9])).toBe(2);
+    expect(standardDeviation([3, 3, 3])).toBe(0);
+    expect(standardDeviation([])).toBeNull();
   });
 });
 
@@ -124,6 +144,20 @@ describe("money", () => {
     expect(shareOfMax(0.1, 0)).toBe(0);
   });
 
+  it("measures the price gap between two legs relative to the long leg", () => {
+    expect(priceDifference(60.06, 60)).toBeCloseTo(0.001, 12);
+    expect(priceDifference(59.94, 60)).toBeCloseTo(-0.001, 12);
+  });
+
+  it("adds hedge costs in basis points: perp taker both ways, perp spread, spot round trip", () => {
+    // 3.5 × 2 = 7 bps + 0.05% spread = 5 bps + 18.5 bps spot = 30.5 bps.
+    expect(spotPerpFeesBps({ perpTakerFeeBps: 3.5, perpSpreadPercent: 0.05, spotCostBps: 18.5 })).toBeCloseTo(30.5, 12);
+    // Same as the dollar formula on $1,000 (design: 43 bps on $1,000 = $4.30).
+    expect(
+      spotPerpFeesUsd({ amountUsd: 1000, perpTakerFeeBps: 3.5, perpSpreadPercent: 0.05, spotRoundTripUsd: 1.85 })
+    ).toBeCloseTo(bpsOfUsd(1000, spotPerpFeesBps({ perpTakerFeeBps: 3.5, perpSpreadPercent: 0.05, spotCostBps: 18.5 })), 12);
+  });
+
   it("counts whole seconds since a timestamp and never goes negative", () => {
     expect(secondsSince(1_000, 13_999)).toBe(12);
     expect(secondsSince(5_000, 1_000)).toBe(0);
@@ -164,5 +198,19 @@ describe("formatting", () => {
     expect(formatAge(12)).toBe("12s");
     expect(formatAge(185)).toBe("3m");
     expect(formatAge(7300)).toBe("2h");
+  });
+
+  it("formats table figures: compact dollars, bps and days with one decimal", () => {
+    expect(formatCompactUsd(950)).toBe("$950");
+    expect(formatCompactUsd(18_000)).toBe("$18k");
+    expect(formatCompactUsd(250_400)).toBe("$250k");
+    expect(formatCompactUsd(2_540_000)).toBe("$2.5M");
+    expect(formatCompactUsd(1_230_000_000)).toBe("$1.2B");
+    expect(formatBps(43)).toBe("43.0 bps");
+    expect(formatBps(25.46)).toBe("25.5 bps");
+    expect(formatBps(1834.24)).toBe("1,834 bps");
+    expect(formatDecimalDays(2.986)).toBe("3.0 days");
+    expect(formatDecimalDays(1.02)).toBe("1.0 day");
+    expect(formatDecimalDays(2.986, { short: true })).toBe("3.0d");
   });
 });

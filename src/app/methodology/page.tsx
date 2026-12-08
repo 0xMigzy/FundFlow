@@ -1,9 +1,346 @@
 import type { Metadata } from "next";
 
 import { PageHeading } from "@/components/page-heading";
+import {
+  BREAK_EVEN_MAX_DAYS,
+  GRADE_LABEL,
+  LIQUIDITY_MAX_SPREAD_PERCENT,
+  LIQUIDITY_MIN_OPEN_INTEREST_USD,
+  LIQUIDITY_MIN_VOLUME_24H_USD,
+  STEADY_HISTORY_HOURS,
+  STEADY_MAX_APR_STDDEV,
+  STEADY_MIN_POSITIVE_SHARE,
+} from "@/lib/grades";
+import { HISTORY_HOURS, HISTORY_MIN_HOURS } from "@/lib/history";
+import {
+  bpsOfUsd,
+  breakEvenDays,
+  dailyFundingUsd,
+  formatCompactUsd,
+  formatDays,
+  formatDecimalDays,
+  formatInteger,
+  formatPercent,
+  formatUsd,
+  fundingAprFromHourlyRate,
+  fundingOverDaysUsd,
+  netApr,
+  priceDifference,
+  spreadApr,
+  spreadPerDayUsd,
+} from "@/lib/math";
+import { HOLD_DAYS, PERP_PERP_SIZE_USD, SOLANA_VENUES, SPOT_PERP_SIZE_USD } from "@/lib/venues";
 
 export const metadata: Metadata = { title: "Data & methodology" };
 
+const CARD = "rounded-[14px] border bg-card p-6 shadow-sm max-sm:p-5";
+const H2 = "mb-1 text-lg font-semibold";
+const LEAD = "mb-4 text-sm text-muted-foreground";
+
+// Worked examples: round, hypothetical inputs (not market data), run through the same math as the app.
+const EXAMPLE = {
+  hourlyRate: 0.00006,
+  feesBps: 43,
+  shortApr: 0.438,
+  longApr: 0.092,
+  shortPrice: 100.1,
+  longPrice: 100,
+};
+
+function workedExamples() {
+  const { hourlyRate, feesBps, shortApr, longApr, shortPrice, longPrice } = EXAMPLE;
+  const amount = SPOT_PERP_SIZE_USD;
+  const daily = dailyFundingUsd(amount, hourlyRate);
+  const fees = bpsOfUsd(amount, feesBps);
+  const days = breakEvenDays(fees, daily) ?? 0;
+  const week = fundingOverDaysUsd(amount, hourlyRate, HOLD_DAYS);
+  const spread = spreadApr(shortApr, longApr);
+  const rate = formatPercent(hourlyRate, { decimals: 4 });
+  const hold = formatInteger(HOLD_DAYS);
+  return [
+    {
+      term: "Funding APR",
+      formula: "hourly rate × 24 × 365",
+      plain: "The hourly funding rate shown as a yearly figure.",
+      example: `${rate} × 24 × 365 ≈ ${formatPercent(fundingAprFromHourlyRate(hourlyRate))} a year`,
+    },
+    {
+      term: "You earn per day",
+      formula: "amount × hourly rate × 24",
+      plain: "Funding paid to your short in one day.",
+      example: `${formatUsd(amount)} × ${rate} × 24 ≈ ${formatUsd(daily)}`,
+    },
+    {
+      term: "Fees",
+      formula: "perp taker fee × 2 + perp spread + Jupiter round trip",
+      plain:
+        "Everything it costs to get in and out, in basis points: the venue's taker fee to open and close, its bid-ask spread, and what a Jupiter buy and sell of the coin loses.",
+      example: `${formatInteger(feesBps)} bps on ${formatUsd(amount)} = ${formatUsd(fees)}`,
+    },
+    {
+      term: "Break-even",
+      formula: "fees ÷ earnings per day",
+      plain: "How long until funding has paid back your fees.",
+      example: `${formatUsd(fees)} ÷ ${formatUsd(daily)} ≈ ${formatDecimalDays(days)}`,
+    },
+    {
+      term: "Net APR",
+      formula: `(${hold} days of earnings − fees) ÷ amount × 365 ÷ ${hold}`,
+      plain: `What you keep over a ${hold}-day hold, as a yearly figure.`,
+      example: `(${formatUsd(week)} − ${formatUsd(fees)}) ÷ ${formatUsd(amount)} × 365 ÷ ${hold} ≈ ${formatPercent(
+        netApr({ amountUsd: amount, hourlyRate, feesUsd: fees, holdDays: HOLD_DAYS })
+      )}`,
+    },
+    {
+      term: "Spread (Perp + perp)",
+      formula: "short venue rate − long venue rate",
+      plain: "The gap between what two venues pay for the same coin.",
+      example: `${formatPercent(shortApr)} − ${formatPercent(longApr)} = ${formatPercent(spread)} a year`,
+    },
+    {
+      term: "Spread per day",
+      formula: "size × spread APR ÷ 365",
+      plain: "What the spread pays each day on each side.",
+      example: `${formatUsd(PERP_PERP_SIZE_USD)} × ${formatPercent(spread)} ÷ 365 ≈ ${formatUsd(
+        spreadPerDayUsd(PERP_PERP_SIZE_USD, spread)
+      )}`,
+    },
+    {
+      term: "Price difference",
+      formula: "(short venue price − long venue price) ÷ long venue price",
+      plain: "How far apart the two perps trade. It closes by the time you exit, for better or worse.",
+      example: `(${formatUsd(shortPrice)} − ${formatUsd(longPrice)}) ÷ ${formatUsd(longPrice)} = ${formatPercent(
+        priceDifference(shortPrice, longPrice),
+        { signed: true, decimals: 2 }
+      )}`,
+    },
+  ];
+}
+
+const venueCount = formatInteger(SOLANA_VENUES.length);
+const SOURCES = [
+  {
+    name: "CoinGecko API",
+    endpoint: "/derivatives",
+    use: `Funding rates, prices, open interest, 24h volume and spread for every perp on the ${venueCount} Solana venues`,
+    refresh: "Every 2 minutes",
+  },
+  {
+    name: "CoinGecko API",
+    endpoint: "/derivatives/exchanges",
+    use: "Venue names and logos",
+    refresh: "Daily",
+  },
+  {
+    name: "CoinGecko API",
+    endpoint: "/coins/markets · /rwas/markets",
+    use: "Coin and stock names, logos and categories (Meme, DeFi, AI…)",
+    refresh: "Hourly to daily",
+  },
+  {
+    name: "CoinGecko API",
+    endpoint: "/coins/list",
+    use: "Each coin's Solana token, for the spot side",
+    refresh: "Daily",
+  },
+  {
+    name: "Jupiter",
+    endpoint: "Swap API /order",
+    use: `What buying ${formatUsd(SPOT_PERP_SIZE_USD)} of the coin and selling it straight back would lose`,
+    refresh: "Hourly, a batch of coins at a time",
+  },
+  {
+    name: "Venue APIs",
+    endpoint: "Phoenix · Pacifica · BULK",
+    use: `Hourly funding for the last ${formatInteger(HISTORY_HOURS / 24)} days, for risk grades`,
+    refresh: "Hourly",
+  },
+  {
+    name: "FundFlow snapshots",
+    endpoint: "CoinGecko /derivatives, stored hourly",
+    use: "GMTrade's funding history (it publishes none) and 24-hour changes",
+    refresh: "Hourly",
+  },
+];
+
+const historyDays = formatInteger(STEADY_HISTORY_HOURS / 24);
+const CHECKS = [
+  {
+    name: "Steady funding",
+    text: `shorts were paid in at least ${formatPercent(STEADY_MIN_POSITIVE_SHARE, { decimals: 0 })} of the last ${historyDays} days' hours, and the rate swung by under ${formatPercent(STEADY_MAX_APR_STDDEV, { decimals: 0 })} APR (standard deviation), so today's rate isn't a one-off spike.`,
+  },
+  {
+    name: "Liquidity",
+    text: `at least ${formatCompactUsd(LIQUIDITY_MIN_OPEN_INTEREST_USD)} open interest and ${formatCompactUsd(LIQUIDITY_MIN_VOLUME_24H_USD)} of 24h volume, and a bid-ask spread under ${formatPercent(LIQUIDITY_MAX_SPREAD_PERCENT / 100, { decimals: 2 })} where CoinGecko reports one.`,
+  },
+  { name: "Quick break-even", text: `fees are earned back within ${formatDays(BREAK_EVEN_MAX_DAYS)}.` },
+  {
+    name: "No warning flags",
+    text: "no borrow fee on top of funding, and no closed market (tokenised stocks outside US trading hours).",
+  },
+];
+
+const GRADES = [
+  { grade: "A", rule: "passes all four", className: "bg-grade-a-bg text-grade-a" },
+  { grade: "B", rule: "one issue", className: "bg-grade-b-bg text-grade-b" },
+  { grade: "C", rule: "two or more", className: "bg-grade-c-bg text-grade-c" },
+] as const;
+
 export default function MethodologyPage() {
-  return <PageHeading>Data &amp; methodology</PageHeading>;
+  const formulas = workedExamples();
+  return (
+    <section aria-labelledby="method-title" className="flex max-w-[920px] flex-col gap-5">
+      <div>
+        <div className="mb-1.5">
+          <PageHeading id="method-title">Data &amp; methodology</PageHeading>
+        </div>
+        <p className="text-muted-foreground">
+          Where every number in FundFlow comes from, how it is worked out, and what it can&apos;t tell you.
+        </p>
+      </div>
+
+      <section aria-labelledby="method-sources" className={CARD}>
+        <h2 id="method-sources" className={H2}>
+          Where the data comes from
+        </h2>
+        <p className={LEAD}>Market data is from the CoinGecko API, with fees and funding history from Jupiter and the venues.</p>
+        <div role="region" aria-labelledby="method-sources" tabIndex={0} className="relative overflow-x-auto">
+          <table className="table-cards table-cards-flat w-full min-w-[640px] border-collapse text-sm">
+            <thead>
+              <tr className="border-b text-left">
+                <th scope="col" className="py-2.5 pr-2 font-medium whitespace-nowrap">
+                  Source
+                </th>
+                <th scope="col" className="px-2 py-2.5 font-medium whitespace-nowrap">
+                  What we use it for
+                </th>
+                <th scope="col" className="py-2.5 pl-2 text-right font-medium whitespace-nowrap">
+                  Refreshed
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {SOURCES.map((s) => (
+                <tr key={s.endpoint} className="border-t">
+                  <td className="row-full py-3 pr-2 align-top">
+                    <div className="font-medium">{s.name}</div>
+                    <div className="font-mono text-xs text-muted-foreground">{s.endpoint}</div>
+                  </td>
+                  <td data-label="What we use it for" className="row-full px-2 py-3 align-top text-muted-foreground">
+                    {s.use}
+                  </td>
+                  <td data-label="Refreshed" className="row-full py-3 pl-2 text-right align-top whitespace-nowrap">
+                    {s.refresh}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section aria-labelledby="method-math" className={CARD}>
+        <h2 id="method-math" className={H2}>
+          How the numbers are worked out
+        </h2>
+        <p className={LEAD}>
+          Each example uses round, hypothetical numbers: {formatUsd(SPOT_PERP_SIZE_USD)} per side and funding of{" "}
+          {formatPercent(EXAMPLE.hourlyRate, { decimals: 4 })} an hour.
+        </p>
+        <dl className="grid grid-cols-[repeat(auto-fit,minmax(min(380px,100%),1fr))] gap-3">
+          {formulas.map((f) => (
+            <div key={f.term} className="flex flex-col gap-1.5 rounded-[10px] border px-4 py-3.5">
+              <dt className="font-semibold">{f.term}</dt>
+              <dd className="rounded-lg bg-muted px-2.5 py-2 font-mono text-[13px]">{f.formula}</dd>
+              <dd className="text-sm text-muted-foreground">{f.plain}</dd>
+              <dd className="text-[13px]">
+                <span className="text-muted-foreground">Example: </span>
+                {f.example}
+              </dd>
+            </div>
+          ))}
+        </dl>
+      </section>
+
+      <section aria-labelledby="method-grades" className={CARD}>
+        <h2 id="method-grades" className={H2}>
+          Risk grades
+        </h2>
+        <p className={LEAD}>Every hedge gets four checks. The grade is how many it passes.</p>
+        <ul className="mb-4 flex list-disc flex-col gap-1.5 pl-5">
+          {CHECKS.map((c) => (
+            <li key={c.name}>
+              <b className="font-semibold">{c.name}:</b> {c.text}
+            </li>
+          ))}
+        </ul>
+        <div className="mb-4 flex flex-wrap gap-2.5">
+          {GRADES.map((g) => (
+            <span key={g.grade} className={`rounded-lg px-2.5 py-1 text-[13px] font-medium ${g.className}`}>
+              {g.grade} · {GRADE_LABEL[g.grade]}: {g.rule}
+            </span>
+          ))}
+        </div>
+        <p className="text-sm text-muted-foreground">
+          <b className="font-semibold text-foreground">Building history.</b> A market needs at least{" "}
+          {formatInteger(HISTORY_MIN_HOURS)} of the last {formatInteger(HISTORY_HOURS)} hourly rates before it gets a
+          grade; nothing is filled in or estimated. Phoenix, Pacifica and BULK publish their funding history. GMTrade
+          doesn&apos;t, so FundFlow records its rate every hour and grades its markets once {historyDays} days are
+          stored.
+        </p>
+      </section>
+
+      <div className="grid grid-cols-[repeat(auto-fit,minmax(min(380px,100%),1fr))] gap-4">
+        <section aria-labelledby="method-limits" className={CARD}>
+          <h2 id="method-limits" className={H2}>
+            Risks and limits
+          </h2>
+          <ul className="mt-2 flex list-disc flex-col gap-2 pl-5 text-sm text-muted-foreground">
+            <li>
+              <b className="font-semibold text-foreground">Funding can flip.</b> If shorts start paying longs, the hedge
+              loses money until you close it.
+            </li>
+            <li>
+              <b className="font-semibold text-foreground">Liquidation risk.</b> The perp side uses margin. A sharp
+              price rise can liquidate it unless you rebalance.
+            </li>
+            <li>
+              <b className="font-semibold text-foreground">Rates are estimates.</b> APRs are based on past rates and are
+              not a promise of future returns.
+            </li>
+            <li>
+              <b className="font-semibold text-foreground">Borrow fees.</b> GMTrade charges a borrow fee that CoinGecko
+              doesn&apos;t report. FundFlow flags those hedges instead of guessing the fee.
+            </li>
+            <li>
+              <b className="font-semibold text-foreground">Venue risk.</b> Each venue can pause, change fees or go down.
+            </li>
+          </ul>
+        </section>
+        <section aria-labelledby="method-safety" className={CARD}>
+          <h2 id="method-safety" className={H2}>
+            Your safety
+          </h2>
+          <ul className="mt-2 flex list-disc flex-col gap-2 pl-5 text-sm text-muted-foreground">
+            <li>
+              <b className="font-semibold text-foreground">You approve every trade</b> in your own wallet.
+            </li>
+            <li>
+              <b className="font-semibold text-foreground">FundFlow can never withdraw.</b> Money only leaves through
+              the venue&apos;s own site.
+            </li>
+            <li>
+              <b className="font-semibold text-foreground">No keys stored.</b> FundFlow never sees your seed phrase or
+              private keys.
+            </li>
+            <li>
+              <b className="font-semibold text-foreground">Not financial advice.</b> FundFlow shows data and tools; the
+              decisions are yours.
+            </li>
+          </ul>
+        </section>
+      </div>
+      <p className="text-[13px] text-muted-foreground">Methodology v1 · worked examples use round, hypothetical numbers.</p>
+    </section>
+  );
 }

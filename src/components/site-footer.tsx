@@ -36,7 +36,7 @@ export function SiteFooter() {
           href="https://www.coingecko.com/en/api?utm_source=fundflow&utm_medium=referral"
           target="_blank"
           rel="noopener noreferrer"
-          className="inline-flex items-center gap-1.5 underline hover:text-accent-foreground"
+          className="inline-flex items-center gap-1.5 underline hover:text-accent-foreground max-sm:min-h-11"
         >
           Data by
           <Image

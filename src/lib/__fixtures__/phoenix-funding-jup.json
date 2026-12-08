@@ -1,0 +1,26 @@
+{
+  "marketId": 3138,
+  "symbol": "JUP",
+  "rates": [
+    {
+      "timestamp": 1796162400,
+      "fundingRatePercentage": "-0.002888"
+    },
+    {
+      "timestamp": 1796166001,
+      "fundingRatePercentage": "-0.003346"
+    },
+    {
+      "timestamp": 1796169600,
+      "fundingRatePercentage": "-0.004188"
+    },
+    {
+      "timestamp": 1796760000,
+      "fundingRatePercentage": "-0.008495"
+    },
+    {
+      "timestamp": 1796763600,
+      "fundingRatePercentage": "-0.010028"
+    }
+  ]
+}

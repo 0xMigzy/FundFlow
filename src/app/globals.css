@@ -226,6 +226,73 @@
   }
 }
 
+/*
+ * Simple-view scanner tables become cards on phones (design .ff-cards):
+ * header hidden, each row a two-column grid, cells labelled by data-label.
+ * .row-full spans both columns; .row-action stacks the trade links full width.
+ */
+@media (max-width: 639px) {
+  .table-cards {
+    display: block;
+    min-width: 0 !important;
+  }
+  .table-cards thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+  }
+  .table-cards tbody {
+    display: block;
+  }
+  .table-cards tr {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px 16px;
+    padding: 16px;
+  }
+  .table-cards tbody tr:first-child {
+    border-top: 0;
+  }
+  .table-cards td {
+    display: block;
+    padding: 0;
+    text-align: left;
+    white-space: normal;
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  .table-cards td[data-label]::before {
+    content: attr(data-label);
+    display: block;
+    margin-bottom: 2px;
+    font-size: 12px;
+    font-weight: 400;
+    color: var(--muted-foreground);
+  }
+  .table-cards .row-full {
+    grid-column: 1 / -1;
+  }
+  .table-cards .row-action {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .table-cards .row-action > div {
+    align-items: stretch;
+  }
+  .table-cards .row-action a {
+    justify-content: center;
+    margin-left: 0;
+    font-size: 14px;
+  }
+  /* Inside a padded card: rows span the card edge to edge. */
+  .table-cards-flat tr {
+    padding: 14px 0;
+  }
+}
+
 /* Design focus treatment: 2px solid ring with 2px offset. Unlayered so it beats outline-none. */
 :is(
     a[href],

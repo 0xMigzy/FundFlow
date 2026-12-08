@@ -4,6 +4,7 @@ import type { AssetInfo, PerpTicker, RwaInfo } from "@/lib/coingecko";
 import { isUsStockMarketOpen } from "@/lib/market-hours";
 import {
   aprChangePoints,
+  bpsOfUsd,
   breakEvenDays,
   dailyFundingUsd,
   fundingAprFromHourlyRate,
@@ -13,17 +14,14 @@ import {
   mean,
   netApr,
   netExposureUsd,
-  roundTripCostUsd,
   shareOfMax,
-  spotPerpFeesUsd,
   spreadApr,
   spreadPerDayUsd,
 } from "@/lib/math";
+import { LIQUIDITY_MIN_OPEN_INTEREST_USD, LIQUIDITY_MIN_VOLUME_24H_USD } from "@/lib/grades";
 import { snapshotKey } from "@/lib/snapshot-store";
 import {
   HOLD_DAYS,
-  MIN_OPEN_INTEREST_USD,
-  MIN_VOLUME_24H_USD,
   PERP_PERP_SIZE_USD,
   SOLANA_VENUES,
   SPOT_PERP_SIZE_USD,
@@ -51,7 +49,10 @@ export type Market = {
   hourlyRate: number;
   apr: number;
   spreadPercent: number | null;
-  /** Deep enough (open interest and 24h volume) to be suggested. */
+  openInterestUsd: number;
+  volume24hUsd: number;
+  priceUsd: number | null;
+  /** Deep enough (the liquidity check's open interest and 24h volume minimums) to be suggested. */
   eligible: boolean;
 };
 
@@ -82,7 +83,11 @@ export function toMarkets(
       hourlyRate,
       apr: fundingAprFromHourlyRate(hourlyRate),
       spreadPercent: t.spreadPercent,
-      eligible: t.openInterestUsd >= MIN_OPEN_INTEREST_USD && t.volume24hUsd >= MIN_VOLUME_24H_USD,
+      openInterestUsd: t.openInterestUsd,
+      volume24hUsd: t.volume24hUsd,
+      priceUsd: t.priceUsd,
+      eligible:
+        t.openInterestUsd >= LIQUIDITY_MIN_OPEN_INTEREST_USD && t.volume24hUsd >= LIQUIDITY_MIN_VOLUME_24H_USD,
     });
   }
   return markets;
@@ -117,59 +122,28 @@ export function summarizeVenues(markets: readonly Market[], logos: Record<string
 // ---------------------------------------------------------------------------
 // Spot + perp: buy the coin on Jupiter, short its perp
 
-/** Coins Jupiter can trade whose perp pays shorts, best venue each, highest first. */
-export function spotPerpCandidates(
-  markets: readonly Market[],
-  limit: number,
-  tradableOnSolana: (coinId: string) => boolean
-): Market[] {
-  const usable = markets.filter(
-    (m) =>
-      m.eligible &&
-      m.asset.kind === "coin" &&
-      !m.venue.hasBorrowFee &&
-      m.apr > 0 &&
-      tradableOnSolana(m.asset.id)
-  );
-  return bestPerAsset(usable).sort(byAprDesc).slice(0, limit);
-}
-
 export type SpotPerpPick = {
   market: Market;
   amountUsd: number;
   dailyUsd: number;
-  spotCostUsd: number;
   feesUsd: number;
   breakEvenDays: number | null;
   netApr: number;
 };
 
-/** Prices a spot + perp hedge given what Jupiter would return for a spot round trip. */
-export function evaluateSpotPerp(market: Market, spotReturnUsd: number): SpotPerpPick {
+/** A spot + perp hedge on $1,000 given its total costs in bps (see scanner-model's feesBps). */
+export function toSpotPerpPick(market: Market, feesBps: number): SpotPerpPick {
   const amountUsd = SPOT_PERP_SIZE_USD;
-  const spotCostUsd = roundTripCostUsd(amountUsd, spotReturnUsd);
-  const feesUsd = spotPerpFeesUsd({
-    amountUsd,
-    perpTakerFeeBps: market.venue.takerFeeBps,
-    perpSpreadPercent: market.spreadPercent ?? 0,
-    spotRoundTripUsd: spotCostUsd,
-  });
+  const feesUsd = bpsOfUsd(amountUsd, feesBps);
   const dailyUsd = dailyFundingUsd(amountUsd, market.hourlyRate);
   return {
     market,
     amountUsd,
     dailyUsd,
-    spotCostUsd,
     feesUsd,
     breakEvenDays: breakEvenDays(feesUsd, dailyUsd),
     netApr: netApr({ amountUsd, hourlyRate: market.hourlyRate, feesUsd, holdDays: HOLD_DAYS }),
   };
-}
-
-/** The best hedge that still pays after fees, or null. */
-export function bestSpotPerp(picks: readonly SpotPerpPick[]): SpotPerpPick | null {
-  const paying = picks.filter((p) => p.netApr > 0).sort((a, b) => b.netApr - a.netApr);
-  return paying[0] ?? null;
 }
 
 // ---------------------------------------------------------------------------

@@ -1,0 +1,107 @@
+// Risk grades: four checks, the grade is how many pass (design methodology).
+// Every threshold is a named constant; /methodology shows them.
+import {
+  formatCompactUsd,
+  formatDays,
+  formatPercent,
+  fundingAprFromHourlyRate,
+  positiveShare,
+  standardDeviation,
+} from "@/lib/math";
+
+/** Hours of funding history a grade looks at (7 days). */
+export const STEADY_HISTORY_HOURS = 168;
+/** Shorts must have been paid in at least this share of those hours. */
+export const STEADY_MIN_POSITIVE_SHARE = 0.9;
+/** Hour-to-hour funding, as APR, may vary by at most this standard deviation (0.2 = 20 points). */
+export const STEADY_MAX_APR_STDDEV = 0.2;
+
+export const LIQUIDITY_MIN_OPEN_INTEREST_USD = 100_000;
+export const LIQUIDITY_MIN_VOLUME_24H_USD = 100_000;
+/** Widest bid-ask spread allowed, in percent; only checked where the venue reports a spread. */
+export const LIQUIDITY_MAX_SPREAD_PERCENT = 0.1;
+
+/** Fees must be earned back within this many days. */
+export const BREAK_EVEN_MAX_DAYS = 5;
+
+export type Grade = "A" | "B" | "C";
+export type GradeCheck = "steady" | "liquidity" | "breakEven" | "flags";
+export type FailedCheck = { check: GradeCheck; reason: string };
+
+export const GRADE_LABEL: Record<Grade, string> = { A: "Low risk", B: "Medium risk", C: "Higher risk" };
+
+export type GradeInput = {
+  /** Hourly funding (fraction per hour) for the last 168 hours; null until 7 days of history exist. */
+  history: readonly number[] | null;
+  openInterestUsd: number;
+  volume24hUsd: number;
+  spreadPercent: number | null;
+  /** Days until funding pays the fees back; null when it never does. */
+  breakEvenDays: number | null;
+  /** True or false for stocks and ETFs; null where market hours don't apply. */
+  marketClosed: boolean | null;
+  hasBorrowFee: boolean;
+};
+
+/** Grade is null while history is still building; failed lists every check that failed so far. */
+export type GradeResult = { grade: Grade | null; failed: FailedCheck[] };
+
+function steady(history: readonly number[]): FailedCheck | null {
+  const paid = positiveShare(history) ?? 0;
+  const swing = standardDeviation(history.map(fundingAprFromHourlyRate)) ?? 0;
+  const problems: string[] = [];
+  if (paid < STEADY_MIN_POSITIVE_SHARE) {
+    problems.push(
+      `Shorts were paid in ${formatPercent(paid, { decimals: 0 })} of the last 7 days (needs ${formatPercent(STEADY_MIN_POSITIVE_SHARE, { decimals: 0 })}).`
+    );
+  }
+  if (swing > STEADY_MAX_APR_STDDEV) {
+    problems.push(
+      `Funding swings by ${formatPercent(swing, { decimals: 0 })} APR (limit ${formatPercent(STEADY_MAX_APR_STDDEV, { decimals: 0 })}).`
+    );
+  }
+  return problems.length ? { check: "steady", reason: problems.join(" ") } : null;
+}
+
+function liquidity(input: GradeInput): FailedCheck | null {
+  const problems: string[] = [];
+  if (input.openInterestUsd < LIQUIDITY_MIN_OPEN_INTEREST_USD) {
+    problems.push(`Open interest ${formatCompactUsd(input.openInterestUsd)} (needs ${formatCompactUsd(LIQUIDITY_MIN_OPEN_INTEREST_USD)}).`);
+  }
+  if (input.volume24hUsd < LIQUIDITY_MIN_VOLUME_24H_USD) {
+    problems.push(`24h volume ${formatCompactUsd(input.volume24hUsd)} (needs ${formatCompactUsd(LIQUIDITY_MIN_VOLUME_24H_USD)}).`);
+  }
+  if (input.spreadPercent !== null && input.spreadPercent > LIQUIDITY_MAX_SPREAD_PERCENT) {
+    problems.push(
+      `Spread ${formatPercent(input.spreadPercent / 100, { decimals: 2 })} (limit ${formatPercent(LIQUIDITY_MAX_SPREAD_PERCENT / 100, { decimals: 2 })}).`
+    );
+  }
+  return problems.length ? { check: "liquidity", reason: problems.join(" ") } : null;
+}
+
+function breakEven(days: number | null): FailedCheck | null {
+  if (days === null) return { check: "breakEven", reason: "Funding doesn't pay the fees back." };
+  if (days <= BREAK_EVEN_MAX_DAYS) return null;
+  return {
+    check: "breakEven",
+    reason: `Fees take ${formatDays(days)} to pay back (limit ${formatDays(BREAK_EVEN_MAX_DAYS)}).`,
+  };
+}
+
+function flags(input: GradeInput): FailedCheck | null {
+  const problems: string[] = [];
+  if (input.marketClosed) problems.push("US market closed.");
+  if (input.hasBorrowFee) problems.push("Borrow fee not reported by CoinGecko.");
+  return problems.length ? { check: "flags", reason: problems.join(" ") } : null;
+}
+
+export function gradeMarket(input: GradeInput): GradeResult {
+  const failed = [
+    input.history ? steady(input.history) : null,
+    liquidity(input),
+    breakEven(input.breakEvenDays),
+    flags(input),
+  ].filter((f): f is FailedCheck => f !== null);
+  if (!input.history) return { grade: null, failed };
+  return { grade: failed.length === 0 ? "A" : failed.length === 1 ? "B" : "C", failed };
+}

@@ -2,15 +2,13 @@ import { describe, expect, it } from "vitest";
 import type { AssetInfo, PerpTicker, RwaInfo } from "./coingecko";
 import {
   bestPerpPerp,
-  bestSpotPerp,
   bestTradfi,
   biggestMoves,
-  evaluateSpotPerp,
   howItWorksFigures,
-  spotPerpCandidates,
   summarizeCategories,
   summarizeVenues,
   toMarkets,
+  toSpotPerpPick,
 } from "./discover-model";
 import { snapshotKey } from "./snapshot-store";
 
@@ -28,6 +26,7 @@ function ticker(venueId: string, symbol: string, ids: { coinId?: string; rwaId?:
     rwaId: ids.rwaId ?? null,
     fundingRatePercent: pctPerHour,
     spreadPercent: null,
+    priceUsd: null,
     ...DEEP,
     ...extra,
   };
@@ -94,37 +93,13 @@ describe("summarizeVenues", () => {
   });
 });
 
-describe("spot + perp", () => {
-  it("offers each paying coin once, at its best venue, skipping borrow-fee venues and thin books", () => {
-    const candidates = spotPerpCandidates(markets, 5, () => true);
-    expect(candidates.map((m) => `${m.asset.symbol}@${m.venue.id}`)).toEqual(["JUP@phoenix", "BONK@pacifica"]);
-  });
-
-  it("only offers coins that have a token Jupiter can trade on Solana", () => {
-    const candidates = spotPerpCandidates(markets, 5, (coinId) => coinId === "bonk");
-    expect(candidates.map((m) => m.asset.symbol)).toEqual(["BONK"]);
-  });
-
-  it("prices fees, break-even and net APR from the Jupiter round trip", () => {
-    // Phoenix: 3.5 bps × 2 = $0.70; no reported spread; spot round trip $1.85.
-    const pick = evaluateSpotPerp(find("phoenix", "JUP"), 998.15);
-    expect(pick.spotCostUsd).toBeCloseTo(1.85, 9);
-    expect(pick.feesUsd).toBeCloseTo(2.55, 9);
+describe("toSpotPerpPick", () => {
+  it("prices a $1,000 hedge from its fees in bps (design: $1.44 a day, 30.1% net APR at 43 bps)", () => {
+    const pick = toSpotPerpPick(find("phoenix", "JUP"), 43);
+    expect(pick.feesUsd).toBeCloseTo(4.3, 9);
     expect(pick.dailyUsd).toBeCloseTo(1.44, 9);
-    expect(pick.breakEvenDays).toBeCloseTo(2.55 / 1.44, 9);
-    expect(pick.netApr).toBeCloseTo(((10.08 - 2.55) / 1000) * (365 / 7), 9);
-  });
-
-  it("includes the venue's bid-ask spread when CoinGecko reports one", () => {
-    // Pacifica: 4 bps × 2 = $0.80 + 0.05% spread = $0.50 + $1.00 spot.
-    expect(evaluateSpotPerp(find("pacifica", "JUP-PERP_USDC"), 999).feesUsd).toBeCloseTo(2.3, 9);
-  });
-
-  it("picks the highest net APR and nothing when no hedge pays after fees", () => {
-    const good = evaluateSpotPerp(find("phoenix", "JUP"), 998.15);
-    const worse = evaluateSpotPerp(find("pacifica", "BONK-PERP_USDC"), 998.15);
-    expect(bestSpotPerp([worse, good])).toBe(good);
-    expect(bestSpotPerp([evaluateSpotPerp(find("phoenix", "JUP"), 900)])).toBeNull();
+    expect(pick.breakEvenDays).toBeCloseTo(4.3 / 1.44, 9);
+    expect(pick.netApr).toBeCloseTo(0.3014, 4);
   });
 });
 
@@ -199,7 +174,7 @@ describe("biggestMoves", () => {
 
 describe("howItWorksFigures", () => {
   it("fills the steps from the top hedge", () => {
-    const pick = evaluateSpotPerp(find("phoenix", "JUP"), 998.15);
+    const pick = toSpotPerpPick(find("phoenix", "JUP"), 25.5);
     const figures = howItWorksFigures(pick, markets);
     expect(figures.rates.map((r) => r.venue.id)).toEqual(["phoenix", "pacifica", "bulk"]);
     expect(figures.rates[1].share).toBeCloseTo(0.004 / 0.006, 12);

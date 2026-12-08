@@ -4,6 +4,7 @@ import { Inter, JetBrains_Mono } from "next/font/google";
 import { SiteFooter } from "@/components/site-footer";
 import { SiteHeader } from "@/components/site-header";
 import { ThemeProvider } from "@/components/theme-provider";
+import { TooltipProvider } from "@/components/ui/tooltip";
 import "./globals.css";
 
 // Same stacks as the design (Inter, system-ui, sans-serif / 'JetBrains Mono', monospace),
@@ -50,6 +51,7 @@ export default function RootLayout({
     >
       <body className="min-h-dvh">
         <ThemeProvider attribute="class" defaultTheme="system" enableSystem disableTransitionOnChange>
+          <TooltipProvider>
           <a
             href="#main"
             className="absolute -top-12 left-4 z-50 rounded-md border border-input bg-card px-3.5 py-2.5 text-foreground focus:top-3"
@@ -65,6 +67,7 @@ export default function RootLayout({
             {children}
             <SiteFooter />
           </main>
+          </TooltipProvider>
         </ThemeProvider>
       </body>
     </html>

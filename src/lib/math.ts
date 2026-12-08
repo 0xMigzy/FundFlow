@@ -40,6 +40,19 @@ export function mean(values: readonly number[]): number | null {
   return values.reduce((sum, v) => sum + v, 0) / values.length;
 }
 
+/** Share of values above zero (0…1); null for an empty list. */
+export function positiveShare(values: readonly number[]): number | null {
+  if (values.length === 0) return null;
+  return values.filter((v) => v > 0).length / values.length;
+}
+
+/** Population standard deviation; null for an empty list. */
+export function standardDeviation(values: readonly number[]): number | null {
+  const avg = mean(values);
+  if (avg === null) return null;
+  return Math.sqrt(values.reduce((sum, v) => sum + (v - avg) ** 2, 0) / values.length);
+}
+
 // ---------------------------------------------------------------------------
 // Money
 
@@ -110,6 +123,16 @@ export function netExposureUsd(longUsd: number, shortUsd: number): number {
   return longUsd - shortUsd;
 }
 
+/** Hedge costs in basis points: perp taker fee to open and close, perp spread, spot round trip. */
+export function spotPerpFeesBps(input: { perpTakerFeeBps: number; perpSpreadPercent: number; spotCostBps: number }): number {
+  return 2 * input.perpTakerFeeBps + input.perpSpreadPercent * 100 + input.spotCostBps;
+}
+
+/** Price gap between two legs as a fraction of the long leg's price: (short − long) ÷ long. */
+export function priceDifference(shortPrice: number, longPrice: number): number {
+  return (shortPrice - longPrice) / longPrice;
+}
+
 /** Share of the largest value, clamped to 0…1 (for bar widths). Negative values get 0. */
 export function shareOfMax(value: number, max: number): number {
   if (max <= 0 || value <= 0) return 0;
@@ -166,6 +189,25 @@ export function formatDays(days: number): string {
   if (days < 1) return "under a day";
   const n = Math.round(days);
   return `${n} ${n === 1 ? "day" : "days"}`;
+}
+
+/** Days with one decimal for tables: 2.986 → "3.0 days"; short: "3.0d". */
+export function formatDecimalDays(days: number, { short = false }: { short?: boolean } = {}): string {
+  const value = days.toFixed(1);
+  if (short) return `${value}d`;
+  return `${value} ${value === "1.0" ? "day" : "days"}`;
+}
+
+/** 43 → "43.0 bps"; from 100 up, whole bps: 1834.2 → "1,834 bps". */
+export function formatBps(bps: number): string {
+  const digits = Math.abs(bps) >= 100 ? 0 : 1;
+  return `${bps.toLocaleString("en-US", { minimumFractionDigits: digits, maximumFractionDigits: digits })} bps`;
+}
+
+/** Open interest and volume: 950 → "$950", 18,000 → "$18k", 2,540,000 → "$2.5M". */
+export function formatCompactUsd(value: number): string {
+  const body = value.toLocaleString("en-US", { notation: "compact", maximumFractionDigits: value >= 1e6 ? 1 : 0 });
+  return `$${body.replace("K", "k")}`;
 }
 
 /** "12s", "3m", "2h": compact age for "updated … ago". */

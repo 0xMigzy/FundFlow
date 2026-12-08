@@ -1,12 +1,17 @@
 import { timingSafeEqual } from "node:crypto";
+import { after } from "next/server";
 
 import { fetchSolanaPerpTickers } from "@/lib/coingecko";
 import { getDb } from "@/lib/db";
+import { buildMarketData } from "@/lib/market-data";
+import { refreshHistory, refreshSpotQuotes } from "@/lib/refresh";
 import { hourBucket, migrate, recordSnapshot } from "@/lib/snapshot-store";
 
-// Called by the external cron, ideally once an hour:
+// Called by the hourly GitHub workflow (.github/workflows/snapshot.yml):
 //   GET /api/cron/snapshot  with  Authorization: Bearer <CRON_SECRET>
-// Stores the current funding rate of every Solana venue perp in Turso.
+// Stores every Solana venue perp's funding rate, tops up 7 days of funding
+// history, then (after responding) quotes a batch of spot legs on Jupiter.
+export const maxDuration = 300;
 
 function authorized(request: Request): boolean {
   const secret = process.env.CRON_SECRET;
@@ -37,5 +42,16 @@ export async function GET(request: Request) {
     takenAt,
     tickers.map((t) => ({ venueId: t.venueId, symbol: t.symbol, fundingRatePercent: t.fundingRatePercent }))
   );
-  return Response.json({ takenAt, recorded: tickers.length });
+  const history = await refreshHistory(db, tickers, Date.now() / 1000);
+
+  after(async () => {
+    try {
+      const quoted = await refreshSpotQuotes(db, await buildMarketData(tickers, Date.now()), Date.now() / 1000);
+      console.log(`Snapshot: ${quoted} spot quotes stored`);
+    } catch (error) {
+      console.error("Snapshot: spot quotes failed:", error);
+    }
+  });
+
+  return Response.json({ takenAt, recorded: tickers.length, historyFailed: history.failed, historySkipped: history.skipped });
 }

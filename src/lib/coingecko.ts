@@ -41,6 +41,7 @@ const tickerSchema = z.object({
   rwa_id: z.string().nullable().optional(),
   exchange_id: z.string(),
   contract_type: z.string(),
+  price: z.string().nullable(),
   spread: z.number().nullable(),
   funding_rate: z.number().nullable(),
   open_interest: z.number().nullable(),
@@ -60,6 +61,8 @@ export type PerpTicker = {
   spreadPercent: number | null;
   openInterestUsd: number;
   volume24hUsd: number;
+  /** Last traded price of the perp; null when CoinGecko has none. */
+  priceUsd: number | null;
 };
 
 /** Every perpetual on the Solana venues, straight from CoinGecko (no cache). */
@@ -88,6 +91,7 @@ export async function fetchSolanaPerpTickers(): Promise<PerpTicker[]> {
         spreadPercent: t.spread,
         openInterestUsd: t.open_interest ?? 0,
         volume24hUsd: t.volume_24h ?? 0,
+        priceUsd: t.price === null ? null : Number(t.price),
       });
     }
     if (rows.length < PAGE_SIZE) break;
@@ -134,16 +138,15 @@ export async function getCoins(ids: readonly string[]): Promise<Record<string, A
   );
 }
 
-/** Ids of the largest coins (by market cap) in a CoinGecko category. */
-export async function getCategoryCoinIds(categoryId: string): Promise<string[]> {
+/** The largest coins (by market cap) in a CoinGecko category: id and symbol. */
+export async function getCategoryCoins(categoryId: string): Promise<{ id: string; symbol: string }[]> {
   "use cache";
   cacheLife("days");
-  const rows = await get(
+  return get(
     "/coins/markets",
     { vs_currency: "usd", category: categoryId, order: "market_cap_desc", per_page: String(PAGE_SIZE) },
-    z.array(z.object({ id: z.string() }))
+    z.array(z.object({ id: z.string(), symbol: z.string() }))
   );
-  return rows.map((r) => r.id);
 }
 
 const rwaSchema = z.object({

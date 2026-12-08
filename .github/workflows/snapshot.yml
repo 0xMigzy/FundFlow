@@ -11,7 +11,8 @@ permissions:
 jobs:
   snapshot:
     runs-on: ubuntu-latest
-    timeout-minutes: 2
+    # The route tops up 7-day funding history before answering (up to ~80 s).
+    timeout-minutes: 5
     steps:
       - run: |
-          curl -fsS -H "Authorization: Bearer ${{ secrets.CRON_SECRET }}" https://fundflow-sol.vercel.app/api/cron/snapshot
+          curl -fsS --max-time 280 -H "Authorization: Bearer ${{ secrets.CRON_SECRET }}" https://fundflow-sol.vercel.app/api/cron/snapshot

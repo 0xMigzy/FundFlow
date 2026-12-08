@@ -1,16 +1,18 @@
 import Link from "next/link";
 import { cn } from "cn";
 
+import { GradeBadge } from "@/components/grade-badge";
 import { RemoteLogo } from "@/components/remote-logo";
 import { Badge } from "@/components/ui/badge";
 import { buttonVariants } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
+import type { SpotPickGrade } from "@/lib/discover";
 import type { PerpPerpPick, SpotPerpPick, TradfiPick } from "@/lib/discover-model";
 import { formatDays, formatPercent, formatUsd } from "@/lib/math";
 
 type PickProps = {
   label: string;
-  tag?: { text: string; variant: "positive" | "warning" | "secondary" };
+  tag?: { text: string; variant: "positive" | "warning" | "secondary" } | { grade: SpotPickGrade };
   logo: string;
   title: string;
   big: string;
@@ -26,7 +28,12 @@ function Pick({ label, tag, logo, title, big, bigCaption, line, href, action }: 
       <Card variant="featured" className="flex-1 gap-2.5 px-6">
         <div className="flex items-center justify-between gap-2">
           <span className="text-[13px] font-semibold text-muted-foreground">{label}</span>
-          {tag && <Badge variant={tag.variant}>{tag.text}</Badge>}
+          {tag &&
+            ("grade" in tag ? (
+              <GradeBadge state={tag.grade} tone="positive" />
+            ) : (
+              <Badge variant={tag.variant}>{tag.text}</Badge>
+            ))}
         </div>
         <div className="flex items-center gap-2.5">
           <RemoteLogo src={logo} size={32} />
@@ -67,12 +74,14 @@ function NoPick({ label, text, href, action }: { label: string; text: string; hr
 
 export function PickCards({
   spotPerp,
-  spotQuotesFailed,
+  spotPerpGrade,
+  spotQuotesMissing,
   perpPerp,
   tradfi,
 }: {
   spotPerp: SpotPerpPick | null;
-  spotQuotesFailed: boolean;
+  spotPerpGrade: SpotPickGrade | null;
+  spotQuotesMissing: boolean;
   perpPerp: PerpPerpPick | null;
   tradfi: TradfiPick | null;
 }) {
@@ -81,6 +90,7 @@ export function PickCards({
       {spotPerp ? (
         <Pick
           label="Top Spot + perp"
+          tag={spotPerpGrade ? { grade: spotPerpGrade } : undefined}
           logo={spotPerp.market.asset.image}
           title={`${spotPerp.market.asset.symbol} · ${spotPerp.market.venue.name}`}
           big={formatPercent(spotPerp.netApr, { signed: true })}
@@ -95,8 +105,8 @@ export function PickCards({
         <NoPick
           label="Top Spot + perp"
           text={
-            spotQuotesFailed
-              ? "Spot prices from Jupiter are unavailable right now, so fees can't be worked out."
+            spotQuotesMissing
+              ? "Spot prices from Jupiter aren't in yet, so fees can't be worked out."
               : "No spot + perp hedge pays after fees right now."
           }
           href="/spot-perp"
