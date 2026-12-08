@@ -1,0 +1,863 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>FundFlow scanner</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&amp;family=JetBrains+Mono:wght@400;500&amp;display=swap">
+<style>
+body{margin:0}
+.ff .ff-logo-l{display:block}.ff .ff-logo-d{display:none}.ff.dark .ff-logo-l{display:none}.ff.dark .ff-logo-d{display:block}
+.ff{--solana-purple:#9945FF;--solana-green:#14F195;--coingecko-lime:#8DC63F;--background:#F1F4F6;--overlay:rgba(241,244,246,.86);--card:#FFFFFF;--muted:#E8ECF0;--foreground:#0F172A;--muted-foreground:#475569;--subtle-foreground:#556274;--border:#E2E8F0;--input:#7A8699;--primary:#7B2FD6;--primary-foreground:#FFFFFF;--accent-foreground:#6D28C9;--wordmark:#5B21F5;--accent:#F3ECFD;--positive:#047A4C;--positive-bg:#E7F6EE;--negative:#B42318;--warning:#8A4B00;--warning-bg:#FEF3C7;--brand-data:#4B7A12;--ring:#7B2FD6;--row-highlight:#EEF9F3;--grade-a-bg:#DCFCE7;--grade-a:#14532D;--grade-b-bg:#FEF3C7;--grade-b:#78350F;--grade-c-bg:#E2E8F0;--grade-c:#1E293B;--bg-image:url(/_blob/0d463394a6158f9289fe0e52b0a1b33a)}
+.ff.dark{--background:#090B10;--overlay:rgba(9,11,16,.85);--card:#141922;--muted:#1A202B;--foreground:#F1F5F9;--muted-foreground:#B0BAC9;--subtle-foreground:#97A3B6;--border:#232B38;--input:#6B778A;--primary:#8B3DF5;--primary-foreground:#FFFFFF;--accent-foreground:#C4A1FF;--wordmark:#A68BFF;--accent:#241A38;--positive:#14F195;--positive-bg:#0D2E22;--negative:#FF8A80;--warning:#FBBF24;--warning-bg:#33260A;--brand-data:#8DC63F;--ring:#B78BFF;--row-highlight:#0F2A20;--grade-a-bg:#0E3B2A;--grade-a:#A7F3D0;--grade-b-bg:#3D2A06;--grade-b:#FDE68A;--grade-c-bg:#273041;--grade-c:#E2E8F0;--bg-image:url(/_blob/46fd902c151b66feeba506a3fb1a0530)}
+.ff{color:var(--foreground);background:linear-gradient(var(--overlay),var(--overlay)),var(--bg-image) center top / cover no-repeat fixed,var(--background);font-variant-numeric:tabular-nums}
+.ff button,.ff input{font:inherit;color:inherit}
+.ff button{cursor:pointer}
+.ff ::placeholder{color:var(--subtle-foreground);opacity:1}
+.ff :focus-visible{outline:2px solid var(--ring);outline-offset:2px}
+.ff a{color:var(--foreground)}
+.ff a:hover{color:var(--accent-foreground)}
+.ff tbody tr:hover td{background:color-mix(in srgb,var(--muted) 60%,transparent)}
+.ff{--shadow-xs:0 1px 2px 0 rgb(0 0 0/.05);--shadow-sm:0 1px 3px 0 rgb(0 0 0/.08),0 1px 2px -1px rgb(0 0 0/.08)}
+.ff{--shadow-md:0 4px 6px -1px rgb(0 0 0/.08),0 2px 4px -2px rgb(0 0 0/.06)}
+.ff.dark{--shadow-md:0 4px 6px -1px rgb(0 0 0/.5),0 2px 4px -2px rgb(0 0 0/.4);--shadow-xs:0 1px 2px 0 rgb(0 0 0/.35);--shadow-sm:0 1px 3px 0 rgb(0 0 0/.45),0 1px 2px -1px rgb(0 0 0/.45)}
+.ff button{font-size:14px;transition:background-color .15s,color .15s,box-shadow .15s}
+
+.ff{--shadow-lg:0 10px 15px -3px rgb(0 0 0/.08),0 4px 6px -4px rgb(0 0 0/.06)}
+.ff.dark{--shadow-lg:0 10px 15px -3px rgb(0 0 0/.55),0 4px 6px -4px rgb(0 0 0/.45)}
+@keyframes ff-ping{0%{transform:scale(1);opacity:.7}75%,100%{transform:scale(2.8);opacity:0}}
+.ff .ff-live{position:relative}
+.ff .ff-live::after{content:"";position:absolute;inset:0;border-radius:50%;background:inherit;animation:ff-ping 2.4s cubic-bezier(0,0,.2,1) infinite}
+@keyframes ff-flash-up{0%{background-color:color-mix(in srgb,var(--positive) 24%,transparent)}100%{background-color:transparent}}
+@keyframes ff-flash-down{0%{background-color:color-mix(in srgb,var(--negative) 24%,transparent)}100%{background-color:transparent}}
+.ff .flash-up{animation:ff-flash-up 1.2s ease-out;border-radius:6px}
+.ff .flash-down{animation:ff-flash-down 1.2s ease-out;border-radius:6px}
+@keyframes ff-reveal-a{from{clip-path:inset(0 100% 0 0)}to{clip-path:inset(0 0 0 0)}}
+@keyframes ff-reveal-b{from{clip-path:inset(0 100% 0 0)}to{clip-path:inset(0 0 0 0)}}
+.ff .ff-reveal-a{animation:ff-reveal-a .9s cubic-bezier(.2,.8,.2,1)}
+.ff .ff-reveal-b{animation:ff-reveal-b .9s cubic-bezier(.2,.8,.2,1)}
+.ff [data-seg]{position:relative}
+.ff [data-seg] button{position:relative;z-index:1}
+.ff .ff-seg-ind{position:absolute;left:0;top:0;width:0;height:0;border-radius:8px;background:var(--card);box-shadow:var(--shadow-sm);pointer-events:none;z-index:0;opacity:0;transition:left .25s cubic-bezier(.2,.8,.2,1),top .25s cubic-bezier(.2,.8,.2,1),width .25s cubic-bezier(.2,.8,.2,1),height .25s cubic-bezier(.2,.8,.2,1)}
+.ff .ff-lift{transition:transform .2s ease-out,box-shadow .2s ease-out}
+.ff .ff-lift:hover{transform:translateY(-2px);box-shadow:var(--shadow-lg)}
+@keyframes ff-pop{0%{transform:scale(1)}40%{transform:scale(1.4)}100%{transform:scale(1)}}
+.ff .ff-pop svg{animation:ff-pop .32s ease-out}
+@keyframes ff-toast-in{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
+.ff .ff-toast{animation:ff-toast-in .2s ease-out}
+@keyframes ff-shimmer{from{background-position:200% 0}to{background-position:-200% 0}}
+.ff .ff-skel{display:block;border-radius:6px;background:linear-gradient(90deg,var(--muted) 25%,color-mix(in srgb,var(--muted) 35%,var(--card)) 50%,var(--muted) 75%);background-size:200% 100%;animation:ff-shimmer 1.4s linear infinite}
+.ff .sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
+.ff .skip{position:absolute;left:16px;top:-48px;z-index:10;background:var(--card);color:var(--foreground);padding:10px 14px;border-radius:8px;border:1px solid var(--input)}
+.ff .skip:focus{top:12px}
+@media (max-width: 640px){
+.ff button:not([role=switch]),.ff input,.ff td a{min-height:44px}
+.ff button[role=switch]::after{content:"";position:absolute;inset:-12px -6px}
+.ff [role=tablist]{scrollbar-width:none}
+.ff-hbar{padding:10px 16px !important;gap:8px !important;flex-wrap:nowrap !important}
+.ff-logo-box{flex:0 1 auto;min-width:0}
+.ff-logo-box img{height:auto !important;max-height:20px;max-width:100%}
+.ff-status{display:none !important}
+.ff-vtxt{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+.ff-venbtn{width:44px;flex:none;padding:0 !important;justify-content:center}
+.ff-themebtn{width:44px !important;height:44px !important;flex:none}
+.ff-wallet{flex:none;padding:0 14px !important}
+.ff .ff-nav{position:fixed !important;left:0;right:0;bottom:0;z-index:40;display:grid !important;grid-template-columns:repeat(5,minmax(0,1fr));gap:0 !important;padding:4px 4px calc(4px + env(safe-area-inset-bottom)) !important;border-radius:0 !important;background:var(--card) !important;border-top:1px solid var(--border);box-shadow:0 -4px 16px rgb(0 0 0 / .08)}
+.ff .ff-nav .ff-seg-ind{display:none}
+.ff .ff-nav button{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;min-height:52px !important;padding:4px 2px !important;font-size:11px;line-height:1.15;border-radius:8px !important;white-space:normal;text-align:center}
+.ff .ff-nav button[aria-current=page]{color:var(--foreground) !important;font-weight:600;background:var(--muted) !important}
+.ff-tabicon{display:block !important}
+.ff-main{padding:20px 16px calc(100px + env(safe-area-inset-bottom)) !important;gap:20px !important}
+.ff h1{font-size:24px !important}
+.ff-toastwrap{left:16px;right:16px !important;bottom:calc(76px + env(safe-area-inset-bottom)) !important}
+.ff-filters input[type=search]{width:100% !important;flex:1 1 100%}
+.ff-stats{grid-template-columns:repeat(2,minmax(0,1fr)) !important}
+.ff-stats dd{font-size:18px !important}
+.ff-cards{min-width:0 !important}
+.ff-cards thead{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+.ff-cards,.ff-cards tbody{display:block}
+.ff-cards tr{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px 16px;padding:16px}
+.ff-cards tbody tr:first-child{border-top:0 !important}
+.ff-cards td{display:block;padding:0 !important;text-align:left !important;white-space:normal !important;min-width:0;overflow-wrap:anywhere}
+.ff-cards td[data-label]::before{content:attr(data-label);display:block;margin-bottom:2px;font-size:12px;font-weight:400;color:var(--muted-foreground)}
+.ff-cards .ff-c-full{grid-column:1/-1}
+.ff-cards .ff-c-act{display:flex;flex-direction:column;gap:8px}
+.ff-cards .ff-c-act > div{align-items:stretch !important}
+.ff-cards .ff-c-act a{justify-content:center;margin-left:0 !important;font-size:14px !important}
+.ff-cards-flat tr{padding:14px 0}
+}
+@media (prefers-reduced-motion: reduce){.ff,.ff *{transition:none !important;animation:none !important;scroll-behavior:auto !important}.ff{background-attachment:scroll}}
+.ff-tabicon{display:none}
+.ff-how-steps{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:28px}
+.ff-how-head{display:flex;align-items:center;gap:12px;margin-bottom:14px}
+.ff-how-line{flex:1 1 auto;height:1px;margin-right:-28px;background:color-mix(in srgb,var(--accent-foreground) 35%,var(--border))}
+.ff-how-step:last-child .ff-how-line{visibility:hidden}
+@media (max-width: 860px){
+.ff-how-steps{grid-template-columns:minmax(0,1fr);gap:0}
+.ff-how-step{display:grid;grid-template-columns:40px minmax(0,1fr);column-gap:14px}
+.ff-how-head{flex-direction:column;margin:0;gap:0}
+.ff-how-line{width:1px;height:auto;min-height:16px;margin:6px 0}
+.ff-how-step:not(:last-child) .ff-how-body{padding-bottom:24px}
+.ff-how-step:last-child .ff-how-line{display:none}
+}
+</style>
+</helmet>
+<div class="ff {{themeClass}}" style="font-family: Inter, system-ui, sans-serif; font-size: 15px; line-height: 1.5; min-height: 100vh; position: relative">
+<a href="#ff-main" class="skip">Skip to content</a>
+<header style="background: var(--card); border-bottom: 1px solid var(--border)">
+<div class="ff-hbar" style="max-width: 1280px; margin: 0 auto; padding: 12px 24px; display: flex; flex-wrap: wrap; align-items: center; gap: 12px 16px">
+<div class="ff-logo-box" style="display: flex; align-items: center">
+<img class="ff-logo-l" src="/_blob/cdce955c4ad0a6ae85e1362f8de8d10a" alt="FundFlow" width="182" height="22" style="height: 22px; width: auto">
+<img class="ff-logo-d" src="/_blob/310c06964d7c464f100fae567d492df4" alt="FundFlow" width="182" height="22" style="height: 22px; width: auto">
+</div>
+<nav aria-label="Main" data-seg="" class="ff-nav" style="display: flex; flex-wrap: wrap; gap: 2px; padding: 3px; background: var(--muted); border-radius: 10px"><span class="ff-seg-ind" aria-hidden="true"></span>
+<sc-for list="{{tabs}}" as="t" hint-placeholder-count="4">
+<button onClick="{{t.pick}}" aria-current="{{t.current}}" style="border: 0; min-height: 30px; padding: 4px 12px; border-radius: 8px; font-weight: 500; background: {{t.bg}}; color: {{t.fg}}; box-shadow: {{t.ring}}"><svg class="ff-tabicon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="{{t.icon}}"></path></svg><span>{{t.label}}</span></button>
+</sc-for>
+</nav>
+<div style="flex: 1"></div>
+<p class="ff-status" style="margin: 0; display: flex; align-items: center; gap: 8px; color: var(--muted-foreground); font-size: 13px">
+<span aria-hidden="true" class="ff-live" style="width: 8px; height: 8px; border-radius: 50%; background: var(--brand-data)"></span>
+<span><span class="sr-only">Data status: </span><b style="color: var(--foreground); font-weight: 500">14</b> venues live · updated 12s ago</span>
+</p>
+<button class="ff-venbtn" onClick="{{openVenues}}" aria-current="{{venuesCurrent}}" style="min-height: 36px; padding: 0 12px; border-radius: 8px; border: 1px solid var(--input); background: {{venuesBg}}; display: flex; align-items: center; gap: 6px; font-weight: 500; box-shadow: var(--shadow-xs)">
+<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-2.9 1.2V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-2.9-1.2l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1A1.7 1.7 0 0 0 3 15H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.2-2.9l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1A1.7 1.7 0 0 0 9 4.6V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 2.9 1.2l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0 1.2 2.9H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"></path></svg>
+<span class="ff-vtxt">Venues</span>
+</button>
+<button class="ff-themebtn" onClick="{{toggleTheme}}" aria-label="Dark theme" aria-pressed="{{isDark}}" style="width: 36px; height: 36px; border-radius: 8px; border: 1px solid var(--input); background: var(--card); display: flex; align-items: center; justify-content: center; box-shadow: var(--shadow-xs)">
+<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="9"></circle><path d="M12 3a9 9 0 0 0 0 18z" fill="currentColor"></path></svg>
+</button>
+<button style="min-height: 36px; padding: 0 14px; border-radius: 8px; border: 0; background: var(--primary); color: var(--primary-foreground); font-weight: 500; box-shadow: var(--shadow-xs)" class="ff-wallet">Connect<span class="ff-vtxt"> wallet</span></button>
+</div>
+</header>
+
+<main id="ff-main" class="ff-main" tabindex="-1" style="max-width: 1280px; margin: 0 auto; padding: 28px 24px 40px; display: flex; flex-direction: column; gap: 24px">
+
+<sc-if value="{{isDiscover}}" hint-placeholder-val="{{false}}">
+<section aria-labelledby="ff-h-disc" style="display: flex; flex-direction: column; gap: 20px">
+<div>
+<h1 id="ff-h-disc" style="margin: 0 0 6px; font-size: 28px; line-height: 1.25; font-weight: 600; letter-spacing: -0.02em">Discover</h1>
+<p style="margin: 0; color: var(--muted-foreground); max-width: 880px"><b style="color: var(--foreground); font-weight: 600">Find, open and track funding trades on Solana.</b> You approve every trade.</p>
+<div style="margin-top: 10px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 13px; color: var(--muted-foreground)"><span>Earn funding on 4 Solana venues:</span>
+<sc-for list="{{solVenues}}" as="sv" hint-placeholder-count="4"><span style="display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px 3px 4px; border: 1px solid var(--border); border-radius: 8px; background: var(--card); color: var(--foreground)"><img src="{{sv.logo}}" alt="" width="20" height="20" style="width: 20px; height: 20px; border-radius: 50%">{{sv.name}}</span></sc-for>
+</div>
+</div>
+<ul style="list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(280px, 100%), 1fr)); gap: 16px">
+<sc-for list="{{picks}}" as="pk" hint-placeholder-count="3">
+<li class="ff-lift" style="background: linear-gradient(90deg, #9945FF, #14F195) top / 100% 3px no-repeat, var(--card); border: 1px solid var(--border); border-radius: 14px; box-shadow: var(--shadow-md); padding: 24px; display: flex; flex-direction: column; gap: 10px">
+<div style="display: flex; justify-content: space-between; align-items: center; gap: 8px"><span style="font-size: 13px; font-weight: 600; color: var(--muted-foreground)">{{pk.label}}</span><span style="padding: 2px 10px; border-radius: 8px; font-size: 12px; font-weight: 500; background: {{pk.tagBg}}; color: {{pk.tagFg}}">{{pk.tag}}</span></div>
+<div style="display: flex; align-items: center; gap: 10px"><img src="{{pk.coin}}" alt="" width="32" height="32" style="width: 32px; height: 32px; border-radius: 50%"><h2 style="margin: 0; font-size: 18px; font-weight: 600">{{pk.title}}</h2></div>
+<div><span style="font-size: 28px; font-weight: 600; color: var(--positive); font-family: 'JetBrains Mono', monospace">{{pk.big}}</span> <span style="font-size: 13px; color: var(--muted-foreground)">{{pk.bigSub}}</span></div>
+<p style="margin: 0; font-size: 14px; color: var(--muted-foreground)">{{pk.line}}</p>
+<button onClick="{{pk.go}}" style="margin-top: auto; min-height: 36px; padding: 0 14px; border-radius: 8px; border: 1px solid var(--input); background: var(--card); font-weight: 500; align-self: flex-start; box-shadow: var(--shadow-xs)">{{pk.btn}} <span aria-hidden="true">→</span></button>
+</li>
+</sc-for>
+</ul>
+<div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(min(320px, 100%), 1fr)); gap: 16px">
+<section aria-labelledby="ff-h-cats" style="background: var(--card); border: 1px solid var(--border); border-radius: 14px; box-shadow: var(--shadow-sm); padding: 24px">
+<h2 id="ff-h-cats" style="margin: 0 0 4px; font-size: 16px; font-weight: 600">Where funding is highest</h2>
+<p style="margin: 0 0 12px; font-size: 13px; color: var(--muted-foreground)">Yearly rate shorts are paid, by type of coin. Highest first.</p>
+<div role="tablist" aria-label="Coin type" data-seg="" style="display: flex; gap: 2px; padding: 3px; background: var(--muted); border-radius: 10px; overflow-x: auto; overflow-y: hidden; margin-bottom: 12px"><span class="ff-seg-ind" aria-hidden="true"></span>
+<sc-for list="{{cats}}" as="c" hint-placeholder-count="7">
+<button role="tab" id="{{c.tabId}}" aria-selected="{{c.on}}" aria-controls="ff-cat-panel" onClick="{{c.pick}}" style="border: 0; border-radius: 8px; background: {{c.bg}}; box-shadow: {{c.ring}}; padding: 4px 12px; min-height: 30px; font-size: 14px; font-weight: 500; color: {{c.fg}}; white-space: nowrap">{{c.name}}</button>
+</sc-for>
+</div>
+<div role="tabpanel" id="ff-cat-panel" aria-labelledby="{{catTabId}}">
+<p style="margin: 0 0 4px; font-size: 13px; color: var(--muted-foreground)">Average for {{catName}}: <b style="color: var(--foreground); font-weight: 600; font-family: 'JetBrains Mono', monospace">{{catAvg}}</b> a year</p>
+<ul style="list-style: none; margin: 0; padding: 0">
+<sc-for list="{{catCoins}}" as="cc" hint-placeholder-count="3">
+<li style="display: flex; align-items: center; gap: 10px; padding: 10px 0; border-top: {{cc.border}}"><img src="{{cc.coin}}" alt="" width="24" height="24" style="width: 24px; height: 24px; border-radius: 50%; flex: none"><b style="font-weight: 600">{{cc.asset}}</b><span style="font-size: 13px; color: var(--muted-foreground)">on {{cc.venue}}</span><span style="margin-left: auto; color: var(--positive); font-weight: 600; font-family: 'JetBrains Mono', monospace">{{cc.rate}}</span></li>
+</sc-for>
+</ul>
+</div>
+</section>
+<section aria-labelledby="ff-h-moves" style="background: var(--card); border: 1px solid var(--border); border-radius: 14px; box-shadow: var(--shadow-sm); padding: 24px">
+<h2 id="ff-h-moves" style="margin: 0 0 4px; font-size: 16px; font-weight: 600">Biggest moves today</h2>
+<p style="margin: 0 0 6px; font-size: 13px; color: var(--muted-foreground)">Funding rates that changed the most in the last 24 hours.</p>
+<ul style="list-style: none; margin: 0; padding: 0">
+<sc-for list="{{moves}}" as="mv" hint-placeholder-count="3">
+<li style="display: flex; gap: 12px; align-items: center; padding: 10px 0; border-top: {{mv.border}}"><img src="{{mv.coin}}" alt="" width="24" height="24" style="width: 24px; height: 24px; border-radius: 50%; flex: none"><div style="flex: 1"><b>{{mv.asset}}</b> <span style="font-size: 13px; font-weight: 500; color: {{mv.color}}">· {{mv.short}}</span><div style="font-size: 13px; color: var(--muted-foreground)">{{mv.text}}</div></div></li>
+</sc-for>
+</ul>
+</section>
+</div>
+<section aria-labelledby="ff-h-how" style="background: var(--card); border: 1px solid var(--border); border-radius: 14px; box-shadow: var(--shadow-sm); padding: 24px">
+<h2 id="ff-h-how" style="margin: 0 0 4px; font-size: 16px; font-weight: 600">How it works</h2>
+<p style="margin: 0 0 20px; font-size: 14px; color: var(--muted-foreground)">Find the rate, hedge out the price, collect the funding.</p>
+<ol class="ff-how-steps">
+<li class="ff-how-step">
+<div class="ff-how-head"><span aria-hidden="true" style="width: 40px; height: 40px; flex: none; border-radius: 10px; background: var(--accent); color: var(--accent-foreground); display: inline-flex; align-items: center; justify-content: center"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"></circle><path d="m21 21-4.3-4.3"></path></svg></span><span class="ff-how-line" aria-hidden="true"></span></div>
+<div class="ff-how-body">
+<p aria-hidden="true" style="margin: 0; font-family: 'JetBrains Mono', monospace; font-size: 12px; letter-spacing: .08em; color: var(--muted-foreground)">01</p>
+<h3 style="margin: 2px 0 4px; font-size: 16px; font-weight: 600"><span class="sr-only">Step 1: </span>Find</h3>
+<p style="margin: 0; font-size: 14px; color: var(--muted-foreground)">Compare funding rates across exchanges and discover the best opportunities.</p>
+<figure style="margin: 14px 0 0; padding: 12px 14px; border-radius: 10px; background: var(--muted)">
+<figcaption style="display: flex; justify-content: space-between; align-items: baseline; gap: 8px; margin-bottom: 10px; font-size: 12px"><span style="font-weight: 600; color: var(--foreground)">JUP funding APR</span><span style="color: var(--muted-foreground)">Illustrative</span></figcaption>
+<div style="display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 8px 10px; font-size: 13px">
+<span style="display: flex; align-items: center; gap: 6px; font-weight: 600"><img src="/_blob/cf2662280ef19dc6dbd82cdbfd8c17b2" alt="" width="16" height="16" style="width: 16px; height: 16px; border-radius: 50%">Phoenix</span><span aria-hidden="true" style="height: 6px; border-radius: 999px; background: var(--card)"><span style="display: block; height: 100%; width: 100%; border-radius: inherit; background: var(--positive)"></span></span><span style="font-family: 'JetBrains Mono', monospace; font-weight: 600; color: var(--positive)">52.6%</span>
+<span style="display: flex; align-items: center; gap: 6px"><img src="/_blob/29e68d365cbeee18ac25999c01e7669a" alt="" width="16" height="16" style="width: 16px; height: 16px; border-radius: 50%">Pacifica</span><span aria-hidden="true" style="height: 6px; border-radius: 999px; background: var(--card)"><span style="display: block; height: 100%; width: 72%; border-radius: inherit; background: var(--input)"></span></span><span style="font-family: 'JetBrains Mono', monospace">38.1%</span>
+<span style="display: flex; align-items: center; gap: 6px"><img src="/_blob/72080ba34c7694ac02c9a8b611978044" alt="" width="16" height="16" style="width: 16px; height: 16px; border-radius: 50%">GMTrade</span><span aria-hidden="true" style="height: 6px; border-radius: 999px; background: var(--card)"><span style="display: block; height: 100%; width: 41%; border-radius: inherit; background: var(--input)"></span></span><span style="font-family: 'JetBrains Mono', monospace">21.4%</span>
+</div>
+</figure>
+</div>
+</li>
+<li class="ff-how-step">
+<div class="ff-how-head"><span aria-hidden="true" style="width: 40px; height: 40px; flex: none; border-radius: 10px; background: var(--accent); color: var(--accent-foreground); display: inline-flex; align-items: center; justify-content: center"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3 4 7l4 4"></path><path d="M4 7h16"></path><path d="m16 21 4-4-4-4"></path><path d="M20 17H4"></path></svg></span><span class="ff-how-line" aria-hidden="true"></span></div>
+<div class="ff-how-body">
+<p aria-hidden="true" style="margin: 0; font-family: 'JetBrains Mono', monospace; font-size: 12px; letter-spacing: .08em; color: var(--muted-foreground)">02</p>
+<h3 style="margin: 2px 0 4px; font-size: 16px; font-weight: 600"><span class="sr-only">Step 2: </span>Hedge</h3>
+<p style="margin: 0; font-size: 14px; color: var(--muted-foreground)">Open opposing positions to reduce price exposure and capture funding payments.</p>
+<figure style="margin: 14px 0 0; padding: 12px 14px; border-radius: 10px; background: var(--muted)">
+<figcaption style="display: flex; justify-content: space-between; align-items: baseline; gap: 8px; margin-bottom: 10px; font-size: 12px"><span style="font-weight: 600; color: var(--foreground)">One JUP hedge</span><span style="color: var(--muted-foreground)">Illustrative</span></figcaption>
+<div style="display: flex; flex-direction: column; gap: 8px; font-size: 13px">
+<div style="display: flex; align-items: center; gap: 8px"><span style="flex: none; display: inline-flex; align-items: center; gap: 4px; min-width: 58px; padding: 1px 8px; border-radius: 6px; font-size: 12px; font-weight: 600; background: var(--positive-bg); color: var(--positive)"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 17 17 7"></path><path d="M7 7h10v10"></path></svg>Long</span><span style="flex: 1; min-width: 0">JUP spot · Jupiter</span><span style="font-family: 'JetBrains Mono', monospace">$1,000</span></div>
+<div style="display: flex; align-items: center; gap: 8px"><span style="flex: none; display: inline-flex; align-items: center; gap: 4px; min-width: 58px; padding: 1px 8px; border-radius: 6px; font-size: 12px; font-weight: 600; background: color-mix(in srgb, var(--negative) 12%, var(--card)); color: var(--negative)"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m7 7 10 10"></path><path d="M17 7v10H7"></path></svg>Short</span><span style="flex: 1; min-width: 0">JUP-PERP · Phoenix</span><span style="font-family: 'JetBrains Mono', monospace">$1,000</span></div>
+<div style="display: flex; justify-content: space-between; gap: 8px; padding-top: 8px; border-top: 1px dashed var(--input)"><span style="color: var(--muted-foreground)">Net price exposure</span><span style="font-family: 'JetBrains Mono', monospace; font-weight: 600">≈ $0</span></div>
+</div>
+</figure>
+</div>
+</li>
+<li class="ff-how-step">
+<div class="ff-how-head"><span aria-hidden="true" style="width: 40px; height: 40px; flex: none; border-radius: 10px; background: var(--accent); color: var(--accent-foreground); display: inline-flex; align-items: center; justify-content: center"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v16a2 2 0 0 0 2 2h16"></path><path d="m19 9-5 5-4-4-3 3"></path></svg></span><span class="ff-how-line" aria-hidden="true"></span></div>
+<div class="ff-how-body">
+<p aria-hidden="true" style="margin: 0; font-family: 'JetBrains Mono', monospace; font-size: 12px; letter-spacing: .08em; color: var(--muted-foreground)">03</p>
+<h3 style="margin: 2px 0 4px; font-size: 16px; font-weight: 600"><span class="sr-only">Step 3: </span>Track</h3>
+<p style="margin: 0; font-size: 14px; color: var(--muted-foreground)">Monitor funding income, net returns and position health from your portfolio.</p>
+<figure style="margin: 14px 0 0; padding: 12px 14px; border-radius: 10px; background: var(--muted)">
+<figcaption style="display: flex; justify-content: space-between; align-items: baseline; gap: 8px; margin-bottom: 10px; font-size: 12px"><span style="font-weight: 600; color: var(--foreground)">First 7 days</span><span style="color: var(--muted-foreground)">Illustrative</span></figcaption>
+<div style="display: flex; align-items: flex-end; justify-content: space-between; gap: 12px">
+<div><div style="font-size: 12px; color: var(--muted-foreground); white-space: nowrap">Funding earned</div><div style="font-family: 'JetBrains Mono', monospace; font-size: 18px; font-weight: 600; color: var(--positive)">+$10.08</div></div>
+<svg width="112" height="36" viewBox="0 0 112 36" role="img" aria-label="Funding earned grows from $1.44 on day 1 to $10.08 on day 7" style="flex: none; color: var(--positive)"><g fill="currentColor"><rect x="0" y="31" width="12" height="5" rx="2" opacity=".35"></rect><rect x="16" y="26" width="12" height="10" rx="2" opacity=".45"></rect><rect x="32" y="21" width="12" height="15" rx="2" opacity=".55"></rect><rect x="48" y="16" width="12" height="20" rx="2" opacity=".65"></rect><rect x="64" y="11" width="12" height="25" rx="2" opacity=".75"></rect><rect x="80" y="6" width="12" height="30" rx="2" opacity=".85"></rect><rect x="96" y="0" width="12" height="36" rx="2"></rect></g></svg>
+</div>
+<div style="display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 12px; margin-top: 10px; padding-top: 8px; border-top: 1px dashed var(--input); font-size: 13px"><span>Net after $4.30 fees <b style="font-family: 'JetBrains Mono', monospace; font-weight: 600">+$5.78</b></span><span style="display: inline-flex; align-items: center; gap: 4px; color: var(--positive); font-weight: 500"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"></path></svg>Margin healthy</span></div>
+</figure>
+</div>
+</li>
+</ol>
+<div style="margin-top: 20px; padding-top: 16px; border-top: 1px solid var(--border); display: grid; grid-template-columns: repeat(auto-fit, minmax(min(320px, 100%), 1fr)); gap: 10px 24px; font-size: 13px; color: var(--muted-foreground)">
+<p style="margin: 0; display: flex; gap: 8px"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex: none; margin-top: 2px; color: var(--positive)"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"></path><path d="m9 12 2 2 4-4"></path></svg><span><b style="color: var(--foreground); font-weight: 600">Non-custodial.</b> You sign every trade in your own wallet. FundFlow never holds your funds or keys and can't withdraw.</span></p>
+<p style="margin: 0; display: flex; gap: 8px"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex: none; margin-top: 2px; color: var(--warning)"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"></path><path d="M12 9v4"></path><path d="M12 17h.01"></path></svg><span><b style="color: var(--foreground); font-weight: 600">Funding can change or flip.</b> Rates move every hour and can turn negative, and fees, liquidation or venue failure can cause losses. Examples are illustrative, not a forecast or advice.</span></p>
+</div>
+</section>
+</section>
+</sc-if>
+
+<sc-if value="{{isHedges}}" hint-placeholder-val="{{false}}">
+<section aria-labelledby="ff-h-spot" style="display: flex; flex-direction: column; gap: 8px">
+<div style="display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px"><h1 id="ff-h-spot" style="margin: 0; font-size: 28px; line-height: 1.25; font-weight: 600; letter-spacing: -0.02em">Spot + perp</h1><div role="group" aria-label="View" data-seg="" style="display: flex; gap: 2px; padding: 3px; background: var(--muted); border-radius: 10px"><span class="ff-seg-ind" aria-hidden="true"></span><sc-for list="{{modes}}" as="mo" hint-placeholder-count="2"><button onClick="{{mo.pick}}" aria-pressed="{{mo.on}}" style="border: 0; min-height: 30px; padding: 4px 14px; border-radius: 6px; font-weight: 500; background: {{mo.bg}}; color: {{mo.fg}}; box-shadow: {{mo.ring}}">{{mo.label}}</button></sc-for></div></div>
+<sc-if value="{{isSimple}}" hint-placeholder-val="{{true}}"><p style="margin: 0; color: var(--muted-foreground); max-width: 880px">Buy a coin and bet against it by the same amount. The two cancel out, so the price doesn't matter, and you get paid every hour.</p></sc-if>
+<sc-if value="{{isPro}}" hint-placeholder-val="{{false}}"><p style="margin: 0; color: var(--muted-foreground); max-width: 880px">Buy the coin on Jupiter and short the same amount as a perp on a Solana venue. Price moves cancel out and you collect what shorts are paid. Ranked by net APR after perp fees, spot fees and spread for a 7 day hold.</p></sc-if>
+</section>
+
+<section aria-label="Filters" class="ff-filters" style="display: flex; flex-wrap: wrap; gap: 10px; align-items: center">
+<label class="sr-only" for="ff-search">Search assets</label>
+<input id="ff-search" type="search" placeholder="Search JUP, SOL, TSLA" style="height: 36px; padding: 0 12px; border-radius: 8px; border: 1px solid var(--input); background: var(--card); width: 210px; box-shadow: var(--shadow-xs)">
+<div role="group" aria-label="Market type" data-seg="" style="display: flex; gap: 2px; padding: 3px; background: var(--muted); border-radius: 10px"><span class="ff-seg-ind" aria-hidden="true"></span>
+<sc-for list="{{markets}}" as="m" hint-placeholder-count="3">
+<button onClick="{{m.pick}}" aria-pressed="{{m.on}}" style="border: 0; min-height: 30px; padding: 4px 12px; border-radius: 6px; font-weight: 500; background: {{m.bg}}; color: {{m.fg}}; box-shadow: {{m.ring}}">{{m.label}}</button>
+</sc-for>
+</div>
+<button onClick="{{venSpotToggle}}" aria-expanded="{{venSpotOpen}}" aria-controls="ff-venpanel-spot" style="min-height: 36px; padding: 0 12px; border-radius: 8px; border: 1px solid var(--input); background: var(--card); display: inline-flex; align-items: center; gap: 6px; font-weight: 500; box-shadow: var(--shadow-xs)"><span style="color: var(--muted-foreground); font-weight: 400">Venues</span> {{venSpotCount}}<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M6 9l6 6 6-6"></path></svg></button><button onClick="{{toggleWl}}" aria-pressed="{{wlOnly}}" style="min-height: 36px; padding: 0 12px; border-radius: 8px; border: 1px solid var(--input); background: {{wlBg}}; color: {{wlFg}}; display: inline-flex; align-items: center; gap: 6px; font-weight: 500; box-shadow: var(--shadow-xs)"><svg width="15" height="15" viewBox="0 0 24 24" fill="{{wlFill}}" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M12 3.5l2.6 5.3 5.8.8-4.2 4.1 1 5.8L12 16.8l-5.2 2.7 1-5.8-4.2-4.1 5.8-.8z"></path></svg>Watchlist only <span style="color: var(--muted-foreground); font-weight: 400">{{wlCount}}</span></button><sc-if value="{{venSpotOpen}}" hint-placeholder-val="{{false}}"><div id="ff-venpanel-spot" role="group" aria-label="Venues to show" style="flex-basis: 100%; display: flex; flex-wrap: wrap; gap: 6px; padding: 12px; background: var(--card); border: 1px solid var(--border); border-radius: 14px; box-shadow: var(--shadow-sm)"><sc-for list="{{venChipsSol}}" as="vc" hint-placeholder-count="4"><button onClick="{{vc.toggle}}" aria-pressed="{{vc.on}}" style="min-height: 32px; padding: 3px 10px 3px 4px; border-radius: 8px; border: 1px solid {{vc.bd}}; background: {{vc.bg}}; color: {{vc.fg}}; display: inline-flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 500"><sc-if value="{{vc.has}}" hint-placeholder-val="{{true}}"><img src="{{vc.logo}}" alt="" width="20" height="20" style="width: 20px; height: 20px; border-radius: 50%; opacity: {{vc.op}}"></sc-if><sc-if value="{{vc.none}}" hint-placeholder-val="{{false}}"><span aria-hidden="true" style="width: 20px; height: 20px; border-radius: 50%; background: var(--muted); display: inline-flex; align-items: center; justify-content: center; font-size: 11px; font-weight: 600">{{vc.initial}}</span></sc-if>{{vc.name}}</button></sc-for><button onClick="{{venAllOn}}" style="margin-left: auto; border: 0; background: transparent; color: var(--accent-foreground); font-size: 13px; font-weight: 500; padding: 4px 6px">Show all</button></div></sc-if>
+<sc-if value="{{isPro}}" hint-placeholder-val="{{false}}"><sc-for list="{{dropdowns}}" as="d" hint-placeholder-count="4">
+<button aria-haspopup="listbox" aria-expanded="false" style="min-height: 36px; padding: 0 12px; border-radius: 8px; border: 1px solid var(--input); background: var(--card); display: flex; align-items: center; gap: 6px; box-shadow: var(--shadow-xs)"><span style="color: var(--muted-foreground)">{{d.label}}</span> <b style="font-weight: 600">{{d.value}}</b><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M6 9l6 6 6-6"></path></svg></button>
+</sc-for>
+<div style="display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--muted-foreground)">
+<label for="ff-spotfee">Spot fee per side</label>
+<input id="ff-spotfee" inputMode="decimal" defaultValue="10" aria-describedby="ff-spotfee-unit" style="height: 36px; width: 60px; padding: 0 10px; border-radius: 8px; border: 1px solid var(--input); background: var(--card); color: var(--foreground); font-family: 'JetBrains Mono', monospace; box-shadow: var(--shadow-xs)">
+<span id="ff-spotfee-unit">bps</span>
+</div>
+<div role="group" aria-label="Hide flagged rows" style="flex-basis: 100%; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; font-size: 13px; color: var(--muted-foreground)">
+<span aria-hidden="true">Hide flagged</span>
+<sc-for list="{{flags}}" as="f" hint-placeholder-count="5">
+<button onClick="{{f.toggle}}" aria-pressed="{{f.on}}" style="min-height: 30px; border: 1px solid var(--input); background: {{f.bg}}; color: {{f.fg}}; padding: 3px 12px; border-radius: 8px; font-size: 13px; display: flex; align-items: center; gap: 6px"><sc-if value="{{f.on}}" hint-placeholder-val="{{false}}"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" aria-hidden="true"><path d="M5 12l5 5 9-10"></path></svg></sc-if>{{f.label}}</button>
+</sc-for>
+</div></sc-if>
+</section>
+
+<section aria-label="Hedge results" style="display: flex; flex-direction: column; gap: 8px">
+<p role="status" style="margin: 0; font-size: 13px; color: var(--muted-foreground)">{{countText}}</p>
+<sc-if value="{{loading}}" hint-placeholder-val="{{false}}"><div style="background: var(--card); border: 1px solid var(--border); border-radius: 14px; box-shadow: var(--shadow-sm); padding: 18px 16px; display: flex; flex-direction: column; gap: 18px"><span class="sr-only" role="status">Loading rates from CoinGecko</span><div style="display: flex; gap: 16px; align-items: center"><span class="ff-skel" style="width: 24px; height: 24px; border-radius: 50%"></span><span class="ff-skel" style="width: 18%; height: 14px"></span><span class="ff-skel" style="width: 14%; height: 14px"></span><span class="ff-skel" style="flex: 1; height: 14px"></span><span class="ff-skel" style="width: 96px; height: 32px; border-radius: 8px"></span></div><div style="display: flex; gap: 16px; align-items: center"><span class="ff-skel" style="width: 24px; height: 24px; border-radius: 50%"></span><span class="ff-skel" style="width: 18%; height: 14px"></span><span class="ff-skel" style="width: 14%; height: 14px"></span><span class="ff-skel" style="flex: 1; height: 14px"></span><span class="ff-skel" style="width: 96px; height: 32px; border-radius: 8px"></span></div><div style="display: flex; gap: 16px; align-items: center"><span class="ff-skel" style="width: 24px; height: 24px; border-radius: 50%"></span><span class="ff-skel" style="width: 18%; height: 14px"></span><span class="ff-skel" style="width: 14%; height: 14px"></span><span class="ff-skel" style="flex: 1; height: 14px"></span><span class="ff-skel" style="width: 96px; height: 32px; border-radius: 8px"></span></div><div style="display: flex; gap: 16px; align-items: center"><span class="ff-skel" style="width: 24px; height: 24px; border-radius: 50%"></span><span class="ff-skel" style="width: 18%; height: 14px"></span><span class="ff-skel" style="width: 14%; height: 14px"></span><span class="ff-skel" style="flex: 1; height: 14px"></span><span class="ff-skel" style="width: 96px; height: 32px; border-radius: 8px"></span></div><div style="display: flex; gap: 16px; align-items: center"><span class="ff-skel" style="width: 24px; height: 24px; border-radius: 50%"></span><span class="ff-skel" style="width: 18%; height: 14px"></span><span class="ff-skel" style="width: 14%; height: 14px"></span><span class="ff-skel" style="flex: 1; height: 14px"></span><span class="ff-skel" style="width: 96px; height: 32px; border-radius: 8px"></span></div></div></sc-if><sc-if value="{{showPro}}" hint-placeholder-val="{{false}}"><div role="region" aria-label="Spot + perp hedges table" tabindex="0" style="position: relative; background: var(--card); border: 1px solid var(--border); border-radius: 14px; box-shadow: var(--shadow-sm); overflow-x: auto">
+<table style="width: 100%; min-width: 1120px; border-collapse: collapse; font-size: 14px">
+<caption class="sr-only">Spot + perp hedges, sorted by net APR {{sortWord}}. Example data.</caption>
+<thead>
+<tr style="text-align: left; color: var(--foreground); font-size: 14px; border-bottom: 1px solid var(--border)">
+<th scope="col" style="padding: 10px 16px; font-weight: 500; white-space: nowrap">Grade</th>
+<th scope="col" style="padding: 10px 8px; font-weight: 500; white-space: nowrap">Asset</th>
+<th scope="col" style="padding: 10px 8px; font-weight: 500; white-space: nowrap"><span style="display: inline-flex; align-items: center; gap: 6px">Buy spot on <img src="{{jupLogo}}" alt="" width="16" height="16" style="width: 16px; height: 16px; border-radius: 50%"> Jupiter</span></th>
+<th scope="col" style="padding: 10px 8px; font-weight: 500; white-space: nowrap">Short the perp on</th>
+<th scope="col" style="padding: 10px 8px; font-weight: 500; text-align: right; white-space: nowrap">Now</th>
+<th scope="col" style="padding: 10px 8px; font-weight: 500; text-align: right; white-space: nowrap">24h avg</th>
+<th scope="col" style="padding: 10px 8px; font-weight: 500; text-align: right; white-space: nowrap">7d avg</th>
+<th scope="col" style="padding: 10px 8px; font-weight: 500; text-align: right; white-space: nowrap">Expected</th>
+<th scope="col" style="padding: 10px 8px; font-weight: 500; text-align: right; white-space: nowrap">Cost</th>
+<th scope="col" aria-sort="{{sortAria}}" style="padding: 6px 8px; font-weight: 500; text-align: right"><button onClick="{{toggleSort}}" style="border: 0; background: transparent; color: var(--accent-foreground); font-weight: 600; font-size: 13px; padding: 6px 4px; border-radius: 6px">Net APR {{sortArrow}}<span class="sr-only">, sorted {{sortWord}}. Activate to reverse.</span></button></th>
+<th scope="col" style="padding: 10px 16px; font-weight: 500; text-align: right; white-space: nowrap">Action</th>
+</tr>
+</thead>
+<tbody>
+<sc-for list="{{hedges}}" as="h" hint-placeholder-count="6">
+<tr style="border-top: 1px solid var(--border)">
+<td style="padding: 12px 16px"><span style="display: inline-flex; width: 28px; height: 28px; border-radius: 6px; align-items: center; justify-content: center; font-weight: 600; background: {{h.gbg}}; color: {{h.gfg}}"><span class="sr-only">Grade </span>{{h.grade}}</span></td>
+<td style="padding: 12px 8px"><div style="display: flex; align-items: center; gap: 8px"><button onClick="{{h.star}}" aria-pressed="{{h.starred}}" class="{{h.popCls}}" style="border: 0; background: transparent; width: 28px; height: 28px; border-radius: 6px; display: inline-flex; align-items: center; justify-content: center; flex: none; color: {{h.starColor}}; padding: 0"><svg width="16" height="16" viewBox="0 0 24 24" fill="{{h.starFill}}" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M12 3.5l2.6 5.3 5.8.8-4.2 4.1 1 5.8L12 16.8l-5.2 2.7 1-5.8-4.2-4.1 5.8-.8z"></path></svg><span class="sr-only">Watch {{h.asset}}</span></button><img src="{{h.coin}}" alt="" width="24" height="24" style="width: 24px; height: 24px; border-radius: 50%; display: block; flex: none"><div><div style="font-weight: 600">{{h.asset}}</div><sc-if value="{{h.flag}}" hint-placeholder-val="{{false}}"><div style="margin-top: 2px; font-size: 12px; color: var(--warning); display: flex; align-items: center; gap: 4px; white-space: nowrap"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><path d="M12 3l10 18H2z"></path><path d="M12 10v5"></path><path d="M12 18h.01"></path></svg><span><span class="sr-only">Warning: </span>{{h.flag}}</span></div></sc-if></div></div></td>
+<td style="padding: 12px 8px"><div style="display: flex; align-items: center; gap: 8px"><span style="font-family: 'JetBrains Mono', monospace">{{h.spot}}</span></div></td>
+<td style="padding: 12px 8px"><div style="display: flex; align-items: center; gap: 8px"><img src="{{h.logo}}" alt="" width="24" height="24" style="width: 24px; height: 24px; border-radius: 50%; display: block; flex: none"><span>{{h.venue}}</span><span style="font-size: 13px; color: var(--muted-foreground); font-family: 'JetBrains Mono', monospace">{{h.ticker}}</span></div></td>
+<td style="padding: 12px 8px; text-align: right; font-family: 'JetBrains Mono', monospace; color: var(--positive)" class="{{h.flashCls}}">{{h.now}}</td>
+<td style="padding: 12px 8px; text-align: right; font-family: 'JetBrains Mono', monospace; color: var(--positive)">{{h.d1}}</td>
+<td style="padding: 12px 8px; text-align: right; font-family: 'JetBrains Mono', monospace; color: var(--positive)">{{h.d7}}</td>
+<td style="padding: 12px 8px; text-align: right; font-family: 'JetBrains Mono', monospace; color: var(--positive)">{{h.exp}}</td>
+<td style="padding: 12px 8px; text-align: right; font-family: 'JetBrains Mono', monospace; color: var(--muted-foreground); white-space: nowrap">{{h.cost}}</td>
+<td style="padding: 12px 8px; text-align: right; font-family: 'JetBrains Mono', monospace"><div style="color: var(--positive); font-weight: 600">{{h.napr}}</div><div style="font-size: 12px; color: var(--muted-foreground); white-space: nowrap">Break-even {{h.be}}</div><div style="font-size: 12px; color: var(--muted-foreground); white-space: nowrap">Max {{h.max}}</div></td>
+<td style="padding: 12px 16px; text-align: right; white-space: nowrap">
+<sc-if value="{{h.oneClick}}" hint-placeholder-val="{{true}}">
+<button style="min-height: 36px; padding: 0 16px; border-radius: 8px; border: 0; background: var(--primary); color: var(--primary-foreground); font-weight: 500; box-shadow: var(--shadow-xs)">Hedge<span class="sr-only"> {{h.asset}} on {{h.venue}}</span></button>
+</sc-if>
+<sc-if value="{{h.soon}}" hint-placeholder-val="{{false}}">
+<div style="display: flex; flex-direction: column; align-items: flex-end; gap: 4px">
+<a href="#" style="min-height: 36px; padding: 0 12px; border-radius: 8px; border: 1px solid var(--input); display: inline-flex; align-items: center; gap: 4px; font-weight: 500; text-decoration: none">Trade<span class="sr-only">: {{h.asset}} on {{h.venue}}, opens in a new tab</span> <span aria-hidden="true">↗</span></a>
+<span style="font-size: 12px; color: var(--muted-foreground)">One-click coming soon</span>
+</div>
+</sc-if>
+</td>
+</tr>
+</sc-for>
+</tbody>
+</table>
+</div></sc-if>
+<sc-if value="{{showSimple}}" hint-placeholder-val="{{true}}">
+<div role="region" aria-label="Spot + perp hedges, simple view" tabindex="0" style="position: relative; background: var(--card); border: 1px solid var(--border); border-radius: 14px; box-shadow: var(--shadow-sm); overflow-x: auto">
+<table class="ff-cards" style="width: 100%; min-width: 820px; border-collapse: collapse; font-size: 15px">
+<caption class="sr-only">Spot + perp hedges, simple view, best first. Example data.</caption>
+<thead><tr style="text-align: left; color: var(--foreground); font-size: 14px; border-bottom: 1px solid var(--border)">
+<th scope="col" style="padding: 10px 16px; font-weight: 500; white-space: nowrap">Coin</th><th scope="col" style="padding: 10px 8px; font-weight: 500; white-space: nowrap">Bet against it on</th><th scope="col" style="padding: 10px 8px; font-weight: 500; text-align: right; white-space: nowrap">You earn</th><th scope="col" style="padding: 10px 8px; font-weight: 500; text-align: right; white-space: nowrap">Fees paid back in</th><th scope="col" style="padding: 10px 8px; font-weight: 500; white-space: nowrap">Risk</th><th scope="col" style="padding: 10px 16px; font-weight: 500; text-align: right; white-space: nowrap">Action</th>
+</tr></thead>
+<tbody>
+<sc-for list="{{hedges}}" as="h" hint-placeholder-count="6">
+<tr style="border-top: 1px solid var(--border)">
+<td class="ff-c-full" style="padding: 14px 16px"><div style="display: flex; align-items: center; gap: 8px"><button onClick="{{h.star}}" aria-pressed="{{h.starred}}" class="{{h.popCls}}" style="border: 0; background: transparent; width: 28px; height: 28px; border-radius: 6px; display: inline-flex; align-items: center; justify-content: center; flex: none; color: {{h.starColor}}; padding: 0"><svg width="16" height="16" viewBox="0 0 24 24" fill="{{h.starFill}}" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M12 3.5l2.6 5.3 5.8.8-4.2 4.1 1 5.8L12 16.8l-5.2 2.7 1-5.8-4.2-4.1 5.8-.8z"></path></svg><span class="sr-only">Watch {{h.asset}}</span></button><img src="{{h.coin}}" alt="" width="24" height="24" style="width: 24px; height: 24px; border-radius: 50%; display: block; flex: none"><div><div style="font-weight: 600">{{h.asset}}</div><sc-if value="{{h.flag}}" hint-placeholder-val="{{false}}"><div style="margin-top: 2px; font-size: 12px; color: var(--warning); display: flex; align-items: center; gap: 4px; white-space: nowrap"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><path d="M12 3l10 18H2z"></path><path d="M12 10v5"></path><path d="M12 18h.01"></path></svg><span><span class="sr-only">Warning: </span>{{h.flag}}</span></div></sc-if></div></div></td>
+<td data-label="Bet against it on" style="padding: 12px 8px"><div style="display: flex; align-items: center; gap: 8px"><img src="{{h.logo}}" alt="" width="24" height="24" style="width: 24px; height: 24px; border-radius: 50%; display: block; flex: none"><span>{{h.venue}}</span></div></td>
+<td data-label="You earn" style="padding: 12px 8px; text-align: right"><div class="{{h.flashCls}}" style="color: var(--positive); font-weight: 600; font-family: 'JetBrains Mono', monospace">≈ {{h.perDay}}</div><div style="font-size: 12px; color: var(--muted-foreground)">a day on $1,000</div></td>
+<td data-label="Fees paid back in" style="padding: 12px 8px; text-align: right">{{h.beWords}}</td>
+<td data-label="Risk" style="padding: 12px 8px"><span style="display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border-radius: 8px; font-size: 13px; font-weight: 500; background: {{h.gbg}}; color: {{h.gfg}}">{{h.risk}}</span></td>
+<td class="ff-c-full ff-c-act" style="padding: 14px 16px; text-align: right; white-space: nowrap"><div style="display: flex; flex-direction: column; align-items: flex-end; gap: 4px"><a href="#" style="min-height: 36px; padding: 0 12px; border-radius: 8px; border: 1px solid var(--input); display: inline-flex; align-items: center; gap: 4px; font-weight: 500; text-decoration: none">Trade<span class="sr-only">: {{h.asset}} on {{h.venue}}, opens in a new tab</span> <span aria-hidden="true">↗</span></a><span style="font-size: 12px; color: var(--muted-foreground)">One-click coming soon</span></div></td>
+</tr>
+</sc-for>
+</tbody>
+</table>
+</div>
+</sc-if>
+<sc-if value="{{hedgesEmpty}}" hint-placeholder-val="{{false}}"><p style="margin: 0; padding: 20px; text-align: center; background: var(--card); border: 1px dashed var(--input); border-radius: 14px; color: var(--muted-foreground)">Nothing on your watchlist here yet. Tap the star next to a coin to add it.</p></sc-if>
+</section>
+</sc-if>
+
+<sc-if value="{{isGaps}}" hint-placeholder-val="{{false}}">
+<section aria-labelledby="ff-h-gaps" style="display: flex; flex-direction: column; gap: 16px">
+<div>
+<div style="display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 6px"><h1 id="ff-h-gaps" style="margin: 0; font-size: 28px; line-height: 1.25; font-weight: 600; letter-spacing: -0.02em">Perp + perp funding scanner</h1><div role="group" aria-label="View" data-seg="" style="display: flex; gap: 2px; padding: 3px; background: var(--muted); border-radius: 10px"><span class="ff-seg-ind" aria-hidden="true"></span><sc-for list="{{modes}}" as="mo" hint-placeholder-count="2"><button onClick="{{mo.pick}}" aria-pressed="{{mo.on}}" style="border: 0; min-height: 30px; padding: 4px 14px; border-radius: 6px; font-weight: 500; background: {{mo.bg}}; color: {{mo.fg}}; box-shadow: {{mo.ring}}">{{mo.label}}</button></sc-for></div></div>
+<sc-if value="{{isSimple}}" hint-placeholder-val="{{true}}"><p style="margin: 0; color: var(--muted-foreground); max-width: 880px">One exchange pays you more than another for the same coin. Bet against it where the pay is high and for it where it is low. You place both trades yourself; FundFlow only finds them.</p></sc-if><sc-if value="{{isPro}}" hint-placeholder-val="{{false}}"><p style="margin: 0; color: var(--muted-foreground); max-width: 880px">Scan only. At least one Solana leg, 20%+ APR after 4 taker fees, $10,000 per leg. FundFlow never places these trades: the links open each venue.</p></sc-if>
+</div>
+<div class="ff-filters" style="display: flex; flex-wrap: wrap; gap: 10px; align-items: center"><label class="sr-only" for="ff-search-pp">Search assets</label><input id="ff-search-pp" type="search" placeholder="Search PUMP, JUP, HYPE" style="height: 36px; padding: 0 12px; border-radius: 8px; border: 1px solid var(--input); background: var(--card); width: 240px; box-shadow: var(--shadow-xs)"><button onClick="{{venGapsToggle}}" aria-expanded="{{venGapsOpen}}" aria-controls="ff-venpanel-gaps" style="min-height: 36px; padding: 0 12px; border-radius: 8px; border: 1px solid var(--input); background: var(--card); display: inline-flex; align-items: center; gap: 6px; font-weight: 500; box-shadow: var(--shadow-xs)"><span style="color: var(--muted-foreground); font-weight: 400">Venues</span> {{venGapsCount}}<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M6 9l6 6 6-6"></path></svg></button><button onClick="{{toggleWl}}" aria-pressed="{{wlOnly}}" style="min-height: 36px; padding: 0 12px; border-radius: 8px; border: 1px solid var(--input); background: {{wlBg}}; color: {{wlFg}}; display: inline-flex; align-items: center; gap: 6px; font-weight: 500; box-shadow: var(--shadow-xs)"><svg width="15" height="15" viewBox="0 0 24 24" fill="{{wlFill}}" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M12 3.5l2.6 5.3 5.8.8-4.2 4.1 1 5.8L12 16.8l-5.2 2.7 1-5.8-4.2-4.1 5.8-.8z"></path></svg>Watchlist only <span style="color: var(--muted-foreground); font-weight: 400">{{wlCount}}</span></button><sc-if value="{{venGapsOpen}}" hint-placeholder-val="{{false}}"><div id="ff-venpanel-gaps" role="group" aria-label="Venues to show" style="flex-basis: 100%; display: flex; flex-wrap: wrap; gap: 6px; padding: 12px; background: var(--card); border: 1px solid var(--border); border-radius: 14px; box-shadow: var(--shadow-sm)"><div style="flex-basis: 100%; font-size: 12px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--muted-foreground); margin-top: 4px">Solana</div><sc-for list="{{venChipsSol}}" as="vc" hint-placeholder-count="4"><button onClick="{{vc.toggle}}" aria-pressed="{{vc.on}}" style="min-height: 32px; padding: 3px 10px 3px 4px; border-radius: 8px; border: 1px solid {{vc.bd}}; background: {{vc.bg}}; color: {{vc.fg}}; display: inline-flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 500"><sc-if value="{{vc.has}}" hint-placeholder-val="{{true}}"><img src="{{vc.logo}}" alt="" width="20" height="20" style="width: 20px; height: 20px; border-radius: 50%; opacity: {{vc.op}}"></sc-if><sc-if value="{{vc.none}}" hint-placeholder-val="{{false}}"><span aria-hidden="true" style="width: 20px; height: 20px; border-radius: 50%; background: var(--muted); display: inline-flex; align-items: center; justify-content: center; font-size: 11px; font-weight: 600">{{vc.initial}}</span></sc-if>{{vc.name}}</button></sc-for><div style="flex-basis: 100%; font-size: 12px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--muted-foreground); margin-top: 4px">Other venues</div><sc-for list="{{venChipsOther}}" as="vc" hint-placeholder-count="4"><button onClick="{{vc.toggle}}" aria-pressed="{{vc.on}}" style="min-height: 32px; padding: 3px 10px 3px 4px; border-radius: 8px; border: 1px solid {{vc.bd}}; background: {{vc.bg}}; color: {{vc.fg}}; display: inline-flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 500"><sc-if value="{{vc.has}}" hint-placeholder-val="{{true}}"><img src="{{vc.logo}}" alt="" width="20" height="20" style="width: 20px; height: 20px; border-radius: 50%; opacity: {{vc.op}}"></sc-if><sc-if value="{{vc.none}}" hint-placeholder-val="{{false}}"><span aria-hidden="true" style="width: 20px; height: 20px; border-radius: 50%; background: var(--muted); display: inline-flex; align-items: center; justify-content: center; font-size: 11px; font-weight: 600">{{vc.initial}}</span></sc-if>{{vc.name}}</button></sc-for><button onClick="{{venAllOn}}" style="margin-left: auto; border: 0; background: transparent; color: var(--accent-foreground); font-size: 13px; font-weight: 500; padding: 4px 6px">Show all</button></div></sc-if></div>
+<sc-if value="{{loading}}" hint-placeholder-val="{{false}}"><div style="background: var(--card); border: 1px solid var(--border); border-radius: 14px; box-shadow: var(--shadow-sm); padding: 18px 16px; display: flex; flex-direction: column; gap: 18px"><span class="sr-only" role="status">Loading rates from CoinGecko</span><div style="display: flex; gap: 16px; align-items: center"><span class="ff-skel" style="width: 24px; height: 24px; border-radius: 50%"></span><span class="ff-skel" style="width: 18%; height: 14px"></span><span class="ff-skel" style="width: 14%; height: 14px"></span><span class="ff-skel" style="flex: 1; height: 14px"></span><span class="ff-skel" style="width: 96px; height: 32px; border-radius: 8px"></span></div><div style="display: flex; gap: 16px; align-items: center"><span class="ff-skel" style="width: 24px; height: 24px; border-radius: 50%"></span><span class="ff-skel" style="width: 18%; height: 14px"></span><span class="ff-skel" style="width: 14%; height: 14px"></span><span class="ff-skel" style="flex: 1; height: 14px"></span><span class="ff-skel" style="width: 96px; height: 32px; border-radius: 8px"></span></div><div style="display: flex; gap: 16px; align-items: center"><span class="ff-skel" style="width: 24px; height: 24px; border-radius: 50%"></span><span class="ff-skel" style="width: 18%; height: 14px"></span><span class="ff-skel" style="width: 14%; height: 14px"></span><span class="ff-skel" style="flex: 1; height: 14px"></span><span class="ff-skel" style="width: 96px; height: 32px; border-radius: 8px"></span></div><div style="display: flex; gap: 16px; align-items: center"><span class="ff-skel" style="width: 24px; height: 24px; border-radius: 50%"></span><span class="ff-skel" style="width: 18%; height: 14px"></span><span class="ff-skel" style="width: 14%; height: 14px"></span><span class="ff-skel" style="flex: 1; height: 14px"></span><span class="ff-skel" style="width: 96px; height: 32px; border-radius: 8px"></span></div><div style="display: flex; gap: 16px; align-items: center"><span class="ff-skel" style="width: 24px; height: 24px; border-radius: 50%"></span><span class="ff-skel" style="width: 18%; height: 14px"></span><span class="ff-skel" style="width: 14%; height: 14px"></span><span class="ff-skel" style="flex: 1; height: 14px"></span><span class="ff-skel" style="width: 96px; height: 32px; border-radius: 8px"></span></div></div></sc-if><sc-if value="{{showPro}}" hint-placeholder-val="{{false}}"><div role="region" aria-label="Perp + perp funding table" tabindex="0" style="position: relative; background: var(--card); border: 1px solid var(--border); border-radius: 14px; box-shadow: var(--shadow-sm); overflow-x: auto">
+<table style="width: 100%; min-width: 1040px; border-collapse: collapse; font-size: 14px">
+<caption class="sr-only">Perp + perp funding scanner, sorted by spread APR descending. Example data.</caption>
+<thead><tr style="text-align: left; color: var(--foreground); font-size: 14px; border-bottom: 1px solid var(--border)">
+<th scope="col" style="padding: 10px 16px; font-weight: 500; white-space: nowrap">Asset</th>
+<th scope="col" style="padding: 10px 8px; font-weight: 500; white-space: nowrap">Short leg</th>
+<th scope="col" style="padding: 10px 8px; font-weight: 500; white-space: nowrap">Long leg</th>
+<th scope="col" aria-sort="descending" style="padding: 12px 8px; font-weight: 600; text-align: right; color: var(--foreground)">Spread APR <span aria-hidden="true">↓</span></th>
+<th scope="col" style="padding: 10px 8px; font-weight: 500; text-align: right; white-space: nowrap">Next payment</th>
+<th scope="col" style="padding: 10px 8px; font-weight: 500; text-align: right; white-space: nowrap">Price diff</th>
+<th scope="col" style="padding: 10px 16px; font-weight: 500; text-align: right; white-space: nowrap">Trade on venue</th>
+</tr></thead>
+<tbody>
+<sc-for list="{{gaps}}" as="g" hint-placeholder-count="5">
+<tr style="border-top: 1px solid var(--border)">
+<td style="padding: 12px 16px; font-weight: 600"><div style="display: flex; align-items: center; gap: 8px"><button onClick="{{g.star}}" aria-pressed="{{g.starred}}" class="{{g.popCls}}" style="border: 0; background: transparent; width: 28px; height: 28px; border-radius: 6px; display: inline-flex; align-items: center; justify-content: center; flex: none; color: {{g.starColor}}; padding: 0"><svg width="16" height="16" viewBox="0 0 24 24" fill="{{g.starFill}}" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M12 3.5l2.6 5.3 5.8.8-4.2 4.1 1 5.8L12 16.8l-5.2 2.7 1-5.8-4.2-4.1 5.8-.8z"></path></svg><span class="sr-only">Watch {{g.asset}}</span></button><img src="{{g.coin}}" alt="" width="24" height="24" style="width: 24px; height: 24px; border-radius: 50%; display: block; flex: none"><span>{{g.asset}}</span></div></td>
+<td style="padding: 12px 8px"><div style="display: flex; align-items: center; gap: 8px"><sc-if value="{{g.shas}}" hint-placeholder-val="{{true}}"><img src="{{g.slogo}}" alt="" width="24" height="24" style="width: 24px; height: 24px; border-radius: 50%; display: block; flex: none"></sc-if><sc-if value="{{g.snone}}" hint-placeholder-val="{{false}}"><span aria-hidden="true" style="width: 24px; height: 24px; border-radius: 50%; background: var(--muted); border: 1px solid var(--border); display: inline-flex; align-items: center; justify-content: center; font-size: 12px; font-weight: 600">{{g.si}}</span></sc-if><span>{{g.short}}</span> <span style="color: var(--positive); font-family: 'JetBrains Mono', monospace; font-size: 13px">{{g.sr}}</span></div></td>
+<td style="padding: 12px 8px"><div style="display: flex; align-items: center; gap: 8px"><sc-if value="{{g.lhas}}" hint-placeholder-val="{{true}}"><img src="{{g.llogo}}" alt="" width="24" height="24" style="width: 24px; height: 24px; border-radius: 50%; display: block; flex: none"></sc-if><sc-if value="{{g.lnone}}" hint-placeholder-val="{{false}}"><span aria-hidden="true" style="width: 24px; height: 24px; border-radius: 50%; background: var(--muted); border: 1px solid var(--border); display: inline-flex; align-items: center; justify-content: center; font-size: 12px; font-weight: 600">{{g.li}}</span></sc-if><span>{{g.long}}</span> <span style="color: var(--muted-foreground); font-family: 'JetBrains Mono', monospace; font-size: 13px">{{g.lr}}</span></div></td>
+<td style="padding: 12px 8px; text-align: right; color: var(--positive); font-weight: 600; font-family: 'JetBrains Mono', monospace" class="{{g.flashCls}}">{{g.gap}}</td>
+<td style="padding: 12px 8px; text-align: right; font-family: 'JetBrains Mono', monospace">{{g.next}}</td>
+<td style="padding: 12px 8px; text-align: right; font-family: 'JetBrains Mono', monospace; color: var(--muted-foreground)">{{g.pg}}</td>
+<td style="padding: 12px 16px; text-align: right; white-space: nowrap">
+<a href="#" style="min-height: 34px; padding: 0 10px; border-radius: 8px; border: 1px solid var(--input); display: inline-flex; align-items: center; font-size: 13px; text-decoration: none">Short on&#160;{{g.short}}<span class="sr-only">: {{g.asset}}, opens in a new tab</span><span aria-hidden="true">&#160;↗</span></a>
+<a href="#" style="min-height: 34px; padding: 0 10px; border-radius: 8px; border: 1px solid var(--input); display: inline-flex; align-items: center; font-size: 13px; margin-left: 6px; text-decoration: none">Long on&#160;{{g.long}}<span class="sr-only">: {{g.asset}}, opens in a new tab</span><span aria-hidden="true">&#160;↗</span></a>
+</td>
+</tr>
+</sc-for>
+</tbody>
+</table>
+</div></sc-if>
+<sc-if value="{{showSimple}}" hint-placeholder-val="{{true}}">
+<div role="region" aria-label="Perp + perp funding, simple view" tabindex="0" style="position: relative; background: var(--card); border: 1px solid var(--border); border-radius: 14px; box-shadow: var(--shadow-sm); overflow-x: auto">
+<table class="ff-cards" style="width: 100%; min-width: 820px; border-collapse: collapse; font-size: 15px">
+<caption class="sr-only">Perp + perp funding scanner, simple view, best first. Example data.</caption>
+<thead><tr style="text-align: left; color: var(--foreground); font-size: 14px; border-bottom: 1px solid var(--border)">
+<th scope="col" style="padding: 10px 16px; font-weight: 500; white-space: nowrap">Coin</th><th scope="col" style="padding: 10px 8px; font-weight: 500; white-space: nowrap">Bet against it on</th><th scope="col" style="padding: 10px 8px; font-weight: 500; white-space: nowrap">Bet for it on</th><th scope="col" style="padding: 10px 8px; font-weight: 500; text-align: right; white-space: nowrap">You earn</th><th scope="col" style="padding: 10px 16px; font-weight: 500; text-align: right; white-space: nowrap">Trade on each exchange</th>
+</tr></thead>
+<tbody>
+<sc-for list="{{gaps}}" as="g" hint-placeholder-count="5">
+<tr style="border-top: 1px solid var(--border)">
+<td class="ff-c-full" style="padding: 14px 16px; font-weight: 600"><div style="display: flex; align-items: center; gap: 8px"><button onClick="{{g.star}}" aria-pressed="{{g.starred}}" class="{{g.popCls}}" style="border: 0; background: transparent; width: 28px; height: 28px; border-radius: 6px; display: inline-flex; align-items: center; justify-content: center; flex: none; color: {{g.starColor}}; padding: 0"><svg width="16" height="16" viewBox="0 0 24 24" fill="{{g.starFill}}" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M12 3.5l2.6 5.3 5.8.8-4.2 4.1 1 5.8L12 16.8l-5.2 2.7 1-5.8-4.2-4.1 5.8-.8z"></path></svg><span class="sr-only">Watch {{g.asset}}</span></button><img src="{{g.coin}}" alt="" width="24" height="24" style="width: 24px; height: 24px; border-radius: 50%; display: block; flex: none"><span>{{g.asset}}</span></div></td>
+<td data-label="Bet against it on" style="padding: 12px 8px"><div style="display: flex; align-items: center; gap: 8px"><sc-if value="{{g.shas}}" hint-placeholder-val="{{true}}"><img src="{{g.slogo}}" alt="" width="24" height="24" style="width: 24px; height: 24px; border-radius: 50%; display: block; flex: none"></sc-if><sc-if value="{{g.snone}}" hint-placeholder-val="{{false}}"><span aria-hidden="true" style="width: 24px; height: 24px; border-radius: 50%; background: var(--muted); border: 1px solid var(--border); display: inline-flex; align-items: center; justify-content: center; font-size: 12px; font-weight: 600">{{g.si}}</span></sc-if><span>{{g.short}}</span></div></td>
+<td data-label="Bet for it on" style="padding: 12px 8px"><div style="display: flex; align-items: center; gap: 8px"><sc-if value="{{g.lhas}}" hint-placeholder-val="{{true}}"><img src="{{g.llogo}}" alt="" width="24" height="24" style="width: 24px; height: 24px; border-radius: 50%; display: block; flex: none"></sc-if><sc-if value="{{g.lnone}}" hint-placeholder-val="{{false}}"><span aria-hidden="true" style="width: 24px; height: 24px; border-radius: 50%; background: var(--muted); border: 1px solid var(--border); display: inline-flex; align-items: center; justify-content: center; font-size: 12px; font-weight: 600">{{g.li}}</span></sc-if><span>{{g.long}}</span></div></td>
+<td data-label="You earn" class="ff-c-full" style="padding: 12px 8px; text-align: right"><div class="{{g.flashCls}}" style="color: var(--positive); font-weight: 600; font-family: 'JetBrains Mono', monospace">≈ {{g.perDay}}</div><div style="font-size: 12px; color: var(--muted-foreground)">a day on $10,000 each side</div></td>
+<td class="ff-c-full ff-c-act" style="padding: 14px 16px; text-align: right; white-space: nowrap"><a href="#" style="min-height: 34px; padding: 0 10px; border-radius: 8px; border: 1px solid var(--input); display: inline-flex; align-items: center; font-size: 13px; text-decoration: none">Short on&#160;{{g.short}}<span class="sr-only">: {{g.asset}}, opens in a new tab</span><span aria-hidden="true">&#160;↗</span></a><a href="#" style="min-height: 34px; padding: 0 10px; border-radius: 8px; border: 1px solid var(--input); display: inline-flex; align-items: center; font-size: 13px; text-decoration: none; margin-left: 6px">Long on&#160;{{g.long}}<span class="sr-only">: {{g.asset}}, opens in a new tab</span><span aria-hidden="true">&#160;↗</span></a></td>
+</tr>
+</sc-for>
+</tbody>
+</table>
+</div>
+</sc-if>
+<sc-if value="{{gapsEmpty}}" hint-placeholder-val="{{false}}"><p style="margin: 0; padding: 20px; text-align: center; background: var(--card); border: 1px dashed var(--input); border-radius: 14px; color: var(--muted-foreground)">Nothing on your watchlist here yet. Tap the star next to a coin to add it.</p></sc-if>
+</section>
+</sc-if>
+
+<sc-if value="{{isMine}}" hint-placeholder-val="{{false}}">
+<section aria-labelledby="ff-h-pos" style="display: flex; flex-direction: column; gap: 16px">
+<h1 id="ff-h-pos" style="margin: 0; font-size: 28px; line-height: 1.25; font-weight: 600; letter-spacing: -0.02em">Portfolio</h1>
+<section aria-labelledby="ff-h-value" style="background: var(--card); border: 1px solid var(--border); border-radius: 14px; box-shadow: var(--shadow-sm); padding: 24px; display: flex; flex-direction: column; gap: 12px">
+<div style="display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-start; gap: 12px">
+<div><h2 id="ff-h-value" style="margin: 0; font-size: 14px; font-weight: 500; color: var(--muted-foreground)">Equity</h2>
+<p style="margin: 4px 0 0; font-size: 30px; font-weight: 600; font-family: 'JetBrains Mono', monospace">{{equityText}}</p>
+<p style="margin: 2px 0 0; font-size: 14px; color: var(--positive); font-weight: 500">{{pChange}}</p></div>
+<div role="group" aria-label="Chart range" data-seg="" style="display: flex; gap: 2px; padding: 3px; background: var(--muted); border-radius: 10px"><span class="ff-seg-ind" aria-hidden="true"></span>
+<sc-for list="{{pRanges}}" as="r" hint-placeholder-count="3"><button onClick="{{r.pick}}" aria-pressed="{{r.on}}" style="border: 0; min-height: 30px; padding: 4px 12px; border-radius: 8px; font-weight: 500; background: {{r.bg}}; color: {{r.fg}}; box-shadow: {{r.ring}}">{{r.label}}</button></sc-for>
+</div>
+</div>
+<svg viewBox="0 0 600 160" preserveAspectRatio="none" width="100%" height="160" role="img" aria-label="{{pAria}}" class="{{revealCls}}" style="display: block">
+<path d="{{pArea}}" style="fill: color-mix(in srgb, var(--positive) 12%, transparent); stroke: none"></path>
+<path d="{{pLine}}" style="fill: none; stroke: var(--positive); stroke-width: 2; vector-effect: non-scaling-stroke"></path>
+</svg>
+<div style="display: flex; justify-content: space-between; font-size: 12px; color: var(--muted-foreground)"><span>{{pFrom}}</span><span>{{pTo}}</span></div>
+</section>
+<dl class="ff-stats" style="margin: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px">
+<sc-for list="{{stats}}" as="s" hint-placeholder-count="4">
+<div style="background: var(--card); border: 1px solid var(--border); border-radius: 14px; box-shadow: var(--shadow-sm); padding: 14px 16px">
+<dt style="font-size: 13px; color: var(--muted-foreground)">{{s.label}}</dt>
+<dd style="margin: 4px 0 0; font-size: 22px; font-weight: 600; font-family: 'JetBrains Mono', monospace; color: {{s.color}}">{{s.value}}</dd>
+</div>
+</sc-for>
+</dl>
+<h2 style="margin: 8px 0 0; font-size: 18px; font-weight: 600">Open hedges</h2>
+<article aria-label="JUP hedge on Phoenix" style="background: var(--card); border: 1px solid var(--border); border-radius: 14px; box-shadow: var(--shadow-sm); padding: 16px; display: flex; flex-wrap: wrap; gap: 16px; align-items: center">
+<div style="flex: 1 1 240px">
+<h2 style="margin: 0; font-size: 16px; font-weight: 600">JUP hedge · Phoenix</h2>
+<p style="margin: 2px 0 0; font-size: 13px; color: var(--muted-foreground)">1,190 JUP spot + 1,190 JUP-PERP short · 2x · protection stop $1.105</p>
+</div>
+<div style="flex: 1 1 180px"><div style="font-size: 13px; color: var(--muted-foreground)">Margin health</div><div style="color: var(--positive); font-weight: 600; display: flex; align-items: center; gap: 6px"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" aria-hidden="true"><path d="M5 12l5 5 9-10"></path></svg>Healthy · 45% from liquidation</div></div>
+<div style="flex: 1 1 160px"><div style="font-size: 13px; color: var(--muted-foreground)">Next payment</div><div style="font-family: 'JetBrains Mono', monospace">+$0.06 in 23m</div></div>
+<div style="display: flex; gap: 8px">
+<button style="min-height: 36px; padding: 0 14px; border-radius: 8px; border: 1px solid var(--input); background: var(--card); font-weight: 500; box-shadow: var(--shadow-xs)">Rebalance<span class="sr-only">: JUP hedge</span></button>
+<button style="min-height: 36px; padding: 0 14px; border-radius: 8px; border: 1px solid var(--input); background: var(--card); font-weight: 500; box-shadow: var(--shadow-xs)">Close hedge<span class="sr-only">: JUP</span></button>
+</div>
+</article>
+<h2 id="ff-h-hist" style="margin: 8px 0 0; font-size: 18px; font-weight: 600">History</h2>
+<div role="region" aria-labelledby="ff-h-hist" tabindex="0" style="position: relative; background: var(--card); border: 1px solid var(--border); border-radius: 14px; box-shadow: var(--shadow-sm); overflow-x: auto">
+<table class="ff-cards" style="width: 100%; min-width: 760px; border-collapse: collapse; font-size: 14px">
+<caption class="sr-only">Trades and funding payments. Example data.</caption>
+<thead><tr style="text-align: left; color: var(--foreground); font-size: 14px; border-bottom: 1px solid var(--border)">
+<th scope="col" style="padding: 10px 16px; font-weight: 500; white-space: nowrap">Time</th>
+<th scope="col" style="padding: 10px 8px; font-weight: 500; white-space: nowrap">Type</th>
+<th scope="col" style="padding: 10px 8px; font-weight: 500; white-space: nowrap">Details</th>
+<th scope="col" style="padding: 10px 8px; font-weight: 500; white-space: nowrap; text-align: right">Amount</th>
+<th scope="col" style="padding: 10px 8px; font-weight: 500; white-space: nowrap">Sent from</th>
+<th scope="col" style="padding: 10px 16px; font-weight: 500; white-space: nowrap; text-align: right">Transaction</th>
+</tr></thead>
+<tbody>
+<sc-for list="{{history}}" as="hx" hint-placeholder-count="4">
+<tr style="border-top: 1px solid var(--border)">
+<td data-label="Time" style="padding: 12px 16px; white-space: nowrap; color: var(--muted-foreground)">{{hx.time}}</td>
+<td data-label="Type" style="padding: 12px 8px; white-space: nowrap; font-weight: 500">{{hx.type}}</td>
+<td data-label="Details" class="ff-c-full" style="padding: 12px 8px">{{hx.detail}}</td>
+<td data-label="Amount" style="padding: 12px 8px; text-align: right; white-space: nowrap; font-family: 'JetBrains Mono', monospace; color: {{hx.color}}">{{hx.amount}}</td>
+<td data-label="Sent from" style="padding: 12px 8px; white-space: nowrap"><span style="padding: 2px 8px; border-radius: 8px; font-size: 12px; font-weight: 500; background: {{hx.srcBg}}; color: {{hx.srcFg}}">{{hx.source}}</span></td>
+<td class="ff-c-full" style="padding: 12px 16px; text-align: right; white-space: nowrap"><a href="#" style="font-size: 13px">Solscan<span class="sr-only">: {{hx.type}}, {{hx.time}}</span> <span aria-hidden="true">↗</span></a></td>
+</tr>
+</sc-for>
+</tbody>
+</table>
+</div>
+<p style="margin: 0; font-size: 13px; color: var(--muted-foreground)">FundFlow tags trades it sends for you. Funding payments and trades you place on a venue's own site show that venue.</p>
+<button onClick="{{openVenues}}" style="align-self: flex-start; border: 0; background: transparent; color: var(--accent-foreground); font-size: 14px; font-weight: 500; padding: 6px 2px; border-radius: 6px">Venue settings <span aria-hidden="true">→</span></button>
+</section>
+</sc-if>
+
+<sc-if value="{{isVenues}}" hint-placeholder-val="{{false}}">
+<section aria-labelledby="ff-h-venues" style="display: flex; flex-direction: column; gap: 16px; max-width: 760px">
+<div>
+<h1 id="ff-h-venues" style="margin: 0 0 6px; font-size: 28px; line-height: 1.25; font-weight: 600; letter-spacing: -0.02em">Venue settings</h1>
+<p style="margin: 0; color: var(--muted-foreground)">Connect your venue accounts so FundFlow can track your hedges in Portfolio and send alerts. FundFlow can never withdraw: your money only leaves through the venue's own site.</p>
+</div>
+<ul style="list-style: none; margin: 0; background: var(--card); border: 1px solid var(--border); border-radius: 14px; box-shadow: var(--shadow-sm); padding: 4px 16px">
+<li style="padding: 14px 0 4px; font-size: 12px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--muted-foreground)">Solana venues</li>
+<sc-for list="{{connectRows}}" as="v" hint-placeholder-count="4">
+<li style="display: flex; align-items: center; gap: 12px; padding: 12px 0; border-top: {{v.border}}">
+<sc-if value="{{v.has}}" hint-placeholder-val="{{true}}"><img src="{{v.logo}}" alt="" width="24" height="24" style="width: 24px; height: 24px; border-radius: 50%; display: block; flex: none"></sc-if><sc-if value="{{v.none}}" hint-placeholder-val="{{false}}"><span aria-hidden="true" style="width: 24px; height: 24px; border-radius: 50%; background: var(--muted); border: 1px solid var(--border); display: inline-flex; align-items: center; justify-content: center; font-size: 12px; font-weight: 600; flex: none">{{v.initial}}</span></sc-if>
+<div style="flex: 1 1 auto; min-width: 0"><div id="{{v.id}}" style="font-weight: 500">{{v.name}}</div><div style="font-size: 13px; color: var(--muted-foreground)">{{v.note}}</div></div>
+<button role="switch" aria-checked="{{v.on}}" aria-labelledby="{{v.id}}" onClick="{{v.toggle}}" style="flex: none; width: 36px; height: 20px; padding: 0; border-radius: 999px; border: 1px solid {{v.track}}; background: {{v.track}}; position: relative; box-shadow: var(--shadow-xs)"><span aria-hidden="true" style="position: absolute; top: 1px; left: {{v.knob}}; width: 16px; height: 16px; border-radius: 50%; background: #FFFFFF; box-shadow: 0 1px 2px rgb(0 0 0/.25)"></span></button>
+</li>
+</sc-for>
+<li style="display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 14px 0; border-top: 1px solid var(--border)">
+<img src="{{jupLogo}}" alt="" width="24" height="24" style="width: 24px; height: 24px; border-radius: 50%; display: block; flex: none"><div style="flex: 1 1 220px"><div style="font-weight: 500">Jupiter <span style="font-size: 13px; color: var(--muted-foreground); font-weight: 500">· spot leg</span></div><div style="font-size: 13px; color: var(--muted-foreground)">Used for every hedge. No connection needed: you approve each swap.</div></div>
+</li>
+</ul>
+</section>
+</sc-if>
+
+<sc-if value="{{isAlerts}}" hint-placeholder-val="{{false}}">
+<section aria-labelledby="ff-h-alerts" style="display: flex; flex-wrap: wrap; gap: 24px; align-items: flex-start">
+<div style="flex: 999 1 480px; min-width: 0; display: flex; flex-direction: column; gap: 12px">
+<h1 id="ff-h-alerts" style="margin: 0; font-size: 28px; line-height: 1.25; font-weight: 600; letter-spacing: -0.02em">Telegram alerts</h1>
+<ol aria-label="Recent alerts, newest first" style="list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 12px">
+<sc-for list="{{alerts}}" as="a" hint-placeholder-count="3">
+<li style="background: var(--card); border: 1px solid var(--border); border-radius: 14px; box-shadow: var(--shadow-sm); padding: 14px 16px">
+<div style="display: flex; justify-content: space-between; font-size: 13px; color: var(--muted-foreground); margin-bottom: 6px"><span>@FundFlowBot</span><span>{{a.time}}</span></div>
+<h2 style="margin: 0 0 4px; font-size: 15px; font-weight: 600; display: flex; align-items: center; gap: 8px"><span style="font-size: 12px; font-weight: 600; padding: 2px 8px; border-radius: 6px; background: {{a.tagBg}}; color: {{a.tagFg}}">{{a.tag}}</span>{{a.title}}</h2>
+<p style="margin: 0; color: var(--muted-foreground); font-size: 14px; font-family: 'JetBrains Mono', monospace">{{a.body}}</p>
+<div style="margin-top: 10px"><a href="#" style="font-size: 14px; font-weight: 500; color: var(--accent-foreground)">{{a.cta}} <span aria-hidden="true">↗</span><span class="sr-only"> (opens in a new tab)</span></a></div>
+</li>
+</sc-for>
+</ol>
+</div>
+<aside aria-labelledby="ff-h-alertset" style="flex: 1 1 300px; min-width: 0; background: var(--card); border: 1px solid var(--border); border-radius: 14px; box-shadow: var(--shadow-sm); padding: 16px">
+<h2 id="ff-h-alertset" style="margin: 0 0 10px; font-size: 16px; font-weight: 600">Alert settings</h2>
+<dl style="margin: 0">
+<div style="display: flex; justify-content: space-between; padding: 8px 0; border-top: 1px solid var(--border)"><dt style="color: var(--muted-foreground)">Hedges</dt><dd style="margin: 0; font-family: 'JetBrains Mono', monospace">≥ 10% net</dd></div>
+<div style="display: flex; justify-content: space-between; padding: 8px 0; border-top: 1px solid var(--border)"><dt style="color: var(--muted-foreground)">Perp + perp spread</dt><dd style="margin: 0; font-family: 'JetBrains Mono', monospace">≥ 20%</dd></div>
+<div style="display: flex; justify-content: space-between; padding: 8px 0; border-top: 1px solid var(--border)"><dt style="color: var(--muted-foreground)">Perp + perp venues</dt><dd style="margin: 0">One Solana leg</dd></div>
+<div style="display: flex; justify-content: space-between; padding: 8px 0; border-top: 1px solid var(--border)"><dt style="color: var(--muted-foreground)">Margin warnings</dt><dd style="margin: 0">Watch, Danger</dd></div>
+</dl>
+<p style="margin: 12px 0 0; padding: 12px; background: var(--muted); border-radius: 8px; font-size: 13px; color: var(--muted-foreground)">Send <b style="font-family: 'JetBrains Mono', monospace; color: var(--foreground)">/link 4F9K</b> to @FundFlowBot to connect your wallet's alerts.</p>
+</aside>
+</section>
+</sc-if>
+
+<sc-if value="{{isMethod}}" hint-placeholder-val="{{false}}">
+<section aria-labelledby="ff-h-method" style="display: flex; flex-direction: column; gap: 20px; max-width: 920px">
+<div>
+<h1 id="ff-h-method" style="margin: 0 0 6px; font-size: 28px; line-height: 1.25; font-weight: 600; letter-spacing: -0.02em">Data &amp; methodology</h1>
+<p style="margin: 0; color: var(--muted-foreground)">Where every number in FundFlow comes from, how it is worked out, and what it can't tell you.</p>
+</div>
+
+<section aria-labelledby="ff-h-src" style="background: var(--card); border: 1px solid var(--border); border-radius: 14px; box-shadow: var(--shadow-sm); padding: 24px">
+<h2 id="ff-h-src" style="margin: 0 0 4px; font-size: 18px; font-weight: 600">Where the data comes from</h2>
+<p style="margin: 0 0 16px; font-size: 14px; color: var(--muted-foreground)">Market data is from the CoinGecko API. Your own balances come from your wallet and the venues you connect.</p>
+<div role="region" aria-labelledby="ff-h-src" tabindex="0" style="position: relative; overflow-x: auto">
+<table class="ff-cards ff-cards-flat" style="width: 100%; min-width: 640px; border-collapse: collapse; font-size: 14px">
+<thead><tr style="text-align: left; border-bottom: 1px solid var(--border)">
+<th scope="col" style="padding: 10px 8px 10px 0; font-weight: 500; white-space: nowrap">Source</th>
+<th scope="col" style="padding: 10px 8px; font-weight: 500; white-space: nowrap">What we use it for</th>
+<th scope="col" style="padding: 10px 0 10px 8px; font-weight: 500; white-space: nowrap; text-align: right">Refreshed</th>
+</tr></thead>
+<tbody>
+<sc-for list="{{srcRows}}" as="sr" hint-placeholder-count="6">
+<tr style="border-top: 1px solid var(--border)">
+<td class="ff-c-full" style="padding: 12px 8px 12px 0; vertical-align: top"><div style="font-weight: 500">{{sr.name}}</div><div style="font-size: 12px; color: var(--muted-foreground); font-family: 'JetBrains Mono', monospace">{{sr.endpoint}}</div></td>
+<td data-label="What we use it for" class="ff-c-full" style="padding: 12px 8px; vertical-align: top; color: var(--muted-foreground)">{{sr.use}}</td>
+<td data-label="Refreshed" class="ff-c-full" style="padding: 12px 0 12px 8px; vertical-align: top; text-align: right; white-space: nowrap">{{sr.refresh}}</td>
+</tr>
+</sc-for>
+</tbody>
+</table>
+</div>
+</section>
+
+<section aria-labelledby="ff-h-calc" style="background: var(--card); border: 1px solid var(--border); border-radius: 14px; box-shadow: var(--shadow-sm); padding: 24px">
+<h2 id="ff-h-calc" style="margin: 0 0 4px; font-size: 18px; font-weight: 600">How the numbers are worked out</h2>
+<p style="margin: 0 0 16px; font-size: 14px; color: var(--muted-foreground)">Each example uses the JUP hedge on Phoenix: $1,000 per side, funding 0.0060% an hour.</p>
+<dl style="margin: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(380px, 100%), 1fr)); gap: 12px">
+<sc-for list="{{formulas}}" as="fm" hint-placeholder-count="7">
+<div style="padding: 14px 16px; border: 1px solid var(--border); border-radius: 10px; display: flex; flex-direction: column; gap: 6px">
+<dt style="font-weight: 600">{{fm.term}}</dt>
+<dd style="margin: 0; padding: 8px 10px; border-radius: 8px; background: var(--muted); font-size: 13px; font-family: 'JetBrains Mono', monospace">{{fm.formula}}</dd>
+<dd style="margin: 0; font-size: 14px; color: var(--muted-foreground)">{{fm.plain}}</dd>
+<dd style="margin: 0; font-size: 13px"><span style="color: var(--muted-foreground)">Example: </span>{{fm.example}}</dd>
+</div>
+</sc-for>
+</dl>
+</section>
+
+<section aria-labelledby="ff-h-grade" style="background: var(--card); border: 1px solid var(--border); border-radius: 14px; box-shadow: var(--shadow-sm); padding: 24px">
+<h2 id="ff-h-grade" style="margin: 0 0 4px; font-size: 18px; font-weight: 600">Risk grades</h2>
+<p style="margin: 0 0 16px; font-size: 14px; color: var(--muted-foreground)">Every hedge gets four checks. The grade is how many it passes.</p>
+<ul style="margin: 0 0 16px; padding-left: 20px; display: flex; flex-direction: column; gap: 6px">
+<li><b style="font-weight: 600">Steady funding:</b> today's rate is close to the 7-day average, not a one-off spike.</li>
+<li><b style="font-weight: 600">Liquidity:</b> the order book is deep enough to enter and exit without heavy slippage.</li>
+<li><b style="font-weight: 600">Quick break-even:</b> fees are earned back within 5 days.</li>
+<li><b style="font-weight: 600">No warning flags:</b> no thin book, borrow fee, flipped funding or closed market.</li>
+</ul>
+<div style="display: flex; flex-wrap: wrap; gap: 10px">
+<span style="padding: 4px 10px; border-radius: 8px; font-size: 13px; font-weight: 500; background: var(--grade-a-bg); color: var(--grade-a)">A · Low risk: passes all four</span>
+<span style="padding: 4px 10px; border-radius: 8px; font-size: 13px; font-weight: 500; background: var(--grade-b-bg); color: var(--grade-b)">B · Medium risk: one issue</span>
+<span style="padding: 4px 10px; border-radius: 8px; font-size: 13px; font-weight: 500; background: var(--grade-c-bg); color: var(--grade-c)">C · Higher risk: two or more</span>
+</div>
+</section>
+
+<div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(min(380px, 100%), 1fr)); gap: 16px">
+<section aria-labelledby="ff-h-limits" style="background: var(--card); border: 1px solid var(--border); border-radius: 14px; box-shadow: var(--shadow-sm); padding: 24px">
+<h2 id="ff-h-limits" style="margin: 0 0 4px; font-size: 18px; font-weight: 600">Risks and limits</h2>
+<ul style="margin: 8px 0 0; padding-left: 20px; display: flex; flex-direction: column; gap: 8px; color: var(--muted-foreground); font-size: 14px">
+<li><b style="color: var(--foreground); font-weight: 600">Funding can flip.</b> If shorts start paying longs, the hedge loses money until you close it.</li>
+<li><b style="color: var(--foreground); font-weight: 600">Liquidation risk.</b> The perp side uses margin. A sharp price rise can liquidate it unless you rebalance.</li>
+<li><b style="color: var(--foreground); font-weight: 600">Rates are estimates.</b> APRs are based on past rates and are not a promise of future returns.</li>
+<li><b style="color: var(--foreground); font-weight: 600">Borrow fees.</b> GMTrade charges a borrow fee that CoinGecko doesn't report; we estimate it.</li>
+<li><b style="color: var(--foreground); font-weight: 600">Venue risk.</b> Each venue can pause, change fees or go down.</li>
+</ul>
+</section>
+<section aria-labelledby="ff-h-safety" style="background: var(--card); border: 1px solid var(--border); border-radius: 14px; box-shadow: var(--shadow-sm); padding: 24px">
+<h2 id="ff-h-safety" style="margin: 0 0 4px; font-size: 18px; font-weight: 600">Your safety</h2>
+<ul style="margin: 8px 0 0; padding-left: 20px; display: flex; flex-direction: column; gap: 8px; color: var(--muted-foreground); font-size: 14px">
+<li><b style="color: var(--foreground); font-weight: 600">You approve every trade</b> in your own wallet.</li>
+<li><b style="color: var(--foreground); font-weight: 600">FundFlow can never withdraw.</b> Money only leaves through the venue's own site.</li>
+<li><b style="color: var(--foreground); font-weight: 600">No keys stored.</b> FundFlow never sees your seed phrase or private keys.</li>
+<li><b style="color: var(--foreground); font-weight: 600">Not financial advice.</b> FundFlow shows data and tools; the decisions are yours.</li>
+</ul>
+</section>
+</div>
+<p style="margin: 0; font-size: 13px; color: var(--muted-foreground)">Methodology v1 · numbers on this page are example data in this mockup.</p>
+</section>
+</sc-if>
+
+<footer style="background: var(--card); border: 1px solid var(--border); border-radius: 14px; box-shadow: var(--shadow-sm); padding: 14px 16px; display: flex; flex-wrap: wrap; justify-content: space-between; gap: 12px; font-size: 13px; color: var(--muted-foreground)">
+<p style="margin: 0; max-width: 680px">Rates are annualised on notional. Net APR assumes a 7 day hold, taker fees on both legs and the basis closing by exit. Example data in this mockup. <button onClick="{{openMethod}}" style="border: 0; background: transparent; padding: 0; color: var(--accent-foreground); font-size: 13px; font-weight: 500; text-decoration: underline">Data &amp; methodology</button></p>
+<p style="margin: 0; display: flex; align-items: center; gap: 6px"><a href="https://www.coingecko.com/en/api?utm_source=fundflow&amp;utm_medium=referral" target="_blank" rel="noopener noreferrer" style="display: inline-flex; align-items: center; gap: 6px; color: var(--muted-foreground)">Data by <img src="/_blob/bbc7828b7032b70eba9e2908722f9925" alt="" width="18" height="18" style="width: 18px; height: 18px; display: block">CoinGecko API<span class="sr-only"> (opens in a new tab)</span></a><span aria-hidden="true">·</span><span style="display: inline-flex; align-items: center; gap: 6px"><img src="/_blob/fd97370144eda4e6d36f80212002d92e" alt="" width="18" height="18" style="width: 18px; height: 18px; border-radius: 50%; display: block">Built on Solana</span></p>
+</footer>
+</main>
+<div role="status" aria-live="polite" class="ff-toastwrap" style="position: fixed; right: 24px; bottom: 24px; z-index: 50"><sc-if value="{{hasToast}}" hint-placeholder-val="{{false}}"><div class="ff-toast" style="display: flex; align-items: center; gap: 8px; padding: 12px 16px; background: var(--card); color: var(--foreground); border: 1px solid var(--border); border-radius: 10px; box-shadow: var(--shadow-lg); font-size: 14px; font-weight: 500"><svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true" style="color: var(--warning)"><path d="M12 3.5l2.6 5.3 5.8.8-4.2 4.1 1 5.8L12 16.8l-5.2 2.7 1-5.8-4.2-4.1 5.8-.8z"></path></svg>{{toastText}}</div></sc-if></div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"dark":{"editor":"boolean","default":false},"$preview":{"width":1440,"height":1000}}'>
+class Component extends DCLogic {
+  constructor(props) {
+    super(props);
+    this.state = { dark: null, tab: 'discover', mode: 'simple', catTab: 'Meme', venOff: ['Bitget', 'Lighter', 'QFEX', 'Variational', 'Ondo Perps'], venOpen: null, flash: null, bump: {}, pop: null, toast: '', loading: false, countT: 1, drawFlip: false, connected: ['Phoenix'], pRange: '1W', watch: ['JUP', 'PUMP'], wlOnly: false, market: 'crypto', hidden: [], sortDesc: true, phoenixOn: true };
+  }
+
+  componentDidMount() {
+    this.rm = typeof window !== 'undefined' && window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    this.timers = [];
+    this.onResize = () => this.positionSegs();
+    if (typeof window !== 'undefined') window.addEventListener('resize', this.onResize);
+    this.positionSegs();
+    if (!this.rm) {
+      this.countUp();
+      this.liveIv = setInterval(() => this.liveTick(), 5000);
+    }
+  }
+  componentDidUpdate() { this.positionSegs(); }
+  componentWillUnmount() {
+    clearInterval(this.liveIv);
+    if (typeof window !== 'undefined') window.removeEventListener('resize', this.onResize);
+    (this.timers || []).forEach(clearTimeout);
+    if (this.raf) cancelAnimationFrame(this.raf);
+  }
+  later(fn, ms) { const t = setTimeout(fn, ms); (this.timers = this.timers || []).push(t); }
+  positionSegs() {
+    if (typeof document === 'undefined') return;
+    document.querySelectorAll('.ff [data-seg]').forEach((box) => {
+      const ind = box.querySelector('.ff-seg-ind');
+      if (!ind) return;
+      const sel = box.querySelector('[aria-pressed="true"],[aria-current="page"],[aria-selected="true"]');
+      if (!sel) { ind.style.opacity = '0'; return; }
+      const first = !ind.dataset.ready;
+      if (first) ind.style.transition = 'none';
+      ind.style.left = sel.offsetLeft + 'px'; ind.style.top = sel.offsetTop + 'px';
+      ind.style.width = sel.offsetWidth + 'px'; ind.style.height = sel.offsetHeight + 'px';
+      ind.style.opacity = '1';
+      if (first) { void ind.offsetWidth; ind.style.transition = ''; ind.dataset.ready = '1'; }
+    });
+  }
+  countUp() {
+    const t0 = performance.now();
+    const step = (now) => { const t = Math.min(1, (now - t0) / 700); this.setState({ countT: 1 - Math.pow(1 - t, 3) }); if (t < 1) this.raf = requestAnimationFrame(step); };
+    this.setState({ countT: 0 });
+    this.raf = requestAnimationFrame(step);
+  }
+  liveTick() {
+    const pool = ['JUP', 'PUMP', 'WIF', 'SOL', 'BONK', 'TSLAx', 'HYPE', 'NVDA'];
+    const a = pool[Math.floor(Math.random() * pool.length)];
+    const d = (Math.random() < 0.55 ? 1 : -1) * (0.2 + Math.random() * 0.6);
+    const bump = { ...this.state.bump, [a]: (this.state.bump[a] || 0) + d };
+    this.setState({ bump, flash: { a, dir: d > 0 ? 'up' : 'down' } });
+    this.later(() => this.setState({ flash: null }), 1300);
+  }
+  goTab(id) {
+    const load = !this.rm && (id === 'hedges' || id === 'gaps');
+    this.setState({ tab: id, loading: load });
+    if (load) this.later(() => this.setState({ loading: false }), 650);
+  }
+  renderVals() {
+    const dark = this.state.dark === null ? (this.props.dark ?? false) : this.state.dark;
+    const tab = this.state.tab;
+    const pill = (on) => ({ bg: 'transparent', fg: on ? 'var(--foreground)' : 'var(--muted-foreground)', ring: 'none' });
+    const tabIcons = {'discover': 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z M15.5 8.5l-2 5-5 2 2-5z', 'hedges': 'M7 7h13 M16 3l4 4-4 4 M17 17H4 M8 21l-4-4 4-4', 'gaps': 'M3 3v18h18 M7 15l4-4 3 3 6-6', 'mine': 'M3 7a2 2 0 0 1 2-2h13v4 M3 7v10a2 2 0 0 0 2 2h15V9H5a2 2 0 0 1-2-2z M16 14h.01', 'alerts': 'M6 8a6 6 0 1 1 12 0c0 7 3 9 3 9H3s3-2 3-9 M10.3 21a1.94 1.94 0 0 0 3.4 0'};
+    const tabs = [['discover', 'Discover'], ['hedges', 'Spot + perp'], ['gaps', 'Perp + perp'], ['mine', 'Portfolio'], ['alerts', 'Alerts']].map(([id, label]) => ({
+      label, icon: tabIcons[id], current: id === tab ? 'page' : undefined, pick: () => this.goTab(id), ...pill(id === tab)
+    }));
+    const markets = [['crypto', 'Crypto'], ['stocks', 'TradFi'], ['all', 'All']].map(([id, label]) => ({
+      label, on: this.state.market === id, pick: () => this.setState({ market: id }), ...pill(this.state.market === id)
+    }));
+    const flagDefs = [['Thin book', 'Thin book'], ['Funding flipped', 'Funding flipped'], ['Price diff > 0.5%', 'Price diff > 0.5%'], ['Market closed', 'US market closed'], ['Plus borrow fee', 'Plus borrow fee']];
+    const hidden = this.state.hidden;
+    const flags = flagDefs.map(([label, key]) => {
+      const on = hidden.includes(key);
+      return { label, on, bg: on ? 'var(--muted)' : 'var(--card)', fg: on ? 'var(--foreground)' : 'var(--muted-foreground)',
+        toggle: () => this.setState({ hidden: on ? hidden.filter((k) => k !== key) : hidden.concat(key) }) };
+    });
+    const g = (x) => ({ gbg: 'var(--grade-' + x + '-bg)', gfg: 'var(--grade-' + x + ')' });
+    const all = [
+      { grade: 'A', ...g('a'), type: 'crypto', asset: 'JUP', flag: '', spot: '$0.842', venue: 'Phoenix', vi: 'P', ticker: 'JUP-PERP', now: '+52.6%', d1: '+55.0%', d7: '+48.3%', exp: '+52.5%', cost: '43.0 bps', napr: '+30.1%', n: 30.1, be: '3.0d', max: '$18k', oneClick: false, soon: true },
+      { grade: 'A', ...g('a'), type: 'crypto', asset: 'PUMP', flag: '', spot: '$0.0041', venue: 'Pacifica', vi: 'P', ticker: 'PUMP', now: '+58.1%', d1: '+54.0%', d7: '+49.2%', exp: '+53.3%', cost: '55.0 bps', napr: '+24.6%', n: 24.6, be: '3.6d', max: '$9k', oneClick: false, soon: true },
+      { grade: 'B', ...g('b'), type: 'crypto', asset: 'WIF', flag: 'Plus borrow fee', spot: '$1.27', venue: 'GMTrade', vi: 'G', ticker: 'WIF/USD', now: '+31.2%', d1: '+36.0%', d7: '+40.1%', exp: '+38.7%', cost: '38.0 bps', napr: '+18.9%', n: 18.9, be: '4.1d', max: '$12k', oneClick: false, soon: true },
+      { grade: 'B', ...g('b'), type: 'stocks', asset: 'TSLAx', flag: 'US market closed', spot: '$402.10', venue: 'Pacifica', vi: 'P', ticker: 'TSLA', now: '+22.0%', d1: '+27.4%', d7: '+30.5%', exp: '+28.7%', cost: '30.0 bps', napr: '+13.1%', n: 13.1, be: '4.4d', max: '$6k', oneClick: false, soon: true },
+      { grade: 'A', ...g('a'), type: 'crypto', asset: 'SOL', flag: '', spot: '$168.40', venue: 'Phoenix', vi: 'P', ticker: 'SOL-PERP', now: '+17.5%', d1: '+18.3%', d7: '+18.6%', exp: '+18.1%', cost: '12.0 bps', napr: '+11.8%', n: 11.8, be: '2.4d', max: '$250k', oneClick: false, soon: true },
+      { grade: 'C', ...g('c'), type: 'crypto', asset: 'BONK', flag: 'Thin book', spot: '$0.000021', venue: 'BULK', vi: 'B', ticker: 'BONK-USD', now: '+26.4%', d1: '+39.5%', d7: '+45.0%', exp: '+42.0%', cost: '61.0 bps', napr: '+10.2%', n: 10.2, be: '5.9d', max: '$3k', oneClick: false, soon: true }
+    ];
+    const desc = this.state.sortDesc;
+    const COIN = { JUP: '/_blob/a48eb678c569953a9b688137e55aa5f3', SOL: '/_blob/fd97370144eda4e6d36f80212002d92e', HYPE: '/_blob/5105925cc301003cf8e3d09935130ee4', PUMP: '/_blob/94ea856da427b2326a91a54341e72ab4', BONK: '/_blob/06ec767a9d0435d839e1ad2c46924638', WIF: '/_blob/2c41a6c7028cca5ff85be31227075e73', NVDA: '/_blob/8f8917b627a9ae064a2196ee5e437214', TSLAx: '/_blob/cc51258f8484f7584fb1c3eb9d15982f' };
+    const LOGO = { Phoenix: '/_blob/cf2662280ef19dc6dbd82cdbfd8c17b2', Pacifica: '/_blob/29e68d365cbeee18ac25999c01e7669a', GMTrade: '/_blob/72080ba34c7694ac02c9a8b611978044', BULK: '/_blob/681a63add152d06e5670bd4467556767', Jupiter: '/_blob/a48eb678c569953a9b688137e55aa5f3', Hyperliquid: '/_blob/3194ac89faf175f367499bf37453c708', Binance: '/_blob/9e72e6539635af620cbda7fb77491b05', Bybit: '/_blob/206d7e0715100d0e51a5070b52972940', OKX: '/_blob/baa763c4436e61028870b1331d3370ed' };
+    const usd = (v) => '$' + v.toFixed(2);
+    const RISK = { A: 'Low risk', B: 'Medium risk', C: 'Higher risk' };
+    const watch = this.state.watch, wlOnly = this.state.wlOnly;
+    const starOf = (asset) => { const on = watch.includes(asset); return { starred: on, flashCls: flashOf(asset), popCls: this.state.pop === asset ? 'ff-pop' : '', starFill: on ? 'currentColor' : 'none', starColor: on ? 'var(--warning)' : 'var(--muted-foreground)', star: () => { this.setState({ watch: on ? watch.filter((a) => a !== asset) : watch.concat(asset), pop: on ? null : asset, toast: (on ? 'Removed ' : 'Added ') + asset + (on ? ' from' : ' to') + ' your watchlist' }); this.later(() => this.setState({ pop: null }), 350); clearTimeout(this.toastT); this.toastT = setTimeout(() => this.setState({ toast: '' }), 2200); } }; };
+    const venOff = this.state.venOff;
+    const bump = this.state.bump, flash = this.state.flash;
+    const pct = (v) => (v >= 0 ? '+' : '') + v.toFixed(1) + '%';
+    const flashOf = (a) => (flash && flash.a === a ? 'flash-' + flash.dir : '');
+    const hedges = all.filter((h) => !venOff.includes(h.venue)).map((h) => { const b = bump[h.asset] || 0; return b ? { ...h, now: pct(parseFloat(h.now) + b), exp: pct(parseFloat(h.exp) + b / 2) } : h; }).map((h) => ({ ...h, ...starOf(h.asset), logo: LOGO[h.venue], coin: COIN[h.asset], perDay: usd(1000 * parseFloat(h.exp) / 100 / 365), beWords: parseFloat(h.be).toFixed(1) + ' days', risk: RISK[h.grade] }))
+      .filter((h) => this.state.market === 'all' || h.type === this.state.market)
+      .filter((h) => !h.flag || !hidden.includes(h.flag))
+      .filter((h) => !wlOnly || watch.includes(h.asset))
+      .sort((a, b) => (desc ? b.n - a.n : a.n - b.n));
+    const gaps = [
+      { asset: 'PUMP', short: 'Pacifica', sr: '+43.8%', long: 'Hyperliquid', lr: '+9.2%', gap: '+34.6%', next: '23m', pg: '0.06%' },
+      { asset: 'JUP', short: 'Pacifica', sr: '+38.0%', long: 'Binance', lr: '+6.1%', gap: '+31.9%', next: '23m', pg: '0.04%' },
+      { asset: 'WIF', short: 'GMTrade', sr: '+31.2%', long: 'Bybit', lr: '+4.0%', gap: '+27.2%', next: '23m', pg: '0.09%' },
+      { asset: 'HYPE', short: 'Phoenix', sr: '+29.0%', long: 'OKX', lr: '+5.5%', gap: '+23.5%', next: '23m', pg: '0.05%' },
+      { asset: 'NVDA', short: 'Pacifica', sr: '+24.1%', long: 'trade.xyz', lr: '+2.0%', gap: '+22.1%', next: '23m', pg: '0.11%' }
+    ];
+    const stats = [
+      { label: 'Cash in wallet', value: '$212.40', color: 'var(--foreground)' },
+      { label: 'Funding earned', value: '+$9.86', color: 'var(--positive)' },
+      { label: 'Fees paid', value: '-$2.15', color: 'var(--foreground)' },
+      { label: 'Real APR', value: '26.8%', color: 'var(--foreground)' }
+    ];
+    const SERIES = {
+      '1D': { v: [1506.92, 1507.01, 1507.12, 1507.20, 1507.33, 1507.45, 1507.58, 1507.71], from: '7 Dec 2026, 02:00', to: 'Now', change: '+$0.79 (+0.05%) today' },
+      '1W': { v: [1500.00, 1501.18, 1502.56, 1503.05, 1504.87, 1505.79, 1506.92, 1507.71], from: '1 Dec 2026', to: 'Now', change: '+$7.71 (+0.51%) this week' },
+      'All': { v: [1500.00, 1500.40, 1501.18, 1502.56, 1503.05, 1504.87, 1505.79, 1506.92, 1507.71], from: 'Opened 1 Dec 2026', to: 'Now', change: '+$7.71 (+0.51%) since you started' }
+    };
+    const pr = this.state.pRange;
+    const ser = SERIES[pr];
+    const lo = Math.min(...ser.v), hi = Math.max(...ser.v), span = (hi - lo) || 1;
+    const pts = ser.v.map((y, i) => [ (i / (ser.v.length - 1)) * 600, 150 - ((y - lo) / span) * 130 ]);
+    const pLine = 'M' + pts.map((q) => q[0].toFixed(1) + ' ' + q[1].toFixed(1)).join(' L');
+    const pArea = pLine + ' L600 160 L0 160 Z';
+    const pRanges = ['1D', '1W', 'All'].map((label) => ({ label, on: label === pr, pick: () => { if (label !== pr) this.setState({ pRange: label, drawFlip: !this.state.drawFlip }); }, ...pill(label === pr) }));
+    const FF = { srcBg: 'var(--foreground)', srcFg: 'var(--card)' }, VN = { srcBg: 'var(--muted)', srcFg: 'var(--muted-foreground)' };
+    const history = [
+      { time: '8 Dec 2026, 01:00', type: 'Funding', detail: 'JUP-PERP short on Phoenix', amount: '+$0.06', color: 'var(--positive)', source: 'Phoenix', ...VN },
+      { time: '8 Dec 2026, 00:00', type: 'Funding', detail: 'JUP-PERP short on Phoenix', amount: '+$0.05', color: 'var(--positive)', source: 'Phoenix', ...VN },
+      { time: '7 Dec 2026, 14:12', type: 'Rebalance', detail: 'Moved $150 margin to Phoenix', amount: '$150.00', color: 'var(--foreground)', source: 'FundFlow', ...FF },
+      { time: '1 Dec 2026, 09:31', type: 'Short opened', detail: 'Shorted 1,190 JUP-PERP on Phoenix', amount: '$1,000.00', color: 'var(--foreground)', source: 'Phoenix', ...VN },
+      { time: '1 Dec 2026, 09:30', type: 'Spot bought', detail: 'Bought 1,190 JUP on Jupiter', amount: '$1,000.00', color: 'var(--foreground)', source: 'FundFlow', ...FF }
+    ];
+    const alerts = [
+      { time: '2 min ago', tag: 'Hedge', tagBg: 'var(--positive-bg)', tagFg: 'var(--positive)', title: 'JUP on Phoenix', body: 'Net APR 30.1% · $1,000/leg · break-even 3.0 days · grade A', cta: 'Open in FundFlow' },
+      { time: '18 min ago', tag: 'Perp + perp', tagBg: 'var(--muted)', tagFg: 'var(--foreground)', title: 'PUMP', body: 'Short Pacifica +43.8% / Long Hyperliquid +9.2% · spread 34.6% APR · $10k/leg', cta: 'Short on Pacifica' },
+      { time: '1 hour ago', tag: 'Margin watch', tagBg: 'var(--warning-bg)', tagFg: 'var(--warning)', title: 'JUP hedge', body: 'JUP +15% · 27% from liquidation · rebalance moves $150', cta: 'Rebalance in FundFlow' }
+    ];
+    const gapsL = gaps.map((x) => { const b = bump[x.asset] || 0; return b ? { ...x, gap: pct(parseFloat(x.gap) + b) } : x; }).filter((x) => !venOff.includes(x.short) && !venOff.includes(x.long)).filter((x) => !wlOnly || watch.includes(x.asset)).map((x) => ({ ...x, ...starOf(x.asset), coin: COIN[x.asset], perDay: usd(10000 * parseFloat(x.gap) / 100 / 365), slogo: LOGO[x.short], shas: !!LOGO[x.short], snone: !LOGO[x.short], si: x.short[0].toUpperCase(), llogo: LOGO[x.long], lhas: !!LOGO[x.long], lnone: !LOGO[x.long], li: x.long[0].toUpperCase() }));
+    const mode = this.state.mode;
+    const modes = [['simple', 'Simple'], ['pro', 'Pro']].map(([id, label]) => ({ label, on: mode === id, pick: () => this.setState({ mode: id }), ...pill(mode === id) }));
+    const go = (t) => () => this.goTab(t);
+    const ct = this.state.countT;
+    const countPct = (sv) => { const v = parseFloat(sv); return (v >= 0 ? '+' : '') + (v * ct).toFixed(1) + '%'; };
+    const picks = [
+      { label: 'Top Spot + perp', tag: 'Low risk', tagBg: 'var(--positive-bg)', tagFg: 'var(--positive)', coin: COIN.JUP, title: 'JUP · Phoenix', big: countPct('+30.1%'), bigSub: 'net APR · ≈ $1.44 a day on $1,000', line: 'Buy JUP on Jupiter, bet against it on Phoenix. Fees are paid back in 3 days.', btn: 'Open in Spot + perp', go: go('hedges') },
+      { label: 'Top Perp + perp', tag: 'Advanced', tagBg: 'var(--muted)', tagFg: 'var(--foreground)', coin: COIN.PUMP, title: 'PUMP · Pacifica vs Hyperliquid', big: countPct('+34.6%'), bigSub: 'spread APR · ≈ $9.48 a day on $10,000 each side', line: 'You place both trades yourself on two exchanges.', btn: 'Open in Perp + perp', go: go('gaps') },
+      { label: 'Top TradFi', tag: 'Market closed', tagBg: 'var(--warning-bg)', tagFg: 'var(--warning)', coin: COIN.TSLAx, title: 'TSLAx · Pacifica', big: countPct('+13.1%'), bigSub: 'net APR · ≈ $0.79 a day on $1,000', line: 'Tokenised Tesla shares. The US market is closed, so prices can jump at the open.', btn: 'Open in Spot + perp', go: go('hedges') }
+    ];
+    const C2 = { SUI: '/_blob/31ec8638ca4441aea154ef0f05b264be', TAO: '/_blob/e9899cfff736e2ab51619507861628c4', PAXG: '/_blob/07951998c9d3ce7d86f682bffe5a38ff', AAVE: '/_blob/07db562b8a55d30aceea5a983598ad87', ARB: '/_blob/09e02c7d14d14b46db3b4190fcab4574', STRK: '/_blob/7336798d4c0eecbf9bb24bd95ea61cf6', VIRTUAL: '/_blob/dd45a3779c1e14b01a52d034a6c50041', PENDLE: '/_blob/2f120f69854e0acb15fa89dc3dd37a0d', OP: '/_blob/990fbc49ce8d6f07009a02fc51508034', SAND: '/_blob/d10e6ec39356dbdf08f1fba46317fdc6', IMX: '/_blob/10e07d69dce9c3de42c7afe47a92cfbc', GALA: '/_blob/707af249d272fc4a32ce5b80baea5dfe', RENDER: '/_blob/e6a68e5488b59f2f3b0cd3e451f9a574' };
+    const coinLogo = (a) => COIN[a] || C2[a];
+    const catData = [
+      ['Meme', 41.2, [['PUMP', 'Pacifica', 53.3], ['BONK', 'BULK', 42.0], ['WIF', 'GMTrade', 38.7]]],
+      ['DeFi', 27.4, [['JUP', 'Phoenix', 52.5], ['PENDLE', 'Pacifica', 24.6], ['AAVE', 'Phoenix', 16.2]]],
+      ['AI', 25.8, [['VIRTUAL', 'Pacifica', 44.1], ['RENDER', 'Phoenix', 21.3], ['TAO', 'Pacifica', 16.9]]],
+      ['Layer 1', 16.9, [['HYPE', 'Phoenix', 29.0], ['SUI', 'Pacifica', 21.4], ['SOL', 'Phoenix', 18.1]]],
+      ['Gaming', 15.3, [['IMX', 'Pacifica', 22.6], ['GALA', 'Pacifica', 17.4], ['SAND', 'Pacifica', 11.8]]],
+      ['Layer 2', 12.7, [['ARB', 'Pacifica', 15.8], ['OP', 'Pacifica', 13.2], ['STRK', 'Pacifica', 10.9]]],
+      ['TradFi', 11.6, [['TSLAx', 'Pacifica', 28.7], ['NVDA', 'Pacifica', 24.1], ['Gold', 'Pacifica', 9.4]]]
+    ];
+    const catTab = this.state.catTab;
+    const cats = catData.map(([name]) => { const on = name === catTab; return { name, on, tabId: 'ff-cat-' + name.replace(/\s/g, ''), pick: () => this.setState({ catTab: name }), bg: 'transparent', ring: 'none', fg: on ? 'var(--foreground)' : 'var(--muted-foreground)' }; });
+    const curCat = catData.find(([n]) => n === catTab) || catData[0];
+    const catCoins = curCat[2].map(([asset, venue, r], k) => ({ asset, venue, rate: '+' + r.toFixed(1) + '%', coin: asset === 'Gold' ? C2.PAXG : coinLogo(asset), border: k ? '1px solid var(--border)' : '0' }));
+    const solVenues = ['Phoenix', 'Pacifica', 'GMTrade', 'BULK'].map((name) => ({ name, logo: LOGO[name] }));
+    const moves = [
+      { asset: 'PUMP', coin: COIN.PUMP, short: 'Up 36 points', color: 'var(--positive)', text: 'Shorts are now paid 58% a year, up from 22% yesterday' },
+      { asset: 'BONK', coin: COIN.BONK, short: 'Flipped', color: 'var(--warning)', text: 'On Lighter, shorts now pay longs' },
+      { asset: 'WIF', coin: COIN.WIF, short: 'Down 21 points', color: 'var(--muted-foreground)', text: 'Shorts are now paid 31% a year, down from 52% yesterday' }
+    ].map((m, i) => ({ ...m, border: i ? '1px solid var(--border)' : '0' }));
+    const phx = this.state.phoenixOn;
+    const LOGO2 = { Bitget: '/_blob/a9617e1c45d60544a42955e7127cb9b7', Lighter: '/_blob/cdf7d079470d622588d57e075615a9d6', QFEX: '/_blob/db2647477b7f606557b14b08ea36488b', Variational: '/_blob/63a215251bf012beda87eb3c661134ea', 'Ondo Perps': '/_blob/ad99ca4895565870cdfadec4c7d36479' };
+    const connected = this.state.connected;
+    const SOL_V = ['Phoenix', 'Pacifica', 'GMTrade', 'BULK'], OTHER_V = ['Hyperliquid', 'trade.xyz', 'Binance', 'OKX', 'Bybit', 'Bitget', 'Lighter', 'QFEX', 'Variational', 'Ondo Perps'];
+    const venChips = (names) => names.map((name) => { const on = !venOff.includes(name); const logo = LOGO[name] || LOGO2[name]; return { name, on, logo, has: !!logo, none: !logo, initial: name[0].toUpperCase(), op: on ? '1' : '.45', bg: on ? 'var(--muted)' : 'var(--card)', fg: on ? 'var(--foreground)' : 'var(--muted-foreground)', bd: on ? 'var(--muted)' : 'var(--input)', toggle: () => this.setState({ venOff: on ? venOff.concat(name) : venOff.filter((n) => n !== name) }) }; });
+    return {
+      themeClass: dark ? 'dark' : '',
+      isDark: dark,
+      toggleTheme: () => this.setState({ dark: !dark }),
+      tabs, markets, flags, hedges, gaps: gapsL, stats, alerts, jupLogo: LOGO.Jupiter,
+      dropdowns: [{ label: 'Min net APR', value: '10%' }, { label: 'Size per leg', value: '$1,000' }, { label: 'Hold', value: '7 days' }],
+      countText: hedges.length + ' of 38 hedges shown across 4 Solana venues',
+      sortAria: desc ? 'descending' : 'ascending',
+      sortArrow: desc ? '↓' : '↑',
+      sortWord: desc ? 'highest first' : 'lowest first',
+      toggleSort: () => this.setState({ sortDesc: !desc }),
+      isDiscover: tab === 'discover', modes, isSimple: mode === 'simple', isPro: mode === 'pro', picks, cats, moves, isMethod: tab === 'method', openMethod: () => { this.setState({ tab: 'method' }); if (typeof window !== 'undefined') window.scrollTo(0, 0); },
+      srcRows: [
+        { name: 'CoinGecko API', endpoint: '/derivatives', use: 'Funding rates, prices and open interest for every perp on the 14 venues', refresh: 'Every 2 minutes' },
+        { name: 'CoinGecko API', endpoint: '/derivatives/exchanges', use: 'Venue names, logos and which venues are live', refresh: 'Daily' },
+        { name: 'CoinGecko API', endpoint: '/coins/markets', use: 'Coin prices, logos and categories (Meme, DeFi, AI…)', refresh: 'Every 5 minutes' },
+        { name: 'Jupiter', endpoint: 'Swap quote API', use: 'Best route and price for buying the spot side', refresh: 'When you open a hedge' },
+        { name: 'Venue APIs', endpoint: 'Phoenix · Pacifica · GMTrade · BULK', use: 'Your margin, positions and funding payments, once connected', refresh: 'Every minute' },
+        { name: 'Solana RPC', endpoint: 'getBalance · transactions', use: 'Your wallet balance and the transactions in History', refresh: 'On demand' }
+      ],
+      formulas: [
+        { term: 'Funding APR', formula: 'hourly rate × 24 × 365', plain: 'The hourly funding rate shown as a yearly figure.', example: '0.0060% × 24 × 365 ≈ 52.6% a year' },
+        { term: 'You earn per day', formula: 'amount × hourly rate × 24', plain: 'Funding paid to your short in one day.', example: '$1,000 × 0.0060% × 24 ≈ $1.44' },
+        { term: 'Fees', formula: 'open + close fees on both sides + spread', plain: 'Everything it costs to get in and out, in basis points.', example: '43 bps on $1,000 = $4.30' },
+        { term: 'Break-even', formula: 'fees ÷ earnings per day', plain: 'How long until funding has paid back your fees.', example: '$4.30 ÷ $1.44 ≈ 3.0 days' },
+        { term: 'Net APR', formula: '(7 days of earnings − fees) ÷ amount × 365 ÷ 7', plain: 'What you keep over a 7-day hold, as a yearly figure.', example: '($10.08 − $4.30) ÷ $1,000 × 52.1 ≈ 30.1%' },
+        { term: 'Spread (Perp + perp)', formula: 'short venue rate − long venue rate', plain: 'The gap between what two venues pay for the same coin.', example: 'PUMP: 43.8% − 9.2% = 34.6% a year' },
+        { term: 'Spread per day', formula: 'size × spread APR ÷ 365', plain: 'What the spread pays each day on each side.', example: '$10,000 × 34.6% ÷ 365 ≈ $9.48' }
+      ], equityText: '$' + (1507.71 * ct).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }), revealCls: this.state.drawFlip ? 'ff-reveal-b' : 'ff-reveal-a', hasToast: !!this.state.toast, toastText: this.state.toast, loading: this.state.loading, showPro: mode === 'pro' && !this.state.loading, showSimple: mode === 'simple' && !this.state.loading, pRanges, pLine, pArea, pChange: ser.change, pFrom: ser.from, pTo: ser.to, pAria: 'Equity from $' + ser.v[0].toFixed(2) + ' to $' + ser.v[ser.v.length - 1].toFixed(2) + ', ' + ser.from + ' to now', history, wlOnly, wlCount: String(watch.length), toggleWl: () => this.setState({ wlOnly: !wlOnly }), wlBg: wlOnly ? 'var(--muted)' : 'var(--card)', wlFg: 'var(--foreground)', wlFill: wlOnly ? 'currentColor' : 'none', hedgesEmpty: hedges.length === 0, gapsEmpty: gapsL.length === 0, catCoins, solVenues, catName: curCat[0], catAvg: curCat[1].toFixed(1) + '%', catTabId: 'ff-cat-' + curCat[0].replace(/\s/g, ''),
+      isHedges: tab === 'hedges',
+      isGaps: tab === 'gaps',
+      isMine: tab === 'mine',
+      isAlerts: tab === 'alerts',
+      isVenues: tab === 'venues',
+      openVenues: () => this.setState({ tab: 'venues' }),
+      venuesCurrent: tab === 'venues' ? 'page' : undefined,
+      venuesBg: tab === 'venues' ? 'var(--muted)' : 'var(--card)',
+      phoenixOn: phx,
+      togglePhoenix: () => this.setState({ phoenixOn: !phx }),
+      phxTrack: phx ? 'var(--primary)' : 'var(--muted)',
+      phxDot: phx ? 'var(--primary-foreground)' : 'var(--muted-foreground)',
+      phxKnob: phx ? '21px' : '3px',
+      phxStatus: phx ? 'On · ready · margin $500 · free $212' : 'Off · FundFlow will not place orders on Phoenix',
+      connectRows: ['Phoenix', 'Pacifica', 'GMTrade', 'BULK'].map((name, k) => { const on = connected.includes(name); return { name, id: 'ff-ven-' + name, logo: LOGO[name], has: true, none: false, initial: name[0], note: on ? (name === 'Phoenix' ? 'Connected · 1 open hedge · margin $500' : 'Connected') : 'Not connected', on, border: k ? '1px solid var(--border)' : '0', track: on ? 'var(--primary)' : 'var(--input)', knob: on ? '17px' : '1px', toggle: () => this.setState({ connected: on ? connected.filter((n) => n !== name) : connected.concat(name) }) }; }),
+      venChipsSol: venChips(SOL_V), venChipsOther: venChips(OTHER_V), venAllOn: () => this.setState({ venOff: [] }),
+      venSpotOpen: this.state.venOpen === 'spot', venGapsOpen: this.state.venOpen === 'gaps',
+      venSpotToggle: () => this.setState({ venOpen: this.state.venOpen === 'spot' ? null : 'spot' }), venGapsToggle: () => this.setState({ venOpen: this.state.venOpen === 'gaps' ? null : 'gaps' }),
+      venSpotCount: SOL_V.filter((n) => !venOff.includes(n)).length + ' of 4', venGapsCount: SOL_V.concat(OTHER_V).filter((n) => !venOff.includes(n)).length + ' of 14',
+    };
+  }
+}
+</script>
+</body>
+</html>
