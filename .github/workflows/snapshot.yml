@@ -1,0 +1,16 @@
+name: Funding snapshot
+
+on:
+  schedule:
+    - cron: "1 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  snapshot:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - run: curl -fsS -H "Authorization: Bearer ${{ secrets.CRON_SECRET }}" https://fundflow-sol.vercel.app/api/cron/snapshot
