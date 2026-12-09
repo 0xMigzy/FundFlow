@@ -7,68 +7,6 @@
  "swapMode": "ExactIn",
  "slippageBps": 100,
  "priceImpactPct": "0.000751342370384823700814983",
- "routePlan": [
-  {
-   "percent": 7.96,
-   "bps": 796,
-   "swapInfo": {
-    "ammKey": "83v8iPyZihDEjDdY8RdZddyZNyUtXngz69Lgo9Kt5d6d",
-    "label": "Whirlpool",
-    "inputMint": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
-    "outputMint": "So11111111111111111111111111111111111111112",
-    "inAmount": "796000",
-    "outAmount": "13104288"
-   }
-  },
-  {
-   "percent": 15.65,
-   "bps": 1565,
-   "swapInfo": {
-    "ammKey": "DbuvwPuLvH8uy2B1sKuu18aCd2QpCvfZdfDtdRZztBd2",
-    "label": "1DEX",
-    "inputMint": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
-    "outputMint": "So11111111111111111111111111111111111111112",
-    "inAmount": "1565000",
-    "outAmount": "25764564"
-   }
-  },
-  {
-   "percent": 33.72,
-   "bps": 3372,
-   "swapInfo": {
-    "ammKey": "EZVkeboWeXygtq8LMyENHyXdF5wpYrtExRNH9UwB1qYw",
-    "label": "Raydium CLMM",
-    "inputMint": "So11111111111111111111111111111111111111112",
-    "outputMint": "JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN",
-    "inAmount": "13106576",
-    "outAmount": "4032272"
-   }
-  },
-  {
-   "percent": 66.28,
-   "bps": 6628,
-   "swapInfo": {
-    "ammKey": "7qt1qBnQ5CNNpMH1no6jYAzuyazP5QWXsUZB7dot5kga",
-    "label": "Meteora DLMM",
-    "inputMint": "So11111111111111111111111111111111111111112",
-    "outputMint": "JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN",
-    "inAmount": "25762276",
-    "outAmount": "7927231"
-   }
-  },
-  {
-   "percent": 76.39,
-   "bps": 7639,
-   "swapInfo": {
-    "ammKey": "4Ui9QdDNuUaAGqCPcDSp191QrixLzQiLxJ1Gnqvz3szP",
-    "label": "Whirlpool",
-    "inputMint": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
-    "outputMint": "JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN",
-    "inAmount": "7639000",
-    "outAmount": "38693466"
-   }
-  }
- ],
  "computeBudgetInstructions": [
   {
    "programId": "ComputeBudget111111111111111111111111111111",

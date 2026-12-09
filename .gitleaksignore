@@ -1,0 +1,8 @@
+# Public Solana addresses (Jupiter route ammKey) in recorded fixtures, flagged by generic-api-key in 663c0e9.
+# The fixtures no longer carry routePlan.
+663c0e9d0a5664d487f2d523c48665ee1a4ee762:src/lib/__fixtures__/hedge/jupiter-build-sol.json:generic-api-key:15
+663c0e9d0a5664d487f2d523c48665ee1a4ee762:src/lib/__fixtures__/hedge/jupiter-build-jup-max64.json:generic-api-key:15
+663c0e9d0a5664d487f2d523c48665ee1a4ee762:src/lib/__fixtures__/hedge/jupiter-build-jup-max64.json:generic-api-key:27
+663c0e9d0a5664d487f2d523c48665ee1a4ee762:src/lib/__fixtures__/hedge/jupiter-build-jup-max64.json:generic-api-key:39
+663c0e9d0a5664d487f2d523c48665ee1a4ee762:src/lib/__fixtures__/hedge/jupiter-build-jup-max64.json:generic-api-key:51
+663c0e9d0a5664d487f2d523c48665ee1a4ee762:src/lib/__fixtures__/hedge/jupiter-build-jup-max64.json:generic-api-key:63

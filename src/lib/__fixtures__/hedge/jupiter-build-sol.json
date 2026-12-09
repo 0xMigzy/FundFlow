@@ -7,32 +7,6 @@
  "swapMode": "ExactIn",
  "slippageBps": 100,
  "priceImpactPct": "0.0000163655793272038883116746",
- "routePlan": [
-  {
-   "percent": 94.96,
-   "bps": 9496,
-   "swapInfo": {
-    "ammKey": "8FnX3xo2yYw3EUE6w3nQA4GfXGS9wpK6oj3veJpbFzLo",
-    "label": "BisonFi",
-    "inputMint": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
-    "outputMint": "So11111111111111111111111111111111111111112",
-    "inAmount": "9496000",
-    "outAmount": "156314958"
-   }
-  },
-  {
-   "percent": 5.04,
-   "bps": 504,
-   "swapInfo": {
-    "ammKey": "3msVd34R5KxonDzyNSV5nT19UtUeJ2RF1NaQhvVPNLxL",
-    "label": "Meteora DLMM",
-    "inputMint": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
-    "outputMint": "So11111111111111111111111111111111111111112",
-    "inAmount": "504000",
-    "outAmount": "8297874"
-   }
-  }
- ],
  "computeBudgetInstructions": [
   {
    "programId": "ComputeBudget111111111111111111111111111111",
