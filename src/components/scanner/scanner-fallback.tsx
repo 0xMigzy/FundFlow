@@ -1,33 +1,26 @@
 import { MarketDataUnavailable } from "@/components/discover/market-data-unavailable";
-import { ScannerSkeleton } from "@/components/scanner/parts";
+import type { ScannerCopy } from "@/components/scanner/copy";
+import { ScannerSkeleton, type VenueOption } from "@/components/scanner/parts";
 import { ScannerHeading } from "@/components/scanner/scanner-heading";
-import type { VenueOption } from "@/components/scanner/parts";
 import { SOLANA_VENUES } from "@/lib/venues";
 
-type Copy = { title: string; simpleText: string; proText: string; tight?: boolean };
-
 /** Heading and shimmering rows while CoinGecko answers. */
-export function ScannerLoading({ id, copy }: { id: string; copy: Copy }) {
+export function ScannerLoading({ id, copy }: { id: string; copy: ScannerCopy }) {
   return (
     <>
-      <ScannerHeading id={id} title={copy.title} view={null} simpleText={copy.simpleText} proText={copy.proText} tight={copy.tight} />
+      <ScannerHeading id={id} copy={copy} />
       <ScannerSkeleton />
     </>
   );
 }
 
-export function ScannerUnavailable({ id, copy }: { id: string; copy: Copy }) {
+export function ScannerUnavailable({ id, copy }: { id: string; copy: ScannerCopy }) {
   return (
     <>
-      <ScannerHeading id={id} title={copy.title} view={null} simpleText={copy.simpleText} proText={copy.proText} tight={copy.tight} />
+      <ScannerHeading id={id} copy={copy} />
       <MarketDataUnavailable />
     </>
   );
-}
-
-/** ?view=pro → "pro"; anything else is the Simple view. */
-export function viewFrom(searchParams: Record<string, string | string[] | undefined>) {
-  return searchParams.view === "pro" ? ("pro" as const) : ("simple" as const);
 }
 
 export function venueOptions(logos: Record<string, string>): VenueOption[] {

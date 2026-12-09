@@ -5,8 +5,6 @@ import { cacheLife } from "next/cache";
 import { getCategoryCoins } from "@/lib/coingecko";
 import { getDb } from "@/lib/db";
 import {
-  bestPerpPerp,
-  bestTradfi,
   biggestMoves,
   howItWorksFigures,
   summarizeCategories,
@@ -17,14 +15,12 @@ import {
   type HowItWorksFigures,
   type Market,
   type Move,
-  type PerpPerpPick,
   type SpotPerpPick,
-  type TradfiPick,
   type VenueSummary,
 } from "@/lib/discover-model";
 import type { FailedCheck, Grade } from "@/lib/grades";
 import { getMarketData, getSpotRows } from "@/lib/market-data";
-import { bestSpotRow } from "@/lib/scanner-model";
+import { buildPairs, pairsBestFirst, topSpotRow, toPairMarket, type PairRow, type SpotRow } from "@/lib/scanner-model";
 import { snapshotNear, type Snapshot } from "@/lib/snapshot-store";
 import { historyKey } from "@/lib/venues";
 
@@ -44,12 +40,15 @@ export type DiscoverData = {
   fetchedAt: number;
   markets: Market[];
   venues: VenueSummary[];
+  /** Spot + perp's first coin that pays after fees. */
   spotPerp: SpotPerpPick | null;
   spotPerpGrade: SpotPickGrade | null;
-  /** True when no spot quote is stored yet, so fees can't be worked out. */
-  spotQuotesMissing: boolean;
-  perpPerp: PerpPerpPick | null;
-  tradfi: TradfiPick | null;
+  /** No Phoenix market has a spot token that passed the Jupiter checks yet, so no fees can be worked out. */
+  spotRowsEmpty: boolean;
+  /** Perp + perp's first pair. */
+  perpPerp: PairRow | null;
+  /** Spot + perp's first TradFi market that pays after fees. */
+  tradfi: SpotRow | null;
   categories: CategorySummary[];
   how: HowItWorksFigures | null;
 };
@@ -75,20 +74,20 @@ export async function getDiscoverData(): Promise<DiscoverData> {
   });
   categoryDefs.push({ name: "TradFi", realWorldAssets: true });
 
-  const row = bestSpotRow(spot.rows);
+  // The same rows, in the same order, as the scanner pages.
+  const row = topSpotRow(spot.rows, "coin");
   const market = row && markets.find((m) => historyKey(m.venue.id, m.symbol) === row.key);
-  const spotPerp = row && market && row.feesBps !== null ? toSpotPerpPick(market, row.feesBps) : null;
+  const spotPerp = row && market ? toSpotPerpPick(market, row.feesBps) : null;
 
   return {
     fetchedAt,
     markets,
     venues: summarizeVenues(markets, logos),
     spotPerp,
-    spotPerpGrade:
-      row && spotPerp && row.status !== "no-quote" ? { grade: row.grade, status: row.status, failed: row.failed } : null,
-    spotQuotesMissing: spot.rows.every((r) => r.status === "no-quote"),
-    perpPerp: bestPerpPerp(markets),
-    tradfi: bestTradfi(markets, new Date()),
+    spotPerpGrade: row && spotPerp ? { grade: row.grade, status: row.status, failed: row.failed } : null,
+    spotRowsEmpty: spot.rows.length === 0,
+    perpPerp: pairsBestFirst(buildPairs(markets.map(toPairMarket)))[0] ?? null,
+    tradfi: topSpotRow(spot.rows, "rwa"),
     categories: summarizeCategories(markets, categoryDefs),
     how: spotPerp ? howItWorksFigures(spotPerp, markets) : null,
   };

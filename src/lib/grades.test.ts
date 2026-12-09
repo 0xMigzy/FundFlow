@@ -13,7 +13,6 @@ const good: GradeInput = {
   spreadPercent: 0.02,
   breakEvenDays: 2,
   marketClosed: null,
-  hasBorrowFee: false,
 };
 
 const failedChecks = (input: GradeInput) => gradeMarket(input).failed.map((f) => f.check);
@@ -30,8 +29,8 @@ describe("gradeMarket", () => {
   });
 
   it("gives C when two or more checks fail", () => {
-    expect(gradeMarket({ ...good, breakEvenDays: 6, hasBorrowFee: true }).grade).toBe("C");
-    expect(gradeMarket({ ...good, breakEvenDays: 6, hasBorrowFee: true, openInterestUsd: 1 }).grade).toBe("C");
+    expect(gradeMarket({ ...good, breakEvenDays: 6, marketClosed: true }).grade).toBe("C");
+    expect(gradeMarket({ ...good, breakEvenDays: 6, marketClosed: true, openInterestUsd: 1 }).grade).toBe("C");
   });
 
   it("explains each failed check in words for the tooltip", () => {
@@ -61,7 +60,7 @@ describe("gradeMarket", () => {
     });
 
     it("shows no grade while history is still building, but still reports other failures", () => {
-      const result = gradeMarket({ ...good, history: null, hasBorrowFee: true });
+      const result = gradeMarket({ ...good, history: null, marketClosed: true });
       expect(result.grade).toBeNull();
       expect(result.failed.map((f) => f.check)).toEqual(["flags"]);
     });
@@ -98,16 +97,14 @@ describe("gradeMarket", () => {
   });
 
   describe("flags", () => {
-    it("fails when the stock market is closed or the venue charges a borrow fee", () => {
+    it("fails while the US stock market is closed, and passes when open or not a stock", () => {
       expect(failedChecks({ ...good, marketClosed: true })).toEqual(["flags"]);
-      expect(failedChecks({ ...good, hasBorrowFee: true })).toEqual(["flags"]);
       expect(failedChecks({ ...good, marketClosed: false })).toEqual([]);
+      expect(failedChecks({ ...good, marketClosed: null })).toEqual([]);
     });
 
-    it("counts several flags as one failed check", () => {
-      const result = gradeMarket({ ...good, marketClosed: true, hasBorrowFee: true });
-      expect(result.grade).toBe("B");
-      expect(result.failed[0].reason).toBe("US market closed. Borrow fee not reported by CoinGecko.");
+    it("explains the flag for the tooltip", () => {
+      expect(gradeMarket({ ...good, marketClosed: true }).failed[0].reason).toBe("US market closed.");
     });
   });
 });

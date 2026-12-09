@@ -1,7 +1,6 @@
 // Pure functions that turn CoinGecko tickers into what Discover shows.
 // No network access here; src/lib/discover.ts loads the inputs.
 import type { AssetInfo, PerpTicker, RwaInfo } from "@/lib/coingecko";
-import { isUsStockMarketOpen } from "@/lib/market-hours";
 import {
   aprChangePoints,
   bpsOfUsd,
@@ -15,14 +14,11 @@ import {
   netApr,
   netExposureUsd,
   shareOfMax,
-  spreadApr,
-  spreadPerDayUsd,
 } from "@/lib/math";
 import { LIQUIDITY_MIN_OPEN_INTEREST_USD, LIQUIDITY_MIN_VOLUME_24H_USD } from "@/lib/grades";
 import { snapshotKey } from "@/lib/snapshot-store";
 import {
   HOLD_DAYS,
-  PERP_PERP_SIZE_USD,
   SOLANA_VENUES,
   SPOT_PERP_SIZE_USD,
   type Venue,
@@ -120,7 +116,7 @@ export function summarizeVenues(markets: readonly Market[], logos: Record<string
 }
 
 // ---------------------------------------------------------------------------
-// Spot + perp: buy the coin on Jupiter, short its perp
+// Spot + perp: buy the coin on Jupiter, short its perp on Phoenix
 
 export type SpotPerpPick = {
   market: Market;
@@ -143,69 +139,6 @@ export function toSpotPerpPick(market: Market, feesBps: number): SpotPerpPick {
     feesUsd,
     breakEvenDays: breakEvenDays(feesUsd, dailyUsd),
     netApr: netApr({ amountUsd, hourlyRate: market.hourlyRate, feesUsd, holdDays: HOLD_DAYS }),
-  };
-}
-
-// ---------------------------------------------------------------------------
-// Perp + perp: short where funding is high, long where it is low
-
-export type PerpPerpPick = {
-  asset: Asset;
-  short: Market;
-  long: Market;
-  spreadApr: number;
-  sizeUsd: number;
-  dailyUsd: number;
-};
-
-export function bestPerpPerp(markets: readonly Market[]): PerpPerpPick | null {
-  const byAsset = new Map<string, Market[]>();
-  for (const m of markets) {
-    if (!m.eligible || m.venue.hasBorrowFee) continue;
-    byAsset.set(m.asset.key, [...(byAsset.get(m.asset.key) ?? []), m]);
-  }
-  let best: PerpPerpPick | null = null;
-  for (const group of byAsset.values()) {
-    const sorted = [...group].sort(byAprDesc);
-    const short = sorted[0];
-    const long = sorted.findLast((m) => m.venue.id !== short.venue.id);
-    if (!long) continue;
-    const spread = spreadApr(short.apr, long.apr);
-    if (spread > 0 && (!best || spread > best.spreadApr)) {
-      best = {
-        asset: short.asset,
-        short,
-        long,
-        spreadApr: spread,
-        sizeUsd: PERP_PERP_SIZE_USD,
-        dailyUsd: spreadPerDayUsd(PERP_PERP_SIZE_USD, spread),
-      };
-    }
-  }
-  return best;
-}
-
-// ---------------------------------------------------------------------------
-// TradFi: stocks, ETFs and commodities
-
-export type TradfiPick = {
-  market: Market;
-  amountUsd: number;
-  dailyUsd: number;
-  /** True or false for stocks and ETFs; null when US market hours don't apply. */
-  marketClosed: boolean | null;
-};
-
-export function bestTradfi(markets: readonly Market[], now: Date): TradfiPick | null {
-  const usable = markets.filter((m) => m.eligible && m.asset.kind === "rwa" && !m.venue.hasBorrowFee && m.apr > 0);
-  const market = usable.sort(byAprDesc)[0];
-  if (!market) return null;
-  const equity = market.asset.assetType === "stock" || market.asset.assetType === "etf";
-  return {
-    market,
-    amountUsd: SPOT_PERP_SIZE_USD,
-    dailyUsd: dailyFundingUsd(SPOT_PERP_SIZE_USD, market.hourlyRate),
-    marketClosed: equity ? !isUsStockMarketOpen(now) : null,
   };
 }
 

@@ -1,7 +1,7 @@
 "use client";
 
 import { useSyncExternalStore } from "react";
-import { Check, ChevronDown, Star, TriangleAlert } from "lucide-react";
+import { ChevronDown, Star, TriangleAlert } from "lucide-react";
 import { cn } from "cn";
 
 import { RemoteLogo } from "@/components/remote-logo";
@@ -14,7 +14,6 @@ export const FLAG_LABEL: Record<Flag, string> = {
   thinBook: "Thin book",
   fundingFlipped: "Funding flipped",
   marketClosed: "Market closed",
-  borrowFee: "Plus borrow fee",
 };
 
 /** Bordered control height and look shared by the filter row (design: 36px, 44px on phones). */
@@ -158,44 +157,6 @@ export function WatchlistToggle({ on, count, onChange }: { on: boolean; count: n
       <Star aria-hidden="true" className="size-[15px]" fill={on ? "currentColor" : "none"} />
       Watchlist only <span className="font-normal text-muted-foreground">{count}</span>
     </button>
-  );
-}
-
-export function FlagChips({
-  flags,
-  hidden,
-  onChange,
-}: {
-  flags: readonly Flag[];
-  hidden: readonly Flag[];
-  onChange: (hidden: Flag[]) => void;
-}) {
-  return (
-    <div
-      role="group"
-      aria-label="Hide flagged rows"
-      className="flex basis-full flex-wrap items-center gap-1.5 text-[13px] text-muted-foreground"
-    >
-      <span aria-hidden="true">Hide flagged</span>
-      {flags.map((f) => {
-        const on = hidden.includes(f);
-        return (
-          <button
-            key={f}
-            type="button"
-            aria-pressed={on}
-            onClick={() => onChange(on ? hidden.filter((h) => h !== f) : [...hidden, f])}
-            className={cn(
-              "inline-flex min-h-[30px] items-center gap-1.5 rounded-lg border border-input px-3 py-[3px] text-[13px] max-sm:min-h-11",
-              on ? "bg-muted text-foreground" : "bg-card text-muted-foreground"
-            )}
-          >
-            {on && <Check aria-hidden="true" className="size-3" strokeWidth={3} />}
-            {FLAG_LABEL[f]}
-          </button>
-        );
-      })}
-    </div>
   );
 }
 

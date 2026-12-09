@@ -4,15 +4,13 @@ import { connection } from "next/server";
 
 import { PAIR_COPY } from "@/components/scanner/copy";
 import { PairScanner } from "@/components/scanner/pair-scanner";
-import { ScannerLoading, ScannerUnavailable, venueOptions, viewFrom } from "@/components/scanner/scanner-fallback";
+import { ScannerLoading, ScannerUnavailable, venueOptions } from "@/components/scanner/scanner-fallback";
 import { getMarketData, type MarketData } from "@/lib/market-data";
 import { toPairMarket } from "@/lib/scanner-model";
 
 export const metadata: Metadata = { title: "Perp + perp" };
 
-type Props = { searchParams: Promise<Record<string, string | string[] | undefined>> };
-
-export default function PerpPerpPage({ searchParams }: Props) {
+export default function PerpPerpPage() {
   return (
     <Suspense
       fallback={
@@ -21,13 +19,12 @@ export default function PerpPerpPage({ searchParams }: Props) {
         </section>
       }
     >
-      <PerpPerpResults searchParams={searchParams} />
+      <PerpPerpResults />
     </Suspense>
   );
 }
 
-async function PerpPerpResults({ searchParams }: Props) {
-  const view = viewFrom(await searchParams);
+async function PerpPerpResults() {
   await connection();
   let data: MarketData;
   try {
@@ -40,12 +37,5 @@ async function PerpPerpResults({ searchParams }: Props) {
       </section>
     );
   }
-  return (
-    <PairScanner
-      markets={data.markets.map(toPairMarket)}
-      venues={venueOptions(data.logos)}
-      fetchedAt={data.fetchedAt}
-      initialView={view}
-    />
-  );
+  return <PairScanner markets={data.markets.map(toPairMarket)} venues={venueOptions(data.logos)} fetchedAt={data.fetchedAt} />;
 }

@@ -160,6 +160,12 @@ export function sumTokenUnits(rawAmounts: readonly string[], decimals: number): 
   return Number(total / scale) + Number(total % scale) / Number(scale);
 }
 
+/** USD per token when `amountUsd` bought `rawUnits` (integer string) of a token with `decimals`; null if nothing was bought. */
+export function tokenPriceUsd(amountUsd: number, rawUnits: string, decimals: number): number | null {
+  const tokens = sumTokenUnits([rawUnits], decimals);
+  return tokens > 0 ? amountUsd / tokens : null;
+}
+
 /** A token balance in dollars. */
 export function valueUsd(amount: number, priceUsd: number): number {
   return amount * priceUsd;

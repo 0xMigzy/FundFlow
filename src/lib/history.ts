@@ -1,10 +1,10 @@
 // Hourly funding history per market, cached in Turso (table funding_history).
-// Phoenix, Pacifica and BULK publish history; GMTrade doesn't, so the cron stores
-// its CoinGecko rate each hour instead. Sources: src/lib/venues.ts.
+// Phoenix, Pacifica and BULK publish it; the hourly cron tops it up from their
+// APIs. Sources: src/lib/venues.ts.
 import type { Client } from "@libsql/client";
 import { z } from "zod";
 
-import { historyKey, historySymbol, venueById } from "@/lib/venues";
+import { historyKey, historySymbol, type VenueId } from "@/lib/venues";
 
 const HOUR = 3600;
 /** The window grades look at: 7 days of hours. */
@@ -69,13 +69,9 @@ export class HistoryHttpError extends Error {
   }
 }
 
-/**
- * Funding history for one market since `sinceHour` (unix seconds), straight
- * from the venue. Throws for venues without a history API.
- */
-export async function fetchVenueHistory(venueId: string, coingeckoSymbol: string, sinceHour: number): Promise<HistoryPoint[]> {
+/** Funding history for one market since `sinceHour` (unix seconds), straight from the venue. */
+export async function fetchVenueHistory(venueId: VenueId, coingeckoSymbol: string, sinceHour: number): Promise<HistoryPoint[]> {
   const symbol = historySymbol(venueId, coingeckoSymbol);
-  if (!symbol) throw new Error(`${venueId} has no funding history API`);
   const get = async (url: string) => {
     const res = await fetch(url, { signal: AbortSignal.timeout(10_000) });
     if (!res.ok) {
@@ -102,8 +98,6 @@ export async function fetchVenueHistory(venueId: string, coingeckoSymbol: string
           `https://portfolio-api.bulk.trade/v1/markets/${encodeURIComponent(symbol)}/funding-rates?from=${new Date(sinceHour * 1000).toISOString()}&limit=1000`
         )
       );
-    default:
-      throw new Error(`${venueById(venueId)?.name ?? venueId} has no funding history API`);
   }
 }
 

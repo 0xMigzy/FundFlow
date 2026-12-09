@@ -1,8 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { AssetInfo, PerpTicker, RwaInfo } from "./coingecko";
 import {
-  bestPerpPerp,
-  bestTradfi,
   biggestMoves,
   howItWorksFigures,
   summarizeCategories,
@@ -49,7 +47,7 @@ const tickers: PerpTicker[] = [
   ticker("phoenix", "JUP", { coinId: "jup" }, 0.006),
   ticker("pacifica", "JUP-PERP_USDC", { coinId: "jup" }, 0.004, { spreadPercent: 0.05 }),
   ticker("bulk", "JUP-USD", { coinId: "jup" }, 0.001),
-  ticker("gmx-perpetuals-v2-solana", "BONK/USD", { coinId: "bonk" }, 0.02),
+  ticker("bulk", "BONK-USD", { coinId: "bonk" }, 0.02),
   ticker("pacifica", "BONK-PERP_USDC", { coinId: "bonk" }, 0.003),
   ticker("phoenix", "WIF", { coinId: "wif" }, 0.05, THIN),
   ticker("phoenix", "SOL", { coinId: "sol" }, -0.002),
@@ -84,12 +82,12 @@ describe("toMarkets", () => {
 });
 
 describe("summarizeVenues", () => {
-  it("lists the Solana venues with CoinGecko logos and whether they have markets", () => {
+  it("lists the three Solana venues with CoinGecko logos and whether they have markets", () => {
     const venues = summarizeVenues(markets.filter((m) => m.venue.id !== "bulk"), { phoenix: "https://img/phx.png" });
-    expect(venues.map((v) => v.name)).toEqual(["Phoenix", "Pacifica", "GMTrade", "BULK"]);
+    expect(venues.map((v) => v.name)).toEqual(["Phoenix", "Pacifica", "BULK"]);
     expect(venues[0]).toMatchObject({ logo: "https://img/phx.png", live: true });
     expect(venues[1].logo).toBeNull();
-    expect(venues[3].live).toBe(false);
+    expect(venues[2].live).toBe(false);
   });
 });
 
@@ -103,34 +101,6 @@ describe("toSpotPerpPick", () => {
   });
 });
 
-describe("bestPerpPerp", () => {
-  it("shorts the highest rate and longs the lowest on another venue", () => {
-    const pick = bestPerpPerp(markets)!;
-    expect(pick.asset.symbol).toBe("JUP");
-    expect(pick.short.venue.id).toBe("phoenix");
-    expect(pick.long.venue.id).toBe("bulk");
-    expect(pick.spreadApr).toBeCloseTo(0.5256 - 0.0876, 12);
-    expect(pick.dailyUsd).toBeCloseTo((10_000 * (0.5256 - 0.0876)) / 365, 9);
-  });
-
-  it("ignores venues with an unreported borrow fee", () => {
-    // BONK pays most on GMTrade, but only Pacifica is left, so there is no pair.
-    expect(bestPerpPerp(markets.filter((m) => m.asset.symbol === "BONK"))).toBeNull();
-  });
-});
-
-describe("bestTradfi", () => {
-  it("picks the highest-paying real-world asset", () => {
-    expect(bestTradfi(markets, new Date("2026-12-08T15:00:00Z"))!.market.symbol).toBe("XAU-PERP_USDC");
-  });
-
-  it("says whether the US market is closed for stocks only", () => {
-    const stocks = markets.filter((m) => m.asset.id === "nvidia");
-    expect(bestTradfi(stocks, new Date("2026-12-12T15:00:00Z"))!.marketClosed).toBe(true); // Saturday
-    expect(bestTradfi(stocks, new Date("2026-12-08T15:00:00Z"))!.marketClosed).toBe(false);
-    expect(bestTradfi(markets, new Date("2026-12-12T15:00:00Z"))!.marketClosed).toBeNull(); // gold
-  });
-});
 
 describe("summarizeCategories", () => {
   const summaries = summarizeCategories(markets, [
@@ -142,9 +112,9 @@ describe("summarizeCategories", () => {
 
   it("averages each coin's best eligible rate and sorts categories highest first", () => {
     expect(summaries.map((s) => s.name)).toEqual(["Meme", "DeFi", "TradFi", "Gaming"]);
-    // BONK's best is GMTrade (175.2%); WIF is too thin to count.
+    // BONK's best is BULK (175.2%); WIF is too thin to count.
     expect(summaries[0].averageApr).toBeCloseTo(1.752, 12);
-    expect(summaries[0].top.map((m) => m.venue.id)).toEqual(["gmx-perpetuals-v2-solana"]);
+    expect(summaries[0].top.map((m) => m.venue.id)).toEqual(["bulk"]);
     // NVDA 17.52% and gold's best venue 26.28%.
     expect(summaries[2].averageApr).toBeCloseTo((0.1752 + 0.2628) / 2, 12);
   });

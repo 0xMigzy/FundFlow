@@ -18,6 +18,7 @@ import { loadWeeks } from "@/lib/history";
 import { snapshotNear } from "@/lib/snapshot-store";
 import { buildSpotRows, xstockCoinId, type SpotRow } from "@/lib/scanner-model";
 import { loadSpotQuotes, type SpotQuote } from "@/lib/spot-quotes";
+import { SOLANA_VENUE_IDS } from "@/lib/venues";
 
 const IDS_PER_REQUEST = 250;
 const HOUR = 3600;
@@ -56,12 +57,14 @@ export async function buildMarketData(tickers: readonly PerpTicker[], fetchedAt:
     }),
   ]);
   const markets = toMarkets(tickers, coins, rwas);
+  // Only the venues FundFlow scans: CoinGecko returns every derivatives exchange's logo.
+  const venueLogos = Object.fromEntries(SOLANA_VENUE_IDS.flatMap((id) => (logos[id] ? [[id, logos[id]]] : [])));
   const spotMints: Record<string, string> = {};
   for (const m of markets) {
     const coinId = m.asset.kind === "coin" ? m.asset.id : xstockCoinId(m.asset.symbol, xstocks);
     if (coinId && mints[coinId]) spotMints[m.asset.key] = mints[coinId];
   }
-  return { fetchedAt, markets, logos, spotMints };
+  return { fetchedAt, markets, logos: venueLogos, spotMints };
 }
 
 /** Markets on the Solana venues, refreshed every 2 minutes; throws when CoinGecko fails. */
@@ -102,14 +105,14 @@ function missingTable<T>(empty: T) {
 
 export type SpotData = { fetchedAt: number; rows: SpotRow[]; logos: Record<string, string> };
 
-/** Spot + perp rows with fees and grades. */
+/** Spot + perp rows: Phoenix markets whose spot token passed the Jupiter checks, with fees and grades. */
 export async function getSpotRows(): Promise<SpotData> {
   "use cache";
   cacheLife({ stale: 60, revalidate: 120, expire: 3600 });
   const [data, stored] = await Promise.all([getMarketData(), getStored()]);
   return {
     fetchedAt: data.fetchedAt,
-    rows: buildSpotRows({ markets: data.markets, ...stored, now: new Date() }),
+    rows: buildSpotRows({ markets: data.markets, spotMints: data.spotMints, ...stored, now: new Date() }),
     logos: data.logos,
   };
 }

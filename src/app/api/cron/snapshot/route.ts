@@ -10,7 +10,7 @@ import { hourBucket, migrate, recordSnapshot } from "@/lib/snapshot-store";
 // Called by the hourly GitHub workflow (.github/workflows/snapshot.yml):
 //   GET /api/cron/snapshot  with  Authorization: Bearer <CRON_SECRET>
 // Stores every Solana venue perp's funding rate, tops up 7 days of funding
-// history, then (after responding) quotes a batch of spot legs on Jupiter.
+// history, then (after responding) quotes a batch of Phoenix markets' spot legs on Jupiter.
 export const maxDuration = 300;
 
 function authorized(request: Request): boolean {

@@ -29,6 +29,8 @@ import {
   spreadApr,
   spreadPerDayUsd,
 } from "@/lib/math";
+import { SPOT_PRICE_MAX_DEVIATION } from "@/lib/scanner-model";
+import { SPOT_QUOTE_MAX_AGE_SECONDS } from "@/lib/spot-quotes";
 import { HOLD_DAYS, PERP_PERP_SIZE_USD, SOLANA_VENUES, SPOT_PERP_SIZE_USD } from "@/lib/venues";
 
 export const metadata: Metadata = { title: "Data & methodology" };
@@ -72,9 +74,9 @@ function workedExamples() {
     },
     {
       term: "Fees",
-      formula: "perp taker fee × 2 + perp spread + Jupiter round trip",
+      formula: "Phoenix taker fee × 2 + Phoenix spread + Jupiter round trip",
       plain:
-        "Everything it costs to get in and out, in basis points: the venue's taker fee to open and close, its bid-ask spread, and what a Jupiter buy and sell of the coin loses.",
+        "Everything a Spot + perp hedge costs to get in and out, in basis points: Phoenix's taker fee to open and close, its bid-ask spread, and what buying and selling the coin on Jupiter loses.",
       example: `${formatInteger(feesBps)} bps on ${formatUsd(amount)} = ${formatUsd(fees)}`,
     },
     {
@@ -140,14 +142,14 @@ const SOURCES = [
   {
     name: "CoinGecko API",
     endpoint: "/coins/list",
-    use: "Each coin's Solana token, for the spot side",
+    use: "Each coin's Solana mint for the spot side; stocks and ETFs use their xStocks token",
     refresh: "Daily",
   },
   {
     name: "Jupiter",
-    endpoint: "Swap API /order",
-    use: `What buying ${formatUsd(SPOT_PERP_SIZE_USD)} of the coin and selling it straight back would lose`,
-    refresh: "Hourly, a batch of coins at a time",
+    endpoint: "Swap API /order · Tokens API /search",
+    use: `For each Phoenix market's spot token: what buying ${formatUsd(SPOT_PERP_SIZE_USD)} and selling it straight back would lose, the price paid, and whether Jupiter verifies the mint`,
+    refresh: "Hourly, a batch of markets at a time",
   },
   {
     name: "Venue APIs",
@@ -170,7 +172,7 @@ const SOURCES = [
   {
     name: "FundFlow snapshots",
     endpoint: "CoinGecko /derivatives, stored hourly",
-    use: "GMTrade's funding history (it publishes none) and 24-hour changes",
+    use: "24-hour funding changes and the Funding flipped flag",
     refresh: "Hourly",
   },
 ];
@@ -188,7 +190,7 @@ const CHECKS = [
   { name: "Quick break-even", text: `fees are earned back within ${formatDays(BREAK_EVEN_MAX_DAYS)}.` },
   {
     name: "No warning flags",
-    text: "no borrow fee on top of funding, and no closed market (tokenised stocks outside US trading hours).",
+    text: "not a tokenised stock or ETF while the US market is closed, when prices can jump at the open.",
   },
 ];
 
@@ -210,6 +212,60 @@ export default function MethodologyPage() {
           Where every number in FundFlow comes from, how it is worked out, and what it can&apos;t tell you.
         </p>
       </div>
+
+      <section aria-labelledby="method-strategies" className={CARD}>
+        <h2 id="method-strategies" className={H2}>
+          Two ways to earn funding
+        </h2>
+        <p className={LEAD}>Both are hedges: one position cancels the other&apos;s price moves, so what&apos;s left is the funding.</p>
+        <div className="grid grid-cols-[repeat(auto-fit,minmax(min(380px,100%),1fr))] gap-3">
+          <div className="flex flex-col gap-1.5 rounded-[10px] border px-4 py-3.5">
+            <h3 className="font-semibold">Spot + perp: Phoenix and Jupiter</h3>
+            <p className="text-sm text-muted-foreground">
+              Buy a coin&apos;s Solana token on Jupiter and short the same amount as a perpetual on Phoenix. While
+              shorts are paid, you collect funding every hour. Hedges are ranked by net APR after fees for a{" "}
+              {formatInteger(HOLD_DAYS)} day hold.
+            </p>
+          </div>
+          <div className="flex flex-col gap-1.5 rounded-[10px] border px-4 py-3.5">
+            <h3 className="font-semibold">Perp + perp: Phoenix, Pacifica and BULK</h3>
+            <p className="text-sm text-muted-foreground">
+              Short a coin on the venue paying the most funding and long it on the one paying the least, always on two
+              different venues. Each coin gets one pair: the widest spread between markets with at least{" "}
+              {formatCompactUsd(LIQUIDITY_MIN_OPEN_INTEREST_USD)} open interest and{" "}
+              {formatCompactUsd(LIQUIDITY_MIN_VOLUME_24H_USD)} of 24h volume, or else its widest pair, flagged Thin book.
+              Pairs between deep books come first, then by spread APR.
+            </p>
+          </div>
+        </div>
+      </section>
+
+      <section aria-labelledby="method-markets" className={CARD}>
+        <h2 id="method-markets" className={H2}>
+          Supported markets and token eligibility
+        </h2>
+        <p className={LEAD}>
+          Perp + perp covers every perpetual CoinGecko reports on Phoenix, Pacifica and BULK, crypto and TradFi. Spot +
+          perp shows a Phoenix market only when all of these hold:
+        </p>
+        <ul className="mb-4 flex list-disc flex-col gap-1.5 pl-5">
+          <li>Shorts are being paid: the market&apos;s funding rate is positive.</li>
+          <li>
+            CoinGecko lists a Solana mint for the coin. Stocks and ETFs use their xStocks token; anything without a
+            Solana token is left out.
+          </li>
+          <li>Jupiter lists that exact mint as verified and not suspicious. Tokens are matched by mint address, not ticker.</li>
+          <li>
+            A Jupiter quote to buy {formatUsd(SPOT_PERP_SIZE_USD)} of that mint and sell it back is under{" "}
+            {formatInteger(SPOT_QUOTE_MAX_AGE_SECONDS / 3600)} hours old.
+          </li>
+          <li>
+            The price that quote paid is within {formatPercent(SPOT_PRICE_MAX_DEVIATION, { decimals: 0 })} of
+            Phoenix&apos;s price at the same moment, so the token tracks the same asset as the perp.
+          </li>
+        </ul>
+        <p className="text-sm text-muted-foreground">Markets that fail a check are left out, not estimated.</p>
+      </section>
 
       <section aria-labelledby="method-sources" className={CARD}>
         <h2 id="method-sources" className={H2}>
@@ -299,10 +355,30 @@ export default function MethodologyPage() {
         <p className="text-sm text-muted-foreground">
           <b className="font-semibold text-foreground">Building history.</b> A market needs at least{" "}
           {formatInteger(HISTORY_MIN_HOURS)} of the last {formatInteger(HISTORY_HOURS)} hourly rates before it gets a
-          grade; nothing is filled in or estimated. Phoenix, Pacifica and BULK publish their funding history. GMTrade
-          doesn&apos;t, so FundFlow records its rate every hour and grades its markets once {historyDays} days are
-          stored.
+          grade; nothing is filled in or estimated. Phoenix, Pacifica and BULK publish their funding history, and
+          FundFlow tops it up every hour.
         </p>
+      </section>
+
+      <section aria-labelledby="method-execution" className={CARD}>
+        <h2 id="method-execution" className={H2}>
+          What you can do in FundFlow today
+        </h2>
+        <ul className="mt-2 flex list-disc flex-col gap-2 pl-5 text-sm text-muted-foreground">
+          <li>
+            <b className="font-semibold text-foreground">Find and compare hedges.</b> Both scanners and Discover update
+            from live market data every few minutes.
+          </li>
+          <li>
+            <b className="font-semibold text-foreground">Open the trade on the venue.</b> Trade ↗ opens the market on
+            Phoenix, Pacifica or BULK in a new tab, where you place the order with your own wallet. For Spot + perp you
+            buy the spot leg on Jupiter yourself. FundFlow doesn&apos;t place trades.
+          </li>
+          <li>
+            <b className="font-semibold text-foreground">See your balances.</b> Connecting a wallet shows its SOL and USDC
+            balances; FundFlow only reads your public address.
+          </li>
+        </ul>
       </section>
 
       <div className="grid grid-cols-[repeat(auto-fit,minmax(min(380px,100%),1fr))] gap-4">
@@ -324,8 +400,10 @@ export default function MethodologyPage() {
               not a promise of future returns.
             </li>
             <li>
-              <b className="font-semibold text-foreground">Borrow fees.</b> GMTrade charges a borrow fee that CoinGecko
-              doesn&apos;t report. FundFlow flags those hedges instead of guessing the fee.
+              <b className="font-semibold text-foreground">Thin books.</b> Markets under{" "}
+              {formatCompactUsd(LIQUIDITY_MIN_OPEN_INTEREST_USD)} open interest or{" "}
+              {formatCompactUsd(LIQUIDITY_MIN_VOLUME_24H_USD)} of 24h volume are flagged Thin book. Fees are measured on{" "}
+              {formatUsd(SPOT_PERP_SIZE_USD)}, so larger trades on them can cost more than shown.
             </li>
             <li>
               <b className="font-semibold text-foreground">Venue risk.</b> Each venue can pause, change fees or go down.

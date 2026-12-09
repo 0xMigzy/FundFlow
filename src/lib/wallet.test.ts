@@ -10,15 +10,15 @@ describe("shortAddress", () => {
 
 describe("walletBrowseLinks", () => {
   it("opens the current page inside Phantom and Solflare", () => {
-    const links = walletBrowseLinks("https://fundflow-sol.vercel.app/spot-perp?view=pro", "https://fundflow-sol.vercel.app");
+    const links = walletBrowseLinks("https://fundflow-sol.vercel.app/spot-perp?ref=x", "https://fundflow-sol.vercel.app");
     expect(links).toEqual([
       {
         name: "Phantom",
-        href: "https://phantom.app/ul/browse/https%3A%2F%2Ffundflow-sol.vercel.app%2Fspot-perp%3Fview%3Dpro?ref=https%3A%2F%2Ffundflow-sol.vercel.app",
+        href: "https://phantom.app/ul/browse/https%3A%2F%2Ffundflow-sol.vercel.app%2Fspot-perp%3Fref%3Dx?ref=https%3A%2F%2Ffundflow-sol.vercel.app",
       },
       {
         name: "Solflare",
-        href: "https://solflare.com/ul/v1/browse/https%3A%2F%2Ffundflow-sol.vercel.app%2Fspot-perp%3Fview%3Dpro?ref=https%3A%2F%2Ffundflow-sol.vercel.app",
+        href: "https://solflare.com/ul/v1/browse/https%3A%2F%2Ffundflow-sol.vercel.app%2Fspot-perp%3Fref%3Dx?ref=https%3A%2F%2Ffundflow-sol.vercel.app",
       },
     ]);
   });

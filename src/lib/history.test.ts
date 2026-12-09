@@ -92,12 +92,12 @@ describe("history store", () => {
   it("loads a full week per market and nothing for markets still building", async () => {
     const week = Array.from({ length: 168 }, (_, i) => ({ hour: now - i * HOUR, ratePerHour: i % 2 ? 0.00001 : 0.00002 }));
     await saveHistory(db, "phoenix", "SOL", week);
-    await saveHistory(db, "gmx-perpetuals-v2-solana", "SOL/USD[USDC-USDC]", week.slice(0, 3));
+    await saveHistory(db, "pacifica", "SOL-PERP_USDC", week.slice(0, 3));
 
     const weeks = await loadWeeks(db, now);
     expect(weeks["phoenix|SOL"]).toHaveLength(168);
     expect(weeks["phoenix|SOL"]![167]).toBe(0.00002); // newest last
-    expect(weeks["gmx-perpetuals-v2-solana|SOL/USD[USDC-USDC]"]).toBeNull();
+    expect(weeks["pacifica|SOL-PERP_USDC"]).toBeNull();
   });
 
   it("replaces a stored hour instead of duplicating it", async () => {

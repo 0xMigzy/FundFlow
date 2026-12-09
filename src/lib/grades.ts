@@ -40,7 +40,6 @@ export type GradeInput = {
   breakEvenDays: number | null;
   /** True or false for stocks and ETFs; null where market hours don't apply. */
   marketClosed: boolean | null;
-  hasBorrowFee: boolean;
 };
 
 /** Grade is null while history is still building; failed lists every check that failed so far. */
@@ -88,11 +87,9 @@ function breakEven(days: number | null): FailedCheck | null {
   };
 }
 
+/** Warning flags that make a hedge riskier: today, a closed US stock market. */
 function flags(input: GradeInput): FailedCheck | null {
-  const problems: string[] = [];
-  if (input.marketClosed) problems.push("US market closed.");
-  if (input.hasBorrowFee) problems.push("Borrow fee not reported by CoinGecko.");
-  return problems.length ? { check: "flags", reason: problems.join(" ") } : null;
+  return input.marketClosed ? { check: "flags", reason: "US market closed." } : null;
 }
 
 export function gradeMarket(input: GradeInput): GradeResult {

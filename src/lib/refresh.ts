@@ -12,11 +12,11 @@ import {
   migrateHistory,
   saveHistory,
 } from "@/lib/history";
-import { spotRoundTripReturnUsd } from "@/lib/jupiter";
-import { hourlyRateFromPercent } from "@/lib/math";
+import { getJupiterTokens, spotRoundTrip } from "@/lib/jupiter";
+import { tokenPriceUsd } from "@/lib/math";
 import type { MarketData } from "@/lib/market-data";
-import { migrateSpotQuotes, quoteQueue, saveSpotQuote, loadSpotQuotes } from "@/lib/spot-quotes";
-import { historyKey, SPOT_PERP_SIZE_USD, venueById } from "@/lib/venues";
+import { loadSpotQuotes, migrateSpotQuotes, quoteQueue, saveSpotQuote } from "@/lib/spot-quotes";
+import { historyKey, SPOT_PERP_SIZE_USD, SPOT_PERP_VENUE_ID, venueById, type VenueId } from "@/lib/venues";
 
 const HOUR = 3600;
 /**
@@ -24,7 +24,7 @@ const HOUR = 3600;
  * credits a minute per IP (https://docs.pacifica.fi/api-documentation/api/rate-limits.md);
  * Phoenix asks clients to back off on 429 and sends Retry-After.
  */
-const HISTORY_GAP_MS: Record<string, number> = { phoenix: 300, pacifica: 800, bulk: 300 };
+const HISTORY_GAP_MS: Record<VenueId, number> = { phoenix: 300, pacifica: 800, bulk: 300 };
 /** Longest Retry-After we wait for before leaving a venue to the next hourly run. */
 const MAX_RETRY_AFTER_SECONDS = 5;
 /** Stop starting history requests after this long, so the hourly workflow gets its answer well inside its timeout. */
@@ -34,10 +34,9 @@ const SPOT_QUOTES_PER_RUN_WITH_KEY = 30;
 const SPOT_QUOTES_PER_RUN_KEYLESS = 10;
 
 /**
- * Fetches what's missing of each market's last 7 days from venues that publish
- * history, and stores this hour's CoinGecko rate for venues that don't. Each
- * venue is read one market at a time, deepest markets first; a venue that rate
- * limits is left until the next run.
+ * Fetches what's missing of each market's last 7 days from the venues' funding
+ * history APIs. Each venue is read one market at a time, deepest markets first;
+ * a venue that rate limits is left until the next run.
  */
 export async function refreshHistory(
   db: Client,
@@ -51,12 +50,14 @@ export async function refreshHistory(
   let failed = 0;
   let skipped = 0;
 
+  const byVenue = new Map<VenueId, PerpTicker[]>();
   const due = tickers
-    .filter((t) => venueById(t.venueId)?.history.kind === "api")
     .filter((t) => (latest[historyKey(t.venueId, t.symbol)] ?? 0) < currentHour)
     .sort((a, b) => b.openInterestUsd - a.openInterestUsd);
-  const byVenue = new Map<string, PerpTicker[]>();
-  for (const t of due) byVenue.set(t.venueId, [...(byVenue.get(t.venueId) ?? []), t]);
+  for (const t of due) {
+    const venue = venueById(t.venueId);
+    if (venue) byVenue.set(venue.id, [...(byVenue.get(venue.id) ?? []), t]);
+  }
 
   await Promise.all(
     [...byVenue].map(async ([venueId, list]) => {
@@ -66,11 +67,11 @@ export async function refreshHistory(
           skipped += list.length - i;
           return;
         }
-        const stored = latest[historyKey(t.venueId, t.symbol)];
+        const stored = latest[historyKey(venueId, t.symbol)];
         const since = Math.max(stored ?? 0, currentHour - HISTORY_HOURS * HOUR);
         try {
-          const points = await fetchVenueHistory(t.venueId, t.symbol, since);
-          if (points.length) await saveHistory(db, t.venueId, t.symbol, points);
+          const points = await fetchVenueHistory(venueId, t.symbol, since);
+          if (points.length) await saveHistory(db, venueId, t.symbol, points);
         } catch (error) {
           if (error instanceof HistoryHttpError && error.status === 429) {
             const wait = error.retryAfterSeconds;
@@ -84,41 +85,63 @@ export async function refreshHistory(
             return;
           }
           failed++;
-          console.error(`History for ${t.venueId} ${t.symbol} unavailable:`, error);
+          console.error(`History for ${venueId} ${t.symbol} unavailable:`, error);
         }
-        await sleep(HISTORY_GAP_MS[venueId] ?? 300);
+        await sleep(HISTORY_GAP_MS[venueId]);
       }
     })
   );
-
-  for (const t of tickers) {
-    const venue = venueById(t.venueId);
-    if (venue?.history.kind !== "snapshots") continue;
-    await saveHistory(db, t.venueId, t.symbol, [
-      { hour: currentHour, ratePerHour: hourlyRateFromPercent(t.fundingRatePercent, venue.fundingIntervalHours) },
-    ]);
-  }
   return { markets: tickers.length, failed, skipped };
 }
 
-/** Quotes a batch of spot legs on Jupiter (never quoted first, then the oldest) and stores them. */
+/**
+ * Quotes a batch of Phoenix markets' spot legs on Jupiter (never quoted or with
+ * a changed mint first, then the oldest) and stores each with the mint, the
+ * executable spot price, Phoenix's price and Jupiter's verification of the token.
+ */
 export async function refreshSpotQuotes(db: Client, data: MarketData, nowSeconds: number): Promise<number> {
   await migrateSpotQuotes(db);
   const stored = await loadSpotQuotes(db);
-  // Only assets whose perp pays shorts somewhere need a spot leg.
-  const wanted = [...new Set(data.markets.filter((m) => m.apr > 0 && data.spotMints[m.asset.key]).map((m) => m.asset.key))];
+  // Every Phoenix market whose asset has a Solana token: funding can flip either way between runs.
+  const phoenix = new Map<string, { mint: string; perpPriceUsd: number }>();
+  for (const m of data.markets) {
+    const mint = data.spotMints[m.asset.key];
+    if (m.venue.id === SPOT_PERP_VENUE_ID && mint && m.priceUsd !== null && m.priceUsd > 0) {
+      phoenix.set(m.asset.key, { mint, perpPriceUsd: m.priceUsd });
+    }
+  }
   const limit = process.env.JUPITER_API_KEY ? SPOT_QUOTES_PER_RUN_WITH_KEY : SPOT_QUOTES_PER_RUN_KEYLESS;
   const queue = quoteQueue(
-    wanted,
-    Object.fromEntries(Object.entries(stored).map(([key, q]) => [key, q.quotedAt])),
+    [...phoenix].map(([assetKey, { mint }]) => ({ assetKey, mint })),
+    stored,
     nowSeconds,
     limit
   );
+  if (queue.length === 0) return 0;
+
+  const tokens = await getJupiterTokens(queue.map((key) => phoenix.get(key)!.mint));
   let quoted = 0;
   for (const assetKey of queue) {
+    const { mint, perpPriceUsd } = phoenix.get(assetKey)!;
+    const token = tokens.get(mint);
+    if (!token) {
+      console.error(`Spot quote for ${assetKey}: Jupiter doesn't list mint ${mint}.`);
+      continue;
+    }
     try {
-      const returnedUsd = await spotRoundTripReturnUsd(data.spotMints[assetKey], SPOT_PERP_SIZE_USD);
-      await saveSpotQuote(db, { assetKey, amountUsd: SPOT_PERP_SIZE_USD, returnedUsd, quotedAt: Math.floor(Date.now() / 1000) });
+      const { returnedUsd, tokensBought } = await spotRoundTrip(mint, SPOT_PERP_SIZE_USD);
+      const spotPriceUsd = tokenPriceUsd(SPOT_PERP_SIZE_USD, tokensBought, token.decimals);
+      if (spotPriceUsd === null) throw new Error("Jupiter returned no tokens");
+      await saveSpotQuote(db, {
+        assetKey,
+        mint,
+        amountUsd: SPOT_PERP_SIZE_USD,
+        returnedUsd,
+        spotPriceUsd,
+        perpPriceUsd,
+        verified: token.verified,
+        quotedAt: Math.floor(Date.now() / 1000),
+      });
       quoted++;
     } catch (error) {
       console.error(`Spot quote for ${assetKey} unavailable:`, error);

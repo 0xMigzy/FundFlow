@@ -34,12 +34,46 @@ async function quote(inputMint: string, outputMint: string, amount: bigint) {
 /**
  * Buys `amountUsd` of a Solana token with USDC and sells it straight back, using
  * live Jupiter quotes (price impact and Jupiter's fee included both ways).
- * Returns the USDC that would come back. Waits after each call to stay under
- * Jupiter's rate limit, so batches can call it back to back.
+ * Returns the USDC that would come back and the raw token units bought. Waits
+ * after each call to stay under Jupiter's rate limit, so batches can call it back to back.
  */
-export async function spotRoundTripReturnUsd(mint: string, amountUsd: number): Promise<number> {
+export async function spotRoundTrip(mint: string, amountUsd: number): Promise<{ returnedUsd: number; tokensBought: string }> {
   const usdcIn = BigInt(Math.round(amountUsd * 10 ** USDC_DECIMALS));
   const tokens = await quote(USDC_MINT, mint, usdcIn);
   const usdcOut = await quote(mint, USDC_MINT, tokens);
-  return Number(usdcOut) / 10 ** USDC_DECIMALS;
+  return { returnedUsd: Number(usdcOut) / 10 ** USDC_DECIMALS, tokensBought: tokens.toString() };
+}
+
+// Jupiter Tokens API v2: up to 100 comma-separated mints per search.
+// https://developers.jup.ag/docs/tokens/index.md
+const TOKENS_URL = "https://api.jup.ag/tokens/v2/search";
+const TOKENS_PER_SEARCH = 100;
+
+const tokenSchema = z.object({
+  id: z.string(),
+  decimals: z.number().int().nonnegative(),
+  isVerified: z.boolean().nullable().optional(),
+  audit: z.object({ isSus: z.boolean().nullable().optional() }).nullable().optional(),
+});
+
+export type JupiterToken = { decimals: number; /** Verified by Jupiter and not flagged suspicious. */ verified: boolean };
+
+/** Jupiter's listing for each mint it knows, keyed by mint. Mints Jupiter doesn't know are absent. */
+export async function getJupiterTokens(mints: readonly string[]): Promise<Map<string, JupiterToken>> {
+  const apiKey = process.env.JUPITER_API_KEY;
+  const found = new Map<string, JupiterToken>();
+  const unique = [...new Set(mints)];
+  for (let i = 0; i < unique.length; i += TOKENS_PER_SEARCH) {
+    const query = unique.slice(i, i + TOKENS_PER_SEARCH).join(",");
+    const res = await fetch(`${TOKENS_URL}?${new URLSearchParams({ query })}`, {
+      headers: apiKey ? { "x-api-key": apiKey } : {},
+      signal: AbortSignal.timeout(10_000),
+    });
+    if (!res.ok) throw new Error(`Jupiter tokens search returned ${res.status}`);
+    for (const t of z.array(tokenSchema).parse(await res.json())) {
+      found.set(t.id, { decimals: t.decimals, verified: t.isVerified === true && t.audit?.isSus !== true });
+    }
+    await sleep(apiKey ? KEYED_GAP_MS : KEYLESS_GAP_MS);
+  }
+  return found;
 }

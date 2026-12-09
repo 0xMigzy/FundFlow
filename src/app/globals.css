@@ -227,7 +227,7 @@
 }
 
 /*
- * Simple-view scanner tables become cards on phones (design .ff-cards):
+ * Scanner tables become cards on phones (design .ff-cards):
  * header hidden, each row a two-column grid, cells labelled by data-label.
  * .row-full spans both columns; .row-action stacks the trade links full width.
  */

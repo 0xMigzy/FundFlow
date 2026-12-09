@@ -16,6 +16,7 @@ import {
   formatTokenAmountShort,
   lamportsToSol,
   sumTokenUnits,
+  tokenPriceUsd,
   valueUsd,
   formatUsd,
   fundingAprFromHourlyRate,
@@ -226,6 +227,14 @@ describe("wallet balances", () => {
     // Two USDC accounts: 40 and 0.5 USDC (6 decimals).
     expect(sumTokenUnits(["40000000", "500000"], 6)).toBe(40.5);
     expect(sumTokenUnits([], 6)).toBe(0);
+  });
+
+  it("prices a token from what a dollar amount bought", () => {
+    // $1,000 bought 5,000 JUP (6 decimals): $0.20 each.
+    expect(tokenPriceUsd(1000, "5000000000", 6)).toBe(0.2);
+    // $1,000 bought 16.5 SOL (9 decimals).
+    expect(tokenPriceUsd(1000, "16500000000", 9)).toBeCloseTo(60.606, 3);
+    expect(tokenPriceUsd(1000, "0", 6)).toBeNull();
   });
 
   it("values a balance in dollars", () => {

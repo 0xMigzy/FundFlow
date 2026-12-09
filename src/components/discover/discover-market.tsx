@@ -88,7 +88,7 @@ export async function DiscoverMarket() {
       <PickCards
         spotPerp={data.spotPerp}
         spotPerpGrade={data.spotPerpGrade}
-        spotQuotesMissing={data.spotQuotesMissing}
+        spotRowsEmpty={data.spotRowsEmpty}
         perpPerp={data.perpPerp}
         tradfi={data.tradfi}
       />
