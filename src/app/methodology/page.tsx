@@ -187,6 +187,18 @@ const SOURCES = [
           use: "Whether your wallet can trade on Phoenix, and the short's price limit",
           refresh: "When you open a hedge",
         },
+        {
+          name: "Phoenix API",
+          endpoint: "/v1/trader/state · trades-history · positions · funding-history",
+          use: "Your hedge's short: size, entry, PnL, funding, liquidation price and margin health, plus its fills and funding payments for History",
+          refresh: "Every minute on Portfolio",
+        },
+        {
+          name: "Jupiter",
+          endpoint: "Price API v3",
+          use: "What your hedges' spot tokens are worth now",
+          refresh: "Every minute on Portfolio",
+        },
       ]
     : []),
   {
@@ -417,6 +429,15 @@ export default function MethodologyPage() {
               transaction fails and nothing changes. Before your wallet is asked, FundFlow checks your USDC and SOL,
               that the transaction fits Solana&apos;s limits ({formatInteger(MAX_TRANSACTION_BYTES)} bytes,{" "}
               {formatInteger(MAX_TRANSACTION_ACCOUNTS)} accounts) and that it succeeds in a simulation.
+            </li>
+          )}
+          {ONE_CLICK && (
+            <li>
+              <b className="font-semibold text-foreground">Track and close your hedges.</b> Portfolio pairs each hedge&apos;s
+              Phoenix short with the spot it bought, read from the transaction that opened it, and shows the funding
+              earned, fees, net PnL, net delta and margin health; equity is recorded every hour. Close hedge sells the
+              spot on Jupiter, buys the short back reduce-only and withdraws its margin in one transaction, with the same
+              checks as opening.
             </li>
           )}
           <li>

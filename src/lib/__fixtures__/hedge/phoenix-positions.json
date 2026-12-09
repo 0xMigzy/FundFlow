@@ -1,0 +1,36 @@
+{
+  "data": [
+    {
+      "positionId": "1-479427124-85-6",
+      "userPubkey": "7PXmmaceXiFZXvW5uEE1Wxj3U1oA6sTZR1DWPTCnJN97",
+      "traderPdaIndex": 0,
+      "subaccountIndex": 0,
+      "marketSymbol": "SOL",
+      "side": "short",
+      "status": "open",
+      "openedAt": "2026-12-09T14:17:29Z",
+      "closedAt": null,
+      "openKey": {
+        "slot": 479427124,
+        "slotIndex": 85,
+        "eventIndex": 6
+      },
+      "closeKey": null,
+      "tradesCursor": null,
+      "closeReason": null,
+      "reversedFrom": null,
+      "reversedInto": null,
+      "entrySize": "0.16",
+      "avgEntryPrice": "61.95",
+      "exitSize": "0",
+      "avgExitPrice": null,
+      "peakSize": "0.16",
+      "realizedPnl": "0",
+      "fundingPayment": "0",
+      "fees": "0.00347",
+      "netPnl": "-0.00347",
+      "complete": true
+    }
+  ],
+  "hasMore": false
+}

@@ -1,6 +1,6 @@
 import "server-only";
 
-import { createPhoenixClient, Side, symbol as phoenixSymbol, type Authority } from "@ellipsis-labs/rise";
+import { createPhoenixClient, OrderFlags, Side, symbol as phoenixSymbol, type Authority } from "@ellipsis-labs/rise";
 import { getBase58Decoder, address, type Address, type Instruction } from "@solana/kit";
 import { z } from "zod";
 
@@ -28,30 +28,68 @@ async function getJson(path: string): Promise<unknown> {
   return res.json();
 }
 
-const marketsSchema = z.array(z.object({ symbol: z.string(), baseLotsDecimals: z.number().int() }));
+const marketsSchema = z.array(z.object({ symbol: z.string(), baseLotsDecimals: z.number().int(), takerFee: z.number() }));
 const MARKETS_TTL_MS = 60 * 60 * 1000;
-let markets: { at: number; bySymbol: Map<string, { symbol: string; lotDecimals: number }> } | undefined;
+type MarketInfo = { symbol: string; lotDecimals: number; takerFeeRate: number };
+let markets: { at: number; bySymbol: Map<string, MarketInfo> } | undefined;
 
-/** Phoenix's own spelling of a market and its lot size. CoinGecko upper-cases symbols (Phoenix kBONK is KBONK). */
-async function phoenixMarketInfo(symbol: string): Promise<{ symbol: string; lotDecimals: number }> {
+/** Every Phoenix market by upper-case symbol, refreshed hourly. */
+async function phoenixMarkets(): Promise<Map<string, MarketInfo>> {
   if (!markets || Date.now() - markets.at > MARKETS_TTL_MS) {
     const list = marketsSchema.parse(await getJson("/exchange/markets"));
     markets = {
       at: Date.now(),
-      bySymbol: new Map(list.map((m) => [m.symbol.toUpperCase(), { symbol: m.symbol, lotDecimals: m.baseLotsDecimals }])),
+      bySymbol: new Map(
+        list.map((m) => [m.symbol.toUpperCase(), { symbol: m.symbol, lotDecimals: m.baseLotsDecimals, takerFeeRate: m.takerFee }])
+      ),
     };
   }
-  const info = markets.bySymbol.get(symbol.toUpperCase());
+  return markets.bySymbol;
+}
+
+/** Phoenix's own spelling of a market, its lot size and taker fee. CoinGecko upper-cases symbols (Phoenix kBONK is KBONK). */
+async function phoenixMarketInfo(symbol: string): Promise<MarketInfo> {
+  const info = (await phoenixMarkets()).get(symbol.toUpperCase());
   if (!info) throw new PlainError(`Phoenix doesn't list ${symbol} right now.`);
   return info;
 }
 
+/** Lot decimals by upper-case symbol. */
+export async function phoenixLotDecimals(): Promise<Record<string, number>> {
+  return Object.fromEntries([...(await phoenixMarkets())].map(([s, m]) => [s, m.lotDecimals]));
+}
+
 const markPriceSchema = z.object({ markPrice: z.object({ price: z.number().positive() }) });
 
-export async function phoenixMarket(symbol: string): Promise<{ markPriceUsd: number; lotDecimals: number }> {
+export async function phoenixMarket(symbol: string): Promise<{ markPriceUsd: number; lotDecimals: number; takerFeeRate: number }> {
   const info = await phoenixMarketInfo(symbol);
   const { markPrice } = markPriceSchema.parse(await getJson(`/v1/market/${encodeURIComponent(info.symbol)}/mark-price`));
-  return { markPriceUsd: markPrice.price, lotDecimals: info.lotDecimals };
+  return { markPriceUsd: markPrice.price, lotDecimals: info.lotDecimals, takerFeeRate: info.takerFeeRate };
+}
+
+/** Phoenix GET /v1/trader/state/{authority}: positions, funding and margin (raw JSON). */
+export const fetchTraderState = (wallet: Address) => getJson(`/v1/trader/state/${wallet}`);
+/** The wallet's latest fills, newest first (raw JSON). */
+export const fetchTraderFills = (wallet: Address) => getJson(`/v1/trader/${wallet}/trades-history?limit=50`);
+/** Funding payments, positive when received (raw JSON). */
+export const fetchFundingHistory = (wallet: Address) => getJson(`/v1/trader/${wallet}/funding-history?limit=50`);
+
+const positionsSchema = z.object({
+  data: z.array(
+    z.object({
+      marketSymbol: z.string(),
+      status: z.string(),
+      closeKey: z.object({ slot: z.number() }).nullable(),
+      fundingPayment: z.string(),
+    })
+  ),
+});
+
+/** Funding a position settled over its life, for the position this slot closed; null when none closed then. */
+export async function fundingOfPositionClosedAt(wallet: Address, symbol: string, slot: number): Promise<number | null> {
+  const { data } = positionsSchema.parse(await getJson(`/v1/users/${wallet}/positions?traderPdaIndex=0`));
+  const closed = data.find((p) => p.status === "closed" && p.closeKey?.slot === slot && p.marketSymbol.toUpperCase() === symbol);
+  return closed ? Number(closed.fundingPayment) : null;
 }
 
 export async function fetchTraderActivated(wallet: Address): Promise<boolean> {
@@ -85,6 +123,36 @@ export async function phoenixHedgeInstructions(input: {
     sdk.ixs.buildPlaceMarketOrder({ authority, symbol, orderPacket, traderPdaIndex: 0, traderSubaccountIndex: 0 }),
   ]);
   return [...deposit.instructions, order];
+}
+
+/**
+ * Buy back `baseUnits` of the short (reduce-only, must fill completely at
+ * `priceLimitUsd` or better), then withdraw `withdrawUnits` USDC to the wallet.
+ */
+export async function phoenixCloseInstructions(input: {
+  authority: Address;
+  symbol: string;
+  baseUnits: string;
+  priceLimitUsd: number;
+  withdrawUnits: bigint;
+}): Promise<Instruction[]> {
+  const symbol = phoenixSymbol((await phoenixMarketInfo(input.symbol)).symbol);
+  const authority = asAuthority(input.authority);
+  const sdk = phoenix();
+  const orderPacket = await sdk.orderPackets.buildMarketOrderPacket({
+    symbol,
+    side: Side.Bid,
+    baseUnits: input.baseUnits,
+    priceLimitUsd: input.priceLimitUsd,
+    orderFlags: OrderFlags.ReduceOnly,
+  });
+  const [order, withdraw] = await Promise.all([
+    sdk.ixs.buildPlaceMarketOrder({ authority, symbol, orderPacket, traderPdaIndex: 0, traderSubaccountIndex: 0 }),
+    input.withdrawUnits > BigInt(0)
+      ? sdk.ixs.buildWithdrawIxs({ authority, amount: input.withdrawUnits, traderPdaIndex: 0, traderSubaccountIndex: 0 })
+      : null,
+  ]);
+  return [order, ...(withdraw?.instructions ?? [])];
 }
 
 // Two stand-in traders: accounts both of their hedges use are the same for

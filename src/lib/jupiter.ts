@@ -79,22 +79,23 @@ export async function getJupiterTokens(mints: readonly string[]): Promise<Map<st
 }
 
 /**
- * Jupiter Swap V2 /build: a live USDC → `outputMint` quote as raw instructions
+ * Jupiter Swap V2 /build: a live `inputMint` → `outputMint` quote as raw instructions
  * (https://developers.jup.ag/docs/api-reference/swap/build.md). v0 with lookup
  * tables; `maxAccounts` keeps the route small enough to share a transaction.
  */
 export async function fetchJupiterBuild(input: {
+  inputMint: string;
   outputMint: string;
-  usdcUnits: bigint;
+  amountUnits: bigint;
   taker: string;
   maxAccounts: number;
   slippageBps: number;
 }): Promise<unknown> {
   const apiKey = process.env.JUPITER_API_KEY;
   const params = new URLSearchParams({
-    inputMint: USDC_MINT,
+    inputMint: input.inputMint,
     outputMint: input.outputMint,
-    amount: input.usdcUnits.toString(),
+    amount: input.amountUnits.toString(),
     taker: input.taker,
     slippageBps: String(input.slippageBps),
     maxAccounts: String(input.maxAccounts),
@@ -116,4 +117,24 @@ export class JupiterBuildError extends Error {
   ) {
     super(`Jupiter /build returned ${status}${reason ? `: ${reason}` : ""}`);
   }
+}
+
+// Jupiter Price API v3: up to 50 mints per call, dollars per token.
+// https://developers.jup.ag/docs/price/v3.md
+const PRICE_URL = "https://api.jup.ag/price/v3";
+const priceSchema = z.record(z.string(), z.object({ usdPrice: z.number() }).nullable());
+
+/** Dollar price per token for each mint Jupiter prices; others are absent. */
+export async function fetchJupiterPrices(mints: readonly string[]): Promise<Record<string, number>> {
+  const unique = [...new Set(mints)];
+  if (unique.length === 0) return {};
+  const apiKey = process.env.JUPITER_API_KEY;
+  const res = await fetch(`${PRICE_URL}?${new URLSearchParams({ ids: unique.slice(0, 50).join(",") })}`, {
+    headers: apiKey ? { "x-api-key": apiKey } : {},
+    signal: AbortSignal.timeout(10_000),
+  });
+  if (!res.ok) throw new Error(`Jupiter price returned ${res.status}`);
+  const prices: Record<string, number> = {};
+  for (const [mint, p] of Object.entries(priceSchema.parse(await res.json()))) if (p) prices[mint] = p.usdPrice;
+  return prices;
 }

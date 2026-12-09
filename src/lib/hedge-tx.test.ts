@@ -139,7 +139,7 @@ describe("explainSimulation", () => {
     expect(explainSimulation(partialFillSim, order)).toEqual({
       ok: false,
       expired: false,
-      message: "Phoenix can't fill the whole short within 1% of the mark price right now, so neither leg would happen.",
+      message: "Phoenix can't fill the whole order within 1% of the mark price right now, so neither leg would happen.",
     });
   });
 

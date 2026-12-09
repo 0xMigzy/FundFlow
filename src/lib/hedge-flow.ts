@@ -1,24 +1,27 @@
-// The one-click hedge as the browser sees it: quote → preview → sign → send →
-// confirm, with every way out. Pure, so each step and error is testable.
-import type { HedgeBuild, HedgeFailureKind } from "@/lib/hedge";
+// A one-click transaction (open or close a hedge) as the browser sees it:
+// quote → preview → sign → send → confirm, with every way out. Pure, so each
+// step and error is testable. `Q` is the preview's quote.
+import type { HedgeFailure, HedgeFailureKind } from "@/lib/hedge";
 
 export const CANCELLED_MESSAGE = "Cancelled. Nothing was sent.";
 export const REVERTED_MESSAGE = "Nothing changed: both legs were reverted.";
 export const EXPIRED_NOTICE = "The quote expired, so here's a fresh one.";
 
-type Built = Extract<HedgeBuild, { ok: true }>;
+/** A built, checked, unsigned transaction and what its preview shows. */
+export type Built<Q = unknown> = { ok: true; transaction: string; lastValidBlockHeight: string; expiresAt: number; quote: Q };
+export type BuildResult<Q = unknown> = Built<Q> | HedgeFailure;
 
-export type HedgeFlowState =
+export type HedgeFlowState<Q = unknown> =
   | { step: "quoting"; notice?: string }
-  | { step: "preview"; build: Built; notice?: string }
+  | { step: "preview"; build: Built<Q>; notice?: string }
   | { step: "blocked"; kind: HedgeFailureKind | "error"; message: string }
-  | { step: "signing"; build: Built }
-  | { step: "confirming"; build: Built; signature: string }
+  | { step: "signing"; build: Built<Q> }
+  | { step: "confirming"; build: Built<Q>; signature: string }
   | { step: "done"; signature: string }
   | { step: "failed"; message: string; signature?: string };
 
-export type HedgeFlowEvent =
-  | { type: "quoted"; result: HedgeBuild }
+export type HedgeFlowEvent<Q = unknown> =
+  | { type: "quoted"; result: BuildResult<Q> }
   | { type: "quoteFailed"; message: string }
   | { type: "expired" }
   | { type: "requote" }
@@ -30,7 +33,7 @@ export type HedgeFlowEvent =
   | { type: "landed" }
   | { type: "reverted" };
 
-export function hedgeFlow(state: HedgeFlowState, event: HedgeFlowEvent): HedgeFlowState {
+export function hedgeFlow<Q>(state: HedgeFlowState<Q>, event: HedgeFlowEvent<Q>): HedgeFlowState<Q> {
   switch (event.type) {
     case "quoted":
       if (state.step !== "quoting") return state;
@@ -62,18 +65,18 @@ export function hedgeFlow(state: HedgeFlowState, event: HedgeFlowEvent): HedgeFl
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null;
 
-/** /api/hedge's answer, or null for anything that isn't one (an error page, a bare { error }). */
-export function parseHedgeResponse(body: unknown): HedgeBuild | null {
+/** /api/hedge or /api/hedge/close's answer, or null for anything that isn't one (an error page, a bare { error }). */
+export function parseHedgeResponse<Q>(body: unknown): BuildResult<Q> | null {
   if (!isRecord(body)) return null;
   if (body.ok === true) {
     const { transaction, lastValidBlockHeight, expiresAt, quote } = body;
     if (typeof transaction !== "string" || typeof lastValidBlockHeight !== "string" || typeof expiresAt !== "number") return null;
     if (!isRecord(quote) || !isRecord(quote.spot) || !isRecord(quote.short)) return null;
     // Our own route built the quote; its fields are typed there.
-    return body as Extract<HedgeBuild, { ok: true }>;
+    return body as Built<Q>;
   }
   if (body.ok === false && typeof body.kind === "string" && typeof body.message === "string") {
-    return body as Extract<HedgeBuild, { ok: false }>;
+    return body as HedgeFailure;
   }
   return null;
 }

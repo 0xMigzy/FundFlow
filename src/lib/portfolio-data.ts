@@ -1,0 +1,152 @@
+import "server-only";
+
+import type { Client } from "@libsql/client";
+import { isAddress, type Address } from "@solana/kit";
+import { z } from "zod";
+
+import { SOL_DECIMALS } from "@/lib/hedge";
+import {
+  findPhoenixFill,
+  hedgeCloseFromTransaction,
+  hedgeOpenFromTransaction,
+  loadHedges,
+  loadSnapshots,
+  migrateHedges,
+  saveHedgeClose,
+  saveHedgeOpen,
+  saveSnapshot,
+  walletsWithOpenHedges,
+} from "@/lib/hedge-records";
+import { fetchJupiterPrices } from "@/lib/jupiter";
+import { getMarketData } from "@/lib/market-data";
+import {
+  fetchFundingHistory,
+  fetchTraderFills,
+  fetchTraderState,
+  fundingOfPositionClosedAt,
+  phoenixLotDecimals,
+  phoenixMarket,
+} from "@/lib/phoenix-sdk";
+import { buildPortfolio, type PortfolioView } from "@/lib/portfolio";
+import { PlainError, rpcCall } from "@/lib/solana-rpc";
+import { USDC_DECIMALS, USDC_MINT } from "@/lib/wallet";
+
+const SOL_MINT = "So11111111111111111111111111111111111111112";
+const HOUR = 3_600;
+
+const tokenAccountsSchema = z.object({
+  value: z.array(z.object({ account: z.object({ data: z.object({ parsed: z.object({ info: z.object({ tokenAmount: z.object({ amount: z.string() }) }) }) }) }) })),
+});
+
+/** Raw units of `mint` across the wallet's token accounts. */
+export async function tokenUnits(wallet: Address, mint: string): Promise<bigint> {
+  const { value } = await rpcCall(
+    "getTokenAccountsByOwner",
+    [wallet, { mint }, { encoding: "jsonParsed", commitment: "confirmed" }],
+    tokenAccountsSchema
+  );
+  return value.reduce((s, a) => s + BigInt(a.account.data.parsed.info.tokenAmount.amount), BigInt(0));
+}
+
+/** The Solana token a Phoenix market is hedged with: the scanner's verified spot mint for that market. */
+export async function spotMintFor(symbol: string): Promise<string | null> {
+  const data = await getMarketData();
+  const market = data.markets.find((m) => m.venue.id === "phoenix" && m.symbol.toUpperCase() === symbol.toUpperCase());
+  return market ? (data.spotMints[market.asset.key] ?? null) : null;
+}
+
+/** Open hedges paired with the wallet's Phoenix account, totals, history and the equity series. */
+export async function loadPortfolio(db: Client, wallet: Address, nowSeconds: number): Promise<PortfolioView> {
+  await migrateHedges(db);
+  const records = await loadHedges(db, wallet);
+  const symbols = [...new Set(records.open.map((h) => h.symbol))];
+  const [traderState, fundingEvents, lotDecimals, snapshots, cash, marketData, marks, spotPrices] = await Promise.all([
+    fetchTraderState(wallet),
+    fetchFundingHistory(wallet),
+    phoenixLotDecimals(),
+    loadSnapshots(db, wallet),
+    tokenUnits(wallet, USDC_MINT),
+    getMarketData(),
+    Promise.all(symbols.map(async (s) => [s, (await phoenixMarket(s)).markPriceUsd] as const)),
+    fetchJupiterPrices(records.open.map((h) => h.spotMint)),
+  ]);
+  const hourlyRates = Object.fromEntries(
+    marketData.markets.filter((m) => m.venue.id === "phoenix").map((m) => [m.symbol.toUpperCase(), m.hourlyRate])
+  );
+  return buildPortfolio({
+    ...records,
+    traderState,
+    lotDecimals,
+    markPrices: Object.fromEntries(marks),
+    spotPrices,
+    hourlyRates,
+    cashUsd: Number(cash) / 10 ** USDC_DECIMALS,
+    fundingEvents,
+    snapshots,
+    now: nowSeconds,
+  });
+}
+
+/** Hourly (cron): records the equity of every wallet with an open hedge, for the Portfolio chart. */
+export async function snapshotPortfolios(db: Client, nowSeconds: number): Promise<number> {
+  await migrateHedges(db);
+  const takenAt = Math.floor(nowSeconds / HOUR) * HOUR;
+  let saved = 0;
+  for (const wallet of await walletsWithOpenHedges(db)) {
+    if (!isAddress(wallet)) continue;
+    try {
+      const { equityUsd } = await loadPortfolio(db, wallet, nowSeconds);
+      if (equityUsd !== null) {
+        await saveSnapshot(db, wallet, takenAt, equityUsd);
+        saved++;
+      }
+    } catch (error) {
+      console.error(`Portfolio snapshot for ${wallet.slice(0, 4)}… failed:`, error instanceof Error ? error.message : error);
+    }
+  }
+  return saved;
+}
+
+const slotSchema = z.object({ slot: z.number() }).nullable();
+const decimalsSchema = z.object({
+  value: z.object({ data: z.object({ parsed: z.object({ info: z.object({ decimals: z.number() }) }) }) }).nullable(),
+});
+
+/**
+ * Records a landed one-click transaction from its signature: an open (Phoenix
+ * sold) or a close (Phoenix bought back). "pending" while the RPC or Phoenix's
+ * history doesn't show it yet.
+ */
+export async function recordHedge(db: Client, signature: string): Promise<"opened" | "closed" | "pending"> {
+  const transaction = await rpcCall(
+    "getTransaction",
+    [signature, { encoding: "json", maxSupportedTransactionVersion: 0, commitment: "confirmed" }],
+    z.unknown()
+  );
+  const landed = slotSchema.parse(transaction);
+  if (!landed) return "pending";
+  const wallet = z.object({ transaction: z.object({ message: z.object({ accountKeys: z.array(z.string()).min(1) }) }) }).parse(transaction)
+    .transaction.message.accountKeys[0];
+  if (!isAddress(wallet)) throw new PlainError("Not a wallet's transaction.");
+  const fill = findPhoenixFill(await fetchTraderFills(wallet), signature);
+  if (!fill) return "pending";
+
+  await migrateHedges(db);
+  const symbol = fill.symbol.toUpperCase();
+  const solPriceUsd = (await fetchJupiterPrices([SOL_MINT]))[SOL_MINT] ?? 0;
+  if (fill.baseDelta < 0) {
+    const mint = await spotMintFor(symbol);
+    if (!mint) throw new PlainError(`FundFlow doesn't hedge ${symbol} with a spot token right now.`);
+    const { value } = await rpcCall("getAccountInfo", [mint, { encoding: "jsonParsed", commitment: "confirmed" }], decimalsSchema);
+    const spotDecimals = mint === SOL_MINT ? SOL_DECIMALS : value?.data.parsed.info.decimals;
+    if (spotDecimals === undefined) throw new PlainError("The spot token's mint wasn't found on Solana.");
+    await saveHedgeOpen(db, hedgeOpenFromTransaction({ transaction, fill, spotMint: mint, spotDecimals, solPriceUsd }));
+    return "opened";
+  }
+  const open = (await loadHedges(db, wallet)).open.filter((h) => h.symbol === symbol);
+  if (open.length === 0) throw new PlainError(`No open ${symbol} hedge to close in FundFlow's records.`);
+  const spotUnits = open.reduce((s, h) => s + BigInt(h.spotUnits), BigInt(0)).toString();
+  const realisedFundingUsd = await fundingOfPositionClosedAt(wallet, symbol, landed.slot);
+  await saveHedgeClose(db, hedgeCloseFromTransaction({ transaction, fill, spotUnits, realisedFundingUsd, solPriceUsd }));
+  return "closed";
+}

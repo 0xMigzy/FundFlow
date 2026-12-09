@@ -4,8 +4,19 @@ import {
   baseUnitsForUsd,
   computeUnitLimitFor,
   formatUnits,
+  annualisedReturn,
+  buyPriceLimitUsd,
+  chartPaths,
+  closeWithdrawUsd,
+  formatDateTime,
+  formatMinutes,
+  formatUsdFine,
   hedgeUsdcUnits,
+  liquidationDistance,
   lotSize,
+  remainingBreakEvenDays,
+  secondsToNextHour,
+  unhedgedUnits,
   networkFeeLamports,
   sellPriceLimitUsd,
   shortfallUnits,
@@ -297,6 +308,18 @@ describe("one-click hedge", () => {
     expect(lotSize(-2)).toBe("100");
   });
 
+  it("caps a buy-back's fill price 1% over the mark", () => {
+    expect(buyPriceLimitUsd(60, 100)).toBeCloseTo(60.6, 12);
+  });
+
+  it("withdraws the hedge's margin and result, priced at the worst fill the close allows", () => {
+    // $10 margin, short 0.16 SOL from $61.95, bought back at most at $62.62, $0.01 funding received.
+    const usd = closeWithdrawUsd({ marginUsd: 10, entryUsd: 61.95, exitLimitUsd: 62.62, size: 0.16, fundingUsd: 0.01, takerFeeRate: 0.00035 });
+    expect(usd).toBeCloseTo(10 - 0.1072 + 0.01 - 0.003506720, 9);
+    // A loss beyond the margin leaves nothing to withdraw.
+    expect(closeWithdrawUsd({ marginUsd: 1, entryUsd: 50, exitLimitUsd: 70, size: 1, fundingUsd: 0, takerFeeRate: 0 })).toBe(0);
+  });
+
   it("caps a short's fill price 1% under the mark", () => {
     expect(sellPriceLimitUsd(60, 100)).toBeCloseTo(59.4, 12);
     expect(sellPriceLimitUsd(356.49, 50)).toBeCloseTo(354.70755, 9);
@@ -310,9 +333,11 @@ describe("one-click hedge", () => {
     expect(networkFeeLamports({ signatures: 1, computeUnitPriceMicroLamports: 0, computeUnitLimit: 1_400_000 })).toBe(5_000);
   });
 
-  it("sets the compute limit 20% above what the simulation used, within Solana's maximum", () => {
-    expect(computeUnitLimitFor(302_368)).toBe(362_842);
-    expect(computeUnitLimitFor(1_300_000)).toBe(1_400_000);
+  it("sets the compute limit 50% above what the simulation used, within Solana's maximum", () => {
+    expect(computeUnitLimitFor(302_368)).toBe(453_552);
+    // The first live hedge simulated 222,447 units and used 254,311 on-chain (+14%).
+    expect(computeUnitLimitFor(222_447)).toBeGreaterThan(254_311 * 1.25);
+    expect(computeUnitLimitFor(1_000_000)).toBe(1_400_000);
   });
 
   it("writes raw token units exactly, so a shortfall is never rounded away", () => {
@@ -323,9 +348,68 @@ describe("one-click hedge", () => {
     expect(formatUnits(0n, 9)).toBe("0");
   });
 
+  it("reports how much of the spot leg the short leaves unhedged", () => {
+    // 0.161500645 SOL bought, 0.16 SOL shorted in 0.01 lots.
+    expect(unhedgedUnits(0.161500645, 0.16)).toBeCloseTo(0.001500645, 12);
+    expect(unhedgedUnits(0.15, 0.16)).toBeCloseTo(-0.01, 12);
+  });
+
   it("reports how much is missing, or nothing", () => {
     expect(shortfallUnits(5_000_000n, 20_000_000n)).toBe(15_000_000n);
     expect(shortfallUnits(20_000_000n, 20_000_000n)).toBe(0n);
     expect(shortfallUnits(30_000_000n, 20_000_000n)).toBe(0n);
+  });
+});
+
+describe("portfolio", () => {
+  it("measures how far the mark is from liquidation", () => {
+    // Short SOL: mark $61.89, liquidation $183.27.
+    expect(liquidationDistance(61.89, 183.27)).toBeCloseTo(1.96122, 5);
+    // Long: liquidation below the mark.
+    expect(liquidationDistance(100, 80)).toBeCloseTo(0.2, 12);
+  });
+
+  it("counts the days left until funding pays back the fees", () => {
+    expect(remainingBreakEvenDays({ feesUsd: 0.06, earnedUsd: 0.02, dailyUsd: 0.01 })).toBeCloseTo(4, 12);
+    expect(remainingBreakEvenDays({ feesUsd: 0.06, earnedUsd: 0.08, dailyUsd: 0.01 })).toBe(0);
+    expect(remainingBreakEvenDays({ feesUsd: 0.06, earnedUsd: 0, dailyUsd: -0.01 })).toBeNull();
+  });
+
+  it("annualises a return only after a full day", () => {
+    expect(annualisedReturn({ pnlUsd: 1, capitalUsd: 1_000, days: 7 })).toBeCloseTo(0.052142857, 8);
+    expect(annualisedReturn({ pnlUsd: 1, capitalUsd: 1_000, days: 0.5 })).toBeNull();
+    expect(annualisedReturn({ pnlUsd: 1, capitalUsd: 0, days: 7 })).toBeNull();
+  });
+
+  it("counts down to the next hourly funding payment", () => {
+    expect(secondsToNextHour(Date.UTC(2026, 11, 9, 14, 37, 0) / 1000)).toBe(23 * 60);
+    expect(secondsToNextHour(Date.UTC(2026, 11, 9, 15, 0, 0) / 1000)).toBe(3_600);
+    expect(formatMinutes(23 * 60)).toBe("23m");
+    expect(formatMinutes(30)).toBe("1m");
+    expect(formatMinutes(3_600)).toBe("60m");
+  });
+
+  it("draws the equity line and area in the design's 600 × 160 frame", () => {
+    expect(chartPaths([1, 2, 3])).toEqual({
+      line: "M0.0 150.0 L300.0 85.0 L600.0 20.0",
+      area: "M0.0 150.0 L300.0 85.0 L600.0 20.0 L600 160 L0 160 Z",
+    });
+    // A flat series sits on the baseline instead of dividing by zero.
+    expect(chartPaths([5, 5]).line).toBe("M0.0 150.0 L600.0 150.0");
+  });
+});
+
+describe("portfolio formatting", () => {
+  it("keeps two significant digits for amounts under a dollar, so funding and fees don't read $0.00", () => {
+    expect(formatUsdFine(0.00394)).toBe("$0.0039");
+    expect(formatUsdFine(0.000128731, { signed: true })).toBe("+$0.00013");
+    expect(formatUsdFine(-0.0187)).toBe("\u2212$0.019");
+    expect(formatUsdFine(0.5)).toBe("$0.50");
+    expect(formatUsdFine(19.81907)).toBe("$19.82");
+    expect(formatUsdFine(0)).toBe("$0");
+  });
+
+  it("writes a time like the design: day, short month, year, 24-hour clock", () => {
+    expect(formatDateTime(1_796_825_849, "UTC")).toBe("9 Dec 2026, 14:17");
   });
 });

@@ -245,7 +245,7 @@ const PHOENIX_ERRORS: Record<number, string> = {
   0x4001: "Phoenix hasn't activated this wallet for trading yet.",
   0x5001: "Phoenix says the deposit isn't enough margin for this short.",
   0x2101: "This Phoenix market isn't taking new positions right now.",
-  0x6002: "Phoenix can't fill the whole short within 1% of the mark price right now, so neither leg would happen.",
+  0x6002: "Phoenix can't fill the whole order within 1% of the mark price right now, so neither leg would happen.",
   0x6005: "This Phoenix market has reached its open interest cap.",
   0x6006: "The price moved outside Phoenix's allowed band. Try again.",
   0x600d: "The price moved outside Phoenix's allowed band. Try again.",

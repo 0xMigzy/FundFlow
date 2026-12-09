@@ -24,7 +24,7 @@ const built: Extract<HedgeBuild, { ok: true }> = {
     symbol: "SOL",
     amountUsd: 10,
     spot: { usdcIn: "10000000", tokensOut: "164612832", minTokensOut: "162966704", decimals: 9, priceImpactPct: 0 },
-    short: { baseUnits: "0.16", markPriceUsd: 60.77, priceLimitUsd: 60.16 },
+    short: { baseUnits: "0.16", lotSize: "0.01", markPriceUsd: 60.77, priceLimitUsd: 60.16 },
     usdcUnits: "20000000",
     networkFeeLamports: 10_896,
     computeUnitLimit: 362_842,

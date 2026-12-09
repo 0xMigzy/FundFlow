@@ -4,16 +4,23 @@ import { getAddressLookupTableDecoder } from "@solana-program/address-lookup-tab
 import { address, getAddressEncoder, getBase64Encoder, getProgramDerivedAddress, isAddress, type Address } from "@solana/kit";
 import { z } from "zod";
 
+import type { Client } from "@libsql/client";
+
 import type { HedgeDeps } from "@/lib/hedge";
+import type { CloseDeps } from "@/lib/hedge-close";
+import { loadHedges, migrateHedges } from "@/lib/hedge-records";
 import { HEDGE_SLIPPAGE_BPS } from "@/lib/hedge-tx";
 import { fetchJupiterBuild, JupiterBuildError } from "@/lib/jupiter";
-import { fetchTraderActivated, phoenixHedgeInstructions, phoenixMarket } from "@/lib/phoenix-sdk";
+import { fetchTraderActivated, fetchTraderState, phoenixCloseInstructions, phoenixHedgeInstructions, phoenixMarket } from "@/lib/phoenix-sdk";
+import { tokenUnits } from "@/lib/portfolio-data";
+import { phoenixShort } from "@/lib/portfolio";
 import { PlainError, rpcCall } from "@/lib/solana-rpc";
 import { USDC_MINT } from "@/lib/wallet";
 
 const TOKEN_PROGRAM = address("TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA");
 const ASSOCIATED_TOKEN_PROGRAM = address("ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL");
 const TABLE_TTL_MS = 10 * 60 * 1000;
+const SOL_MINT = "So11111111111111111111111111111111111111112";
 
 /** FundFlow's Phoenix lookup table from NEXT_PUBLIC_PHOENIX_LUT, or null when unset. */
 export function lookupTableAddress(): Address | null {
@@ -86,9 +93,9 @@ export function serverHedgeDeps(): HedgeDeps {
       if (!value) throw new PlainError("The spot token's mint wasn't found on Solana.");
       return mintSchema.parse(value.data.parsed.info).decimals;
     },
-    async jupiterBuild({ outputMint, usdcUnits, taker, maxAccounts }) {
+    async jupiterBuild({ inputMint, outputMint, amountUnits, taker, maxAccounts }) {
       try {
-        return await fetchJupiterBuild({ outputMint, usdcUnits, taker, maxAccounts, slippageBps: HEDGE_SLIPPAGE_BPS });
+        return await fetchJupiterBuild({ inputMint, outputMint, amountUnits, taker, maxAccounts, slippageBps: HEDGE_SLIPPAGE_BPS });
       } catch (error) {
         if (error instanceof JupiterBuildError && error.status === 400) {
           throw new PlainError("Jupiter has no route to buy this token right now.");
@@ -118,5 +125,32 @@ export function serverHedgeDeps(): HedgeDeps {
       return { err: value.err ?? null, logs: value.logs ?? null, unitsConsumed: value.unitsConsumed ?? null };
     },
     now: () => Date.now(),
+  };
+}
+
+/** Jupiter, Phoenix, Solana and FundFlow's hedge records for closing a hedge. */
+export function serverCloseDeps(db: Client): CloseDeps {
+  const base = serverHedgeDeps();
+  return {
+    lookupTable: base.lookupTable,
+    jupiterBuild: base.jupiterBuild,
+    missingAccounts: base.missingAccounts,
+    simulate: base.simulate,
+    now: base.now,
+    market: phoenixMarket,
+    phoenixCloseInstructions,
+    async openHedges(wallet, symbol) {
+      await migrateHedges(db);
+      return (await loadHedges(db, wallet)).open.filter((h) => h.symbol === symbol);
+    },
+    async position(wallet, symbol) {
+      const [state, market] = await Promise.all([fetchTraderState(wallet), phoenixMarket(symbol)]);
+      const short = phoenixShort(state, symbol, market.lotDecimals);
+      return short && { size: short.size, entryUsd: short.entryUsd, fundingUsd: short.fundingUsd };
+    },
+    async balances(wallet, mint) {
+      const { value: lamports } = await rpcCall("getBalance", [wallet, { commitment: "confirmed" }], z.object({ value: z.number() }));
+      return { lamports, spotUnits: mint === SOL_MINT ? BigInt(lamports) : await tokenUnits(wallet, mint) };
+    },
   };
 }

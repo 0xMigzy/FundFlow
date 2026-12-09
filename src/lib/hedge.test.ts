@@ -51,7 +51,7 @@ function deps(overrides: Partial<HedgeDeps> = {}): { deps: HedgeDeps; calls: Cal
 const request = { wallet: WALLET, symbol: "SOL", mint: SOL_MINT, amountUsd: 10 };
 
 describe("buildHedge", () => {
-  it("builds the hedge, simulates it and sets the compute limit from the simulation", async () => {
+  it("builds the hedge, simulates it and sets the compute limit 50% above the simulation", async () => {
     const { deps: d, calls } = deps();
     const result = await buildHedge(request, d);
     expect(result.ok).toBe(true);
@@ -72,11 +72,12 @@ describe("buildHedge", () => {
       symbol: "SOL",
       amountUsd: 10,
       spot: { usdcIn: "10000000", tokensOut: "164612832", minTokensOut: "162966704", decimals: 9, priceImpactPct: expect.any(Number) },
-      short: { baseUnits: "0.16", markPriceUsd: phoenixJson.markPrice, priceLimitUsd: sellPriceLimitUsd(phoenixJson.markPrice, 100) },
+      short: { baseUnits: "0.16", lotSize: "0.01", markPriceUsd: phoenixJson.markPrice, priceLimitUsd: sellPriceLimitUsd(phoenixJson.markPrice, 100) },
       usdcUnits: "20000000",
-      // 5,000 + ⌈16,247 µlamports × 362,842 CU / 10⁶⌉
-      networkFeeLamports: 10_896,
-      computeUnitLimit: 362_842,
+      // 5,000 + ⌈16,247 µlamports × 453,552 CU / 10⁶⌉
+      networkFeeLamports: 12_369,
+      // 302,368 simulated × 1.5
+      computeUnitLimit: 453_552,
       bytes: expect.any(Number),
       accounts: expect.any(Number),
     });
@@ -85,7 +86,7 @@ describe("buildHedge", () => {
     const tx = getTransactionDecoder().decode(getBase64Encoder().encode(result.transaction));
     const message = getCompiledTransactionMessageDecoder().decode(tx.messageBytes);
     if (message.version !== 0) throw new Error("expected a v0 transaction");
-    expect([...(message.instructions[0].data ?? [])]).toEqual([2, 0x5a, 0x89, 0x05, 0x00]);
+    expect([...(message.instructions[0].data ?? [])]).toEqual([2, 0xb0, 0xeb, 0x06, 0x00]);
     expect(result.quote.bytes).toBeLessThanOrEqual(1_232);
   });
 
@@ -165,7 +166,7 @@ describe("buildHedge", () => {
     expect(result).toEqual({
       ok: false,
       kind: "simulation",
-      message: "Phoenix can't fill the whole short within 1% of the mark price right now, so neither leg would happen.",
+      message: "Phoenix can't fill the whole order within 1% of the mark price right now, so neither leg would happen.",
     });
   });
 

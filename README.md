@@ -14,6 +14,8 @@ Wallets connect through Solana's wallet adapter (Wallet Standard; Mobile Wallet 
 
 Spot + perp rows get a Hedge button once `NEXT_PUBLIC_PHOENIX_LUT` is set. It builds one v0 transaction: a Jupiter swap (Swap V2 `/build`), a USDC deposit to Phoenix and a full-fill market short of the same size (Rise SDK). `POST /api/hedge` checks it (wallet activated on Phoenix, USDC and SOL, ≤ 1,232 bytes and ≤ 64 accounts, a passing simulation) before the wallet is asked to sign; the browser sends it through `/api/rpc`, and `/api/trades` saves the signature once the RPC shows a Phoenix transaction.
 
+Each confirmed open or close is recorded from its signature (`POST /api/hedges`): spot quantity and cost from the transaction, the short's fill from Phoenix's trade history. Turso tables `hedges`, `hedge_closes`, and `portfolio_snapshots` (equity per wallet, written by the hourly cron). Portfolio (`GET /api/portfolio`) pairs them with the wallet's live Phoenix state and Jupiter prices; Close hedge (`POST /api/hedge/close`) unwinds both legs in one transaction with the same checks as opening.
+
 The transaction only fits with a lookup table of Phoenix's accounts. To create it, run `npm run dev`, open `/dev/lut` (development only), connect the wallet that should own the table and sign the transactions there; then put the address it shows in `.env.local` and the Vercel project as `NEXT_PUBLIC_PHOENIX_LUT` and redeploy. When Phoenix lists new markets, build again on `/dev/lut` to add their accounts.
 
 ### Funding history

@@ -1,9 +1,9 @@
 import type { Metadata } from "next";
 
-import { PageHeading } from "@/components/page-heading";
+import { Portfolio } from "@/components/portfolio/portfolio";
 
 export const metadata: Metadata = { title: "Portfolio" };
 
 export default function PortfolioPage() {
-  return <PageHeading>Portfolio</PageHeading>;
+  return <Portfolio />;
 }

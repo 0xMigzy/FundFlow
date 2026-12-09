@@ -214,6 +214,28 @@ export function lotSize(lotDecimals: number): string {
   return lotDecimals > 0 ? `0.${"1".padStart(lotDecimals, "0")}` : (10n ** BigInt(-lotDecimals)).toString();
 }
 
+/** Highest price a buy-back may fill at: `slippageBps` over the mark. */
+export function buyPriceLimitUsd(markPriceUsd: number, slippageBps: number): number {
+  return markPriceUsd * (1 + slippageBps / 10_000);
+}
+
+/**
+ * USDC to withdraw when closing a short: its margin, plus the short's result if
+ * bought back at the price limit, plus funding, minus the taker fee there. The
+ * fill can only be better, so this never asks for more than the close frees.
+ */
+export function closeWithdrawUsd(input: {
+  marginUsd: number;
+  entryUsd: number;
+  exitLimitUsd: number;
+  size: number;
+  fundingUsd: number;
+  takerFeeRate: number;
+}): number {
+  const { marginUsd, entryUsd, exitLimitUsd, size, fundingUsd, takerFeeRate } = input;
+  return Math.max(0, marginUsd + (entryUsd - exitLimitUsd) * size + fundingUsd - exitLimitUsd * size * takerFeeRate);
+}
+
 /** Lowest price a short (a sell) may fill at: `slippageBps` under the mark. */
 export function sellPriceLimitUsd(markPriceUsd: number, slippageBps: number): number {
   return markPriceUsd * (1 - slippageBps / 10_000);
@@ -235,9 +257,17 @@ export function networkFeeLamports(input: {
 /** Solana's per-transaction compute maximum. */
 export const MAX_COMPUTE_UNITS = 1_400_000;
 
-/** Compute limit for a transaction: 20% above what its simulation used, capped at Solana's maximum. */
+/**
+ * Compute limit for a transaction: 50% above what its simulation used, capped
+ * at Solana's maximum. The first live hedge used 14% more on-chain than in simulation.
+ */
 export function computeUnitLimitFor(unitsConsumed: number): number {
-  return Math.min(MAX_COMPUTE_UNITS, Math.ceil(unitsConsumed * 1.2));
+  return Math.min(MAX_COMPUTE_UNITS, Math.ceil(unitsConsumed * 1.5));
+}
+
+/** Spot tokens the short doesn't cover (positive: long exposure left; negative: over-hedged). */
+export function unhedgedUnits(spotUnits: number, shortUnits: number): number {
+  return spotUnits - shortUnits;
 }
 
 /** How many raw units are missing to reach `need`; 0 when `have` covers it. */
@@ -251,6 +281,41 @@ export function formatUnits(raw: bigint, decimals: number): string {
   const whole = (raw / scale).toLocaleString("en-US");
   const fraction = (raw % scale).toString().padStart(decimals, "0").replace(/0+$/, "");
   return fraction ? `${whole}.${fraction}` : whole;
+}
+
+// ---------------------------------------------------------------------------
+// Portfolio
+
+/** How far the price can move before liquidation, as a fraction of the mark. */
+export function liquidationDistance(markPriceUsd: number, liquidationPriceUsd: number): number {
+  return Math.abs(liquidationPriceUsd - markPriceUsd) / markPriceUsd;
+}
+
+/** Days until funding pays back what's left of the fees: 0 once paid back, null while funding doesn't pay. */
+export function remainingBreakEvenDays(input: { feesUsd: number; earnedUsd: number; dailyUsd: number }): number | null {
+  const left = input.feesUsd - input.earnedUsd;
+  if (left <= 0) return 0;
+  return input.dailyUsd > 0 ? left / input.dailyUsd : null;
+}
+
+/** Return on capital as a yearly rate; null before a full day has passed (too short to annualise) or without capital. */
+export function annualisedReturn(input: { pnlUsd: number; capitalUsd: number; days: number }): number | null {
+  if (input.capitalUsd <= 0 || input.days < 1) return null;
+  return (input.pnlUsd / input.capitalUsd) * (365 / input.days);
+}
+
+/** Seconds until the next hourly funding settlement. */
+export function secondsToNextHour(nowSeconds: number): number {
+  return 3_600 - (Math.floor(nowSeconds) % 3_600);
+}
+
+/** The equity chart's line and area, in the design's 600 × 160 viewBox (the line spans y 150 → 20). */
+export function chartPaths(values: readonly number[]): { line: string; area: string } {
+  const lo = Math.min(...values);
+  const span = Math.max(...values) - lo || 1;
+  const points = values.map((v, i) => [(i / Math.max(1, values.length - 1)) * 600, 150 - ((v - lo) / span) * 130]);
+  const line = "M" + points.map(([x, y]) => `${x.toFixed(1)} ${y.toFixed(1)}`).join(" L");
+  return { line, area: `${line} L600 160 L0 160 Z` };
 }
 
 // ---------------------------------------------------------------------------
@@ -331,6 +396,33 @@ export function formatCompactUsd(value: number): string {
 }
 
 /** "12s", "3m", "2h": compact age for "updated … ago". */
+/** Dollars with two significant digits under $1 ("$0.0039"), cents from $1 up. */
+export function formatUsdFine(value: number, { signed = false }: { signed?: boolean } = {}): string {
+  const abs = Math.abs(value);
+  if (abs === 0 || abs >= 1) return formatUsd(value, { signed });
+  const decimals = Math.max(2, 1 - Math.floor(Math.log10(abs)));
+  const sign = value < 0 ? MINUS : signed ? "+" : "";
+  return `${sign}$${abs.toFixed(decimals)}`;
+}
+
+/** "9 Dec 2026, 14:17" in `timeZone` (the reader's own by default). */
+export function formatDateTime(unixSeconds: number, timeZone?: string): string {
+  return new Date(unixSeconds * 1000).toLocaleString("en-GB", {
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+    timeZone,
+  });
+}
+
+/** Minutes, rounded up ("23m"). */
+export function formatMinutes(seconds: number): string {
+  return `${Math.ceil(seconds / 60)}m`;
+}
+
 export function formatAge(seconds: number): string {
   if (seconds < 60) return `${seconds}s`;
   if (seconds < 3600) return `${Math.floor(seconds / 60)}m`;

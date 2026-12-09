@@ -1,0 +1,33 @@
+{
+  "data": [
+    {
+      "userId": 32155220,
+      "traderId": 12970216,
+      "traderPdaIndex": 0,
+      "subaccountIndex": 0,
+      "marketSymbol": "SOL",
+      "signature": "2mcGkoXrABhMEgTu6qCvJ8gdam49hXA3XqVHYCTsXsK6ekc7qU51fbGKtTjQeL6WhKCUgH2Ef29QY2ccayz3525U",
+      "fillId": "28cab030-381c-36fc-a630-7af23552550b",
+      "parentTwapId": null,
+      "timestamp": "2026-12-09T14:17:29Z",
+      "slot": 479427124,
+      "slotIndex": 85,
+      "eventIndex": 6,
+      "instructionIndex": 2,
+      "instructionType": "PlaceMarketOrder",
+      "baseLotsBefore": "0",
+      "baseLotsAfter": "-0.16",
+      "baseLotsDelta": "-0.16",
+      "virtualQuoteLotsBefore": "0",
+      "virtualQuoteLotsAfter": "9.912",
+      "virtualQuoteLotsDelta": "9.912",
+      "price": "61.95",
+      "realizedPnl": "0",
+      "fees": "0.00347",
+      "liquidity": "taker",
+      "orderSequenceNumber": null,
+      "splineSequenceNumber": 162587291,
+      "tradeType": "market"
+    }
+  ]
+}

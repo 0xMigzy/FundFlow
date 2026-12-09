@@ -3,7 +3,8 @@
 // same USDC as Phoenix margin and sell the same dollar size as a market order
 // that must fill completely within 1% of the mark, or the whole transaction,
 // swap included, fails. Everything outside (Jupiter, Phoenix, the RPC) comes in
-// as `deps`, so the steps run the same on recorded responses in tests.
+// as `deps`, so the steps run the same on recorded responses in tests. Closing
+// shares buildAtomic (src/lib/hedge-close.ts).
 import type { Address, Instruction } from "@solana/kit";
 
 import {
@@ -32,16 +33,17 @@ import {
   shortfallUnits,
   usdToUnits,
 } from "@/lib/math";
+import { USDC_MINT } from "@/lib/wallet";
 
 /** How long a preview's quote stands before it's fetched again. Blockhashes last about 60–90 seconds. */
 export const QUOTE_TTL_MS = 30_000;
 /** Jupiter route sizes to try, largest first (docs/research/atomic-hedges.md: ≤ 32 for v0). */
 const MAX_ACCOUNTS_STEPS = [32, 24, 16] as const;
 /** Rent for a token account (165 bytes) and the minimum a wallet must keep after fees. */
-const TOKEN_ACCOUNT_RENT_LAMPORTS = 2_039_280n;
-const WALLET_MINIMUM_LAMPORTS = 890_880n;
+const TOKEN_ACCOUNT_RENT_LAMPORTS = BigInt(2_039_280);
+const WALLET_MINIMUM_LAMPORTS = BigInt(890_880);
 const USDC_DECIMALS = 6;
-const SOL_DECIMALS = 9;
+export const SOL_DECIMALS = 9;
 
 export type HedgeDeps = {
   /** FundFlow's Phoenix lookup table (NEXT_PUBLIC_PHOENIX_LUT), or null when it isn't set up. */
@@ -51,8 +53,8 @@ export type HedgeDeps = {
   /** SOL in lamports and USDC (raw units) in the wallet's main USDC account. */
   balances(wallet: Address): Promise<{ lamports: number; usdcUnits: bigint }>;
   spotDecimals(mint: string): Promise<number>;
-  /** Raw Jupiter /build response for USDC → `outputMint`. */
-  jupiterBuild(input: { outputMint: string; usdcUnits: bigint; taker: Address; maxAccounts: number }): Promise<unknown>;
+  /** Raw Jupiter /build response for `amountUnits` of `inputMint` → `outputMint`. */
+  jupiterBuild(input: { inputMint: string; outputMint: string; amountUnits: bigint; taker: Address; maxAccounts: number }): Promise<unknown>;
   phoenixInstructions(input: {
     authority: Address;
     symbol: string;
@@ -73,7 +75,8 @@ export type HedgeQuote = {
   symbol: string;
   amountUsd: number;
   spot: { usdcIn: string; tokensOut: string; minTokensOut: string; decimals: number; priceImpactPct: number };
-  short: { baseUnits: string; markPriceUsd: number; priceLimitUsd: number };
+  /** `baseUnits` is the size rounded down to whole lots of `lotSize`. */
+  short: { baseUnits: string; lotSize: string; markPriceUsd: number; priceLimitUsd: number };
   /** USDC the hedge spends: the spot buy and the margin. */
   usdcUnits: string;
   networkFeeLamports: number;
@@ -86,9 +89,11 @@ export type HedgeFailureKind = "unavailable" | "notActivated" | "tooSmall" | "fu
 
 export type HedgeBuild =
   | { ok: true; transaction: string; lastValidBlockHeight: string; expiresAt: number; quote: HedgeQuote }
-  | { ok: false; kind: HedgeFailureKind; message: string };
+  | HedgeFailure;
 
-const fail = (kind: HedgeFailureKind, message: string): HedgeBuild => ({ ok: false, kind, message });
+export type HedgeFailure = { ok: false; kind: HedgeFailureKind; message: string };
+
+export const fail = (kind: HedgeFailureKind, message: string): HedgeFailure => ({ ok: false, kind, message });
 
 export async function buildHedge(req: HedgeRequest, deps: HedgeDeps): Promise<HedgeBuild> {
   const table = await deps.lookupTable();
@@ -113,46 +118,24 @@ export async function buildHedge(req: HedgeRequest, deps: HedgeDeps): Promise<He
     deps.phoenixInstructions({ authority: req.wallet, symbol: req.symbol, baseUnits, priceLimitUsd, depositUnits }),
   ]);
 
-  // Largest route that fits one transaction.
-  let jupiter: JupiterBuild | null = null;
-  let assembled: AssembledHedge | null = null;
-  for (const maxAccounts of MAX_ACCOUNTS_STEPS) {
-    jupiter = parseJupiterBuild(
-      await deps.jupiterBuild({ outputMint: req.mint, usdcUnits: depositUnits, taker: req.wallet, maxAccounts })
-    );
-    assembled = assemble(req.wallet, jupiter, phoenix, table, MAX_COMPUTE_UNITS);
-    if (assembled.ok) break;
-  }
-  if (!jupiter || !assembled) return fail("tooLarge", "No swap route fits one transaction.");
-  if (!assembled.ok) return fail("tooLarge", assembled.message);
-
-  // Funds, before simulating: the simulation's fee is priced at the full compute limit.
-  const price = computeUnitPriceOf(jupiter);
-  const newAccounts = await deps.missingAccounts(ataCreations([...jupiterSwapInstructions(jupiter), ...phoenix]));
-  const lamportsNeeded =
-    BigInt(networkFeeLamports({ signatures: 1, computeUnitPriceMicroLamports: price, computeUnitLimit: MAX_COMPUTE_UNITS })) +
-    BigInt(newAccounts.length) * TOKEN_ACCOUNT_RENT_LAMPORTS +
-    WALLET_MINIMUM_LAMPORTS;
-  const usdcShort = shortfallUnits(balances.usdcUnits, hedgeUsdcUnits(req.amountUsd));
-  const solShort = shortfallUnits(BigInt(balances.lamports), lamportsNeeded);
-  if (usdcShort > 0n || solShort > 0n) {
-    const parts = [
-      ...(usdcShort > 0n ? [`${formatUnits(usdcShort, USDC_DECIMALS)} more USDC`] : []),
-      ...(solShort > 0n ? [`${formatUnits(solShort, SOL_DECIMALS)} more SOL`] : []),
-    ];
-    return fail("funds", `You need ${parts.join(" and ")}.`);
-  }
-
-  const verdict = explainSimulation(await deps.simulate(assembled.transaction), assembled.legs);
-  if (!verdict.ok) return fail(verdict.expired ? "expired" : "simulation", verdict.message);
-
-  const computeUnitLimit = computeUnitLimitFor(verdict.unitsConsumed);
-  const final = assemble(req.wallet, jupiter, phoenix, table, computeUnitLimit);
-  if (!final.ok) return fail("tooLarge", final.message);
+  const built = await buildAtomic({
+    wallet: req.wallet,
+    table,
+    phoenix,
+    jupiterBuild: (maxAccounts) =>
+      deps.jupiterBuild({ inputMint: USDC_MINT, outputMint: req.mint, amountUnits: depositUnits, taker: req.wallet, maxAccounts }),
+    shortfalls: (lamportsNeeded) => [
+      ...unitsShort(balances.usdcUnits, hedgeUsdcUnits(req.amountUsd), USDC_DECIMALS, "USDC"),
+      ...unitsShort(BigInt(balances.lamports), lamportsNeeded, SOL_DECIMALS, "SOL"),
+    ],
+    deps,
+  });
+  if (!built.ok) return built;
+  const { jupiter } = built;
 
   return {
     ok: true,
-    transaction: final.transaction,
+    transaction: built.transaction,
     lastValidBlockHeight: jupiter.blockhash.lastValidBlockHeight.toString(),
     expiresAt: deps.now() + QUOTE_TTL_MS,
     quote: {
@@ -165,13 +148,82 @@ export async function buildHedge(req: HedgeRequest, deps: HedgeDeps): Promise<He
         decimals,
         priceImpactPct: jupiter.priceImpactPct,
       },
-      short: { baseUnits, markPriceUsd, priceLimitUsd },
+      short: { baseUnits, lotSize: lotSize(lotDecimals), markPriceUsd, priceLimitUsd },
       usdcUnits: hedgeUsdcUnits(req.amountUsd).toString(),
-      networkFeeLamports: networkFeeLamports({ signatures: 1, computeUnitPriceMicroLamports: price, computeUnitLimit }),
-      computeUnitLimit,
-      bytes: final.bytes,
-      accounts: final.accounts,
+      networkFeeLamports: built.networkFeeLamports,
+      computeUnitLimit: built.computeUnitLimit,
+      bytes: built.bytes,
+      accounts: built.accounts,
     },
+  };
+}
+
+/** "N more TOKEN" when `have` is short of `need`. */
+export function unitsShort(have: bigint, need: bigint, decimals: number, token: string): string[] {
+  const short = shortfallUnits(have, need);
+  return short > BigInt(0) ? [`${formatUnits(short, decimals)} more ${token}`] : [];
+}
+
+export type AtomicBuild = {
+  ok: true;
+  jupiter: JupiterBuild;
+  transaction: string;
+  bytes: number;
+  accounts: number;
+  computeUnitLimit: number;
+  networkFeeLamports: number;
+};
+
+/**
+ * The checks both one-click transactions share, in order: Jupiter's largest
+ * route that fits one v0 transaction with the Phoenix instructions, enough
+ * funds (`shortfalls` gets the lamports the transaction itself needs: fee at
+ * the full compute limit, new token accounts, the wallet's minimum balance),
+ * a passing simulation, then the compute limit set from what it used.
+ */
+export async function buildAtomic(input: {
+  wallet: Address;
+  table: { address: Address; addresses: Address[] };
+  phoenix: Instruction[];
+  jupiterBuild: (maxAccounts: number) => Promise<unknown>;
+  shortfalls: (lamportsForTransaction: bigint) => string[];
+  deps: Pick<HedgeDeps, "missingAccounts" | "simulate">;
+}): Promise<AtomicBuild | HedgeFailure> {
+  const { wallet, table, phoenix, deps } = input;
+  let jupiter: JupiterBuild | null = null;
+  let assembled: AssembledHedge | null = null;
+  for (const maxAccounts of MAX_ACCOUNTS_STEPS) {
+    jupiter = parseJupiterBuild(await input.jupiterBuild(maxAccounts));
+    assembled = assemble(wallet, jupiter, phoenix, table, MAX_COMPUTE_UNITS);
+    if (assembled.ok) break;
+  }
+  if (!jupiter || !assembled) return fail("tooLarge", "No swap route fits one transaction.");
+  if (!assembled.ok) return fail("tooLarge", assembled.message);
+
+  // Funds, before simulating: the simulation's fee is priced at the full compute limit.
+  const price = computeUnitPriceOf(jupiter);
+  const newAccounts = await deps.missingAccounts(ataCreations([...jupiterSwapInstructions(jupiter), ...phoenix]));
+  const lamportsNeeded =
+    BigInt(networkFeeLamports({ signatures: 1, computeUnitPriceMicroLamports: price, computeUnitLimit: MAX_COMPUTE_UNITS })) +
+    BigInt(newAccounts.length) * TOKEN_ACCOUNT_RENT_LAMPORTS +
+    WALLET_MINIMUM_LAMPORTS;
+  const short = input.shortfalls(lamportsNeeded);
+  if (short.length) return fail("funds", `You need ${short.join(" and ")}.`);
+
+  const verdict = explainSimulation(await deps.simulate(assembled.transaction), assembled.legs);
+  if (!verdict.ok) return fail(verdict.expired ? "expired" : "simulation", verdict.message);
+
+  const computeUnitLimit = computeUnitLimitFor(verdict.unitsConsumed);
+  const final = assemble(wallet, jupiter, phoenix, table, computeUnitLimit);
+  if (!final.ok) return fail("tooLarge", final.message);
+  return {
+    ok: true,
+    jupiter,
+    transaction: final.transaction,
+    bytes: final.bytes,
+    accounts: final.accounts,
+    computeUnitLimit,
+    networkFeeLamports: networkFeeLamports({ signatures: 1, computeUnitPriceMicroLamports: price, computeUnitLimit }),
   };
 }
 

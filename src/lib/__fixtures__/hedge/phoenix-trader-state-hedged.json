@@ -1,0 +1,155 @@
+{
+  "authority": "7PXmmaceXiFZXvW5uEE1Wxj3U1oA6sTZR1DWPTCnJN97",
+  "traderPdaIndex": 0,
+  "snapshot": {
+    "subaccounts": [
+      {
+        "subaccountIndex": 0,
+        "sequence": 0,
+        "collateral": "19996530",
+        "spotCollaterals": [
+          {
+            "assetIndex": 4294901760,
+            "symbol": "SOL",
+            "balance": "0",
+            "decimals": 9,
+            "maxBalance": "1000000000000"
+          }
+        ],
+        "lockedDeposit": {
+          "lockedQuoteLots": "0",
+          "consumedQuoteLots": "0"
+        },
+        "escrowRequests": [],
+        "cooldownStatus": {
+          "lastDepositSlot": 479427124,
+          "cooldownPeriodInSlots": 0
+        },
+        "margin": {
+          "effectiveCollateral": {
+            "value": 20006130,
+            "decimals": 6,
+            "ui": "20.006130"
+          },
+          "effectiveCollateralForWithdrawals": {
+            "value": 20003250,
+            "decimals": 6,
+            "ui": "20.003250"
+          },
+          "withdrawableQuoteCollateral": {
+            "value": 19607154,
+            "decimals": 6,
+            "ui": "19.607154"
+          },
+          "lockedDepositRemaining": {
+            "value": 0,
+            "decimals": 6,
+            "ui": "0.000000"
+          },
+          "unrealizedPnl": {
+            "value": 9600,
+            "decimals": 6,
+            "ui": "0.009600"
+          },
+          "discountedUnrealizedPnl": {
+            "value": 9600,
+            "decimals": 6,
+            "ui": "0.009600"
+          },
+          "unsettledFundingOwed": {
+            "value": 0,
+            "decimals": 6,
+            "ui": "0.000000"
+          },
+          "accumulatedFunding": {
+            "value": 0,
+            "decimals": 6,
+            "ui": "0.000000"
+          },
+          "portfolioValue": {
+            "value": 20006130,
+            "decimals": 6,
+            "ui": "20.006130"
+          },
+          "maintenanceMargin": {
+            "value": 198048,
+            "decimals": 6,
+            "ui": "0.198048"
+          },
+          "cancelMargin": {
+            "value": 297072,
+            "decimals": 6,
+            "ui": "0.297072"
+          },
+          "initialMargin": {
+            "value": 396096,
+            "decimals": 6,
+            "ui": "0.396096"
+          },
+          "initialMarginForWithdrawals": {
+            "value": 396096,
+            "decimals": 6,
+            "ui": "0.396096"
+          },
+          "riskState": "healthy",
+          "riskTier": "safe",
+          "positions": {
+            "SOL": {
+              "positionValue": {
+                "value": -9902400,
+                "decimals": 6,
+                "ui": "-9.902400"
+              },
+              "positionInitialMargin": {
+                "value": 396096,
+                "decimals": 6,
+                "ui": "0.396096"
+              },
+              "initialMargin": {
+                "value": 396096,
+                "decimals": 6,
+                "ui": "0.396096"
+              },
+              "maintenanceMargin": {
+                "value": 198048,
+                "decimals": 6,
+                "ui": "0.198048"
+              },
+              "backstopMargin": {
+                "value": 79219,
+                "decimals": 6,
+                "ui": "0.079219"
+              },
+              "limitOrderMargin": {
+                "value": 0,
+                "decimals": 6,
+                "ui": "0.000000"
+              },
+              "liquidationPrice": {
+                "value": 1832700,
+                "decimals": 4,
+                "ui": "183.2700"
+              }
+            }
+          }
+        },
+        "positions": [
+          {
+            "symbol": "SOL",
+            "positionSequenceNumber": "1",
+            "basePositionLots": "-16",
+            "entryPriceTicks": "6195",
+            "entryPriceUsd": "61.95",
+            "virtualQuotePositionLots": "9912000",
+            "unsettledFundingQuoteLots": "0",
+            "accumulatedFundingQuoteLots": "0",
+            "takeProfitTriggers": [],
+            "stopLossTriggers": [],
+            "conditionalTakeProfitTriggers": [],
+            "conditionalStopLossTriggers": []
+          }
+        ]
+      }
+    ]
+  }
+}
