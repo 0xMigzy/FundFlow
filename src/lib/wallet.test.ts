@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { isIos, shortAddress, walletBrowseLinks } from "./wallet";
+import { connectAction, isAllowedWallet, isIos, PHANTOM_DOWNLOAD_URL, shortAddress, walletBrowseLinks } from "./wallet";
 
 describe("shortAddress", () => {
   it("keeps the first and last four characters", () => {
@@ -38,5 +38,41 @@ describe("isIos", () => {
   it("leaves out Macs and Android", () => {
     expect(isIos({ userAgent: MAC, maxTouchPoints: 0 })).toBe(false);
     expect(isIos({ userAgent: ANDROID, maxTouchPoints: 5 })).toBe(false);
+  });
+});
+
+describe("isAllowedWallet", () => {
+  it("keeps Phantom, Solflare, Backpack and Android's Mobile Wallet Adapter", () => {
+    for (const name of ["Phantom", "Solflare", "Backpack", "Mobile Wallet Adapter"]) expect(isAllowedWallet(name)).toBe(true);
+  });
+
+  it("hides MetaMask and any other wallet", () => {
+    for (const name of ["MetaMask", "Coinbase Wallet", "phantom", "Phantom Wallet"]) expect(isAllowedWallet(name)).toBe(false);
+  });
+});
+
+describe("connectAction", () => {
+  const w = (name: string, readyState: string) => ({ name, readyState });
+
+  it("opens the wallet list when an allowed wallet is installed", () => {
+    expect(connectAction([w("MetaMask", "Installed"), w("Solflare", "Installed")], false)).toBe("modal");
+    expect(connectAction([w("Backpack", "Installed")], true)).toBe("modal");
+  });
+
+  it("offers Install Phantom when only hidden wallets are installed", () => {
+    expect(connectAction([w("MetaMask", "Installed")], false)).toBe("install-phantom");
+    expect(connectAction([], false)).toBe("install-phantom");
+  });
+
+  it("offers to open the page in a wallet app on iOS", () => {
+    expect(connectAction([w("MetaMask", "Installed")], true)).toBe("open-in-wallet");
+  });
+
+  it("lists Mobile Wallet Adapter on Android, where it is loadable rather than installed", () => {
+    expect(connectAction([w("Mobile Wallet Adapter", "Loadable")], false)).toBe("modal");
+  });
+
+  it("links Phantom's official download page", () => {
+    expect(PHANTOM_DOWNLOAD_URL).toBe("https://phantom.com/download");
   });
 });

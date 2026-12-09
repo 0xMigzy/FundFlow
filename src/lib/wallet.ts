@@ -28,3 +28,31 @@ export function walletBrowseLinks(url: string, origin: string): { name: string; 
     { name: "Solflare", href: `https://solflare.com/ul/v1/browse/${page}?ref=${ref}` },
   ];
 }
+
+/**
+ * Wallets the connect list shows, by their Wallet Standard name. Mobile Wallet
+ * Adapter is how Android browsers reach these same wallet apps.
+ */
+const ALLOWED_WALLET_NAMES: ReadonlySet<string> = new Set(["Phantom", "Solflare", "Backpack", "Mobile Wallet Adapter"]);
+
+export function isAllowedWallet(name: string): boolean {
+  return ALLOWED_WALLET_NAMES.has(name);
+}
+
+export const PHANTOM_DOWNLOAD_URL = "https://phantom.com/download";
+
+/**
+ * What "Connect wallet" does: open the wallet list when an allowed wallet can
+ * connect here, offer to open the page in a wallet app on iOS, else offer to install Phantom.
+ * `readyState` is the wallet adapter's ("Installed", "Loadable", "NotDetected"…).
+ */
+export function connectAction(
+  wallets: readonly { name: string; readyState: string }[],
+  ios: boolean
+): "modal" | "open-in-wallet" | "install-phantom" {
+  const allowed = wallets.filter((w) => isAllowedWallet(w.name));
+  if (allowed.some((w) => w.readyState === "Installed")) return "modal";
+  if (ios) return "open-in-wallet";
+  if (allowed.some((w) => w.readyState === "Loadable")) return "modal";
+  return "install-phantom";
+}

@@ -1,7 +1,6 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { WalletReadyState } from "@solana/wallet-adapter-base";
 import { useWallet } from "@solana/wallet-adapter-react";
 import { useWalletModal } from "@solana/wallet-adapter-react-ui";
 import { Copy, LogOut } from "lucide-react";
@@ -20,7 +19,7 @@ import {
 } from "@/components/ui/dialog";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { formatTokenAmount, formatTokenAmountShort, formatUsd, valueUsd } from "@/lib/math";
-import { isIos, shortAddress, walletBrowseLinks } from "@/lib/wallet";
+import { connectAction, isIos, PHANTOM_DOWNLOAD_URL, shortAddress, walletBrowseLinks } from "@/lib/wallet";
 
 import { useWalletBalances, type WalletBalances } from "./use-wallet-balances";
 
@@ -34,6 +33,33 @@ function balanceLine(balances: WalletBalances): string {
   if (balances.status === "loading") return "Loading balances…";
   if (balances.status === "error") return "Balances unavailable";
   return `${formatTokenAmountShort(balances.sol)} SOL · ${formatTokenAmountShort(balances.usdc)} USDC`;
+}
+
+/** None of the wallets FundFlow lists is in this browser: point to Phantom's download page. */
+function InstallPhantomDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent showCloseButton={false} className="gap-4 p-5 sm:max-w-sm">
+        <DialogHeader>
+          <DialogTitle>No Solana wallet found</DialogTitle>
+          <DialogDescription>
+            FundFlow works with Phantom, Solflare and Backpack. Install one, then reload this page to connect.
+          </DialogDescription>
+        </DialogHeader>
+        <a
+          href={PHANTOM_DOWNLOAD_URL}
+          target="_blank"
+          rel="noopener noreferrer"
+          className={cn(buttonVariants(), "h-11 w-full")}
+        >
+          Install Phantom<span className="sr-only"> (opens in a new tab)</span>
+        </a>
+        <DialogFooter className="-mx-5 -mb-5 p-4">
+          <DialogClose render={<Button variant="outline" className="h-11" />}>Not now</DialogClose>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
 }
 
 /** iOS Safari can't reach wallet apps: offer to open this page in a wallet's own browser. */
@@ -144,7 +170,7 @@ function ConnectedWallet({ address, walletName, prices }: { address: string; wal
 export function WalletButton({ prices }: { prices: WalletPrices }) {
   const { publicKey, wallet, wallets, connecting } = useWallet();
   const { visible, setVisible } = useWalletModal();
-  const [iosHelp, setIosHelp] = useState(false);
+  const [help, setHelp] = useState<"open-in-wallet" | "install-phantom" | null>(null);
   const buttonRef = useRef<HTMLButtonElement>(null);
   const wasVisible = useRef(false);
 
@@ -159,10 +185,14 @@ export function WalletButton({ prices }: { prices: WalletPrices }) {
   }
 
   const open = () => {
-    const noWallet = !wallets.some((w) => w.readyState === WalletReadyState.Installed);
-    if (noWallet && isIos({ userAgent: navigator.userAgent, maxTouchPoints: navigator.maxTouchPoints })) setIosHelp(true);
-    else setVisible(true);
+    const action = connectAction(
+      wallets.map((w) => ({ name: w.adapter.name, readyState: w.readyState })),
+      isIos({ userAgent: navigator.userAgent, maxTouchPoints: navigator.maxTouchPoints })
+    );
+    if (action === "modal") setVisible(true);
+    else setHelp(action);
   };
+  const setHelpOpen = (kind: "open-in-wallet" | "install-phantom") => (isOpen: boolean) => setHelp(isOpen ? kind : null);
 
   return (
     <>
@@ -175,7 +205,8 @@ export function WalletButton({ prices }: { prices: WalletPrices }) {
           </span>
         )}
       </Button>
-      <OpenInWalletDialog open={iosHelp} onOpenChange={setIosHelp} />
+      <OpenInWalletDialog open={help === "open-in-wallet"} onOpenChange={setHelpOpen("open-in-wallet")} />
+      <InstallPhantomDialog open={help === "install-phantom"} onOpenChange={setHelpOpen("install-phantom")} />
     </>
   );
 }

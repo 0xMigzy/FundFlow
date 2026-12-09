@@ -2,9 +2,11 @@
 
 import { useCallback, useEffect, useMemo } from "react";
 import type { Adapter, WalletError } from "@solana/wallet-adapter-base";
-import { ConnectionProvider, WalletProvider } from "@solana/wallet-adapter-react";
+import { ConnectionProvider, useWallet, WalletContext, WalletProvider } from "@solana/wallet-adapter-react";
 import { useWalletModal, WalletModalProvider } from "@solana/wallet-adapter-react-ui";
 import { toast } from "sonner";
+
+import { isAllowedWallet } from "@/lib/wallet";
 
 // No adapters to bundle: Wallet Standard wallets (Phantom, Solflare, Backpack…)
 // register themselves, and WalletProvider adds Mobile Wallet Adapter on Android.
@@ -37,6 +39,14 @@ function WalletModalAccessibility() {
   return null;
 }
 
+/** Re-provides the wallet context with only the wallets FundFlow lists (no MetaMask), for the modal and the app. */
+function AllowedWallets({ children }: { children: React.ReactNode }) {
+  const context = useWallet();
+  const wallets = useMemo(() => context.wallets.filter((w) => isAllowedWallet(w.adapter.name)), [context.wallets]);
+  const value = useMemo(() => ({ ...context, wallets }), [context, wallets]);
+  return <WalletContext.Provider value={value}>{children}</WalletContext.Provider>;
+}
+
 /** Solana connection (through our /api/rpc proxy) and wallet state for the whole app. */
 export function WalletProviders({ children }: { children: React.ReactNode }) {
   // Connection needs an absolute URL. The server render never sends requests, so its value is a placeholder.
@@ -53,10 +63,12 @@ export function WalletProviders({ children }: { children: React.ReactNode }) {
   return (
     <ConnectionProvider endpoint={endpoint} config={{ commitment: "confirmed" }}>
       <WalletProvider wallets={WALLETS} autoConnect onError={onError}>
-        <WalletModalProvider>
-          <WalletModalAccessibility />
-          {children}
-        </WalletModalProvider>
+        <AllowedWallets>
+          <WalletModalProvider>
+            <WalletModalAccessibility />
+            {children}
+          </WalletModalProvider>
+        </AllowedWallets>
       </WalletProvider>
     </ConnectionProvider>
   );
