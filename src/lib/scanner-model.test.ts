@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import type { AssetInfo, PerpTicker, RwaInfo } from "./coingecko";
+import type { AssetInfo, RwaInfo } from "./coingecko";
+import type { IntervalTicker } from "./funding-intervals";
 import { toMarkets } from "./discover-model";
 import {
   buildPairs,
@@ -20,7 +21,7 @@ import { historyKey } from "./venues";
 
 // Test inputs shaped like CoinGecko responses; values chosen for hand-checkable sums.
 const DEEP = { openInterestUsd: 5_000_000, volume24hUsd: 5_000_000 };
-function ticker(venueId: string, symbol: string, ids: { coinId?: string; rwaId?: string }, pctPerHour: number, extra: Partial<PerpTicker> = {}): PerpTicker {
+function ticker(venueId: string, symbol: string, ids: { coinId?: string; rwaId?: string }, pctPerHour: number, extra: Partial<IntervalTicker> = {}): IntervalTicker {
   return {
     venueId,
     symbol,
@@ -30,6 +31,7 @@ function ticker(venueId: string, symbol: string, ids: { coinId?: string; rwaId?:
     fundingRatePercent: pctPerHour,
     spreadPercent: null,
     priceUsd: 1,
+    fundingIntervalHours: 1,
     ...DEEP,
     ...extra,
   };
@@ -117,7 +119,7 @@ describe("buildSpotRows", () => {
   });
 
   it("flags funding that changed sign since the snapshot a day ago", () => {
-    const flipped = buildSpotRows({ ...input, dayAgoRates: { "phoenix|JUP": -0.001 } });
+    const flipped = buildSpotRows({ ...input, dayAgoRates: { "phoenix|JUP": -0.00001 } });
     expect(flipped.find((r) => r.symbol === "JUP")!.flags).toEqual(["fundingFlipped"]);
   });
 

@@ -4,6 +4,7 @@
 import type { Client } from "@libsql/client";
 import { z } from "zod";
 
+import { hourlyRateFromPercent } from "@/lib/math";
 import { historyKey, historySymbol, type VenueId } from "@/lib/venues";
 
 const HOUR = 3600;
@@ -24,11 +25,11 @@ const phoenixSchema = z.object({
   rates: z.array(z.object({ timestamp: z.union([z.number(), z.string()]), fundingRatePercentage: z.string() })),
 });
 
-/** Phoenix: percent per hour; timestamps in unix seconds (or ISO, as documented). */
-export function parsePhoenixRates(json: unknown): HistoryPoint[] {
+/** Phoenix: percent per settlement, spread over the market's funding interval; timestamps in unix seconds (or ISO, as documented). */
+export function parsePhoenixRates(json: unknown, intervalHours: number): HistoryPoint[] {
   return phoenixSchema.parse(json).rates.map((r) => ({
     hour: toHour(typeof r.timestamp === "number" ? r.timestamp : Date.parse(r.timestamp) / 1000),
-    ratePerHour: Number(r.fundingRatePercentage) / 100,
+    ratePerHour: hourlyRateFromPercent(Number(r.fundingRatePercentage), intervalHours),
   }));
 }
 
@@ -70,7 +71,12 @@ export class HistoryHttpError extends Error {
 }
 
 /** Funding history for one market since `sinceHour` (unix seconds), straight from the venue. */
-export async function fetchVenueHistory(venueId: VenueId, coingeckoSymbol: string, sinceHour: number): Promise<HistoryPoint[]> {
+export async function fetchVenueHistory(
+  venueId: VenueId,
+  coingeckoSymbol: string,
+  sinceHour: number,
+  intervalHours: number
+): Promise<HistoryPoint[]> {
   const symbol = historySymbol(venueId, coingeckoSymbol);
   const get = async (url: string) => {
     const res = await fetch(url, { signal: AbortSignal.timeout(10_000) });
@@ -84,7 +90,8 @@ export async function fetchVenueHistory(venueId: VenueId, coingeckoSymbol: strin
   switch (venueId) {
     case "phoenix":
       return parsePhoenixRates(
-        await get(`https://perp-api.phoenix.trade/v1/funding/${encodeURIComponent(symbol)}/rates?startTime=${sinceHour * 1000}`)
+        await get(`https://perp-api.phoenix.trade/v1/funding/${encodeURIComponent(symbol)}/rates?startTime=${sinceHour * 1000}`),
+        intervalHours
       );
     case "pacifica":
       return parsePacificaRates(

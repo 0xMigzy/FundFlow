@@ -94,7 +94,7 @@ export function buildSpotRows(input: {
   /** Solana mint of each asset's spot token, from CoinGecko. */
   spotMints: Record<string, string>;
   now: Date;
-  /** Funding rate (% per interval) per history key from the snapshot nearest 24 hours ago. */
+  /** Hourly funding rate per history key from the snapshot nearest 24 hours ago. */
   dayAgoRates?: Record<string, number>;
 }): SpotRow[] {
   const usOpen = isUsStockMarketOpen(input.now);
@@ -110,7 +110,6 @@ export function buildSpotRows(input: {
     const dayAgo = input.dayAgoRates?.[key];
     const flags: Flag[] = [];
     if (isThin(m)) flags.push("thinBook");
-    // Only the sign matters, so the rate's unit doesn't.
     if (dayAgo !== undefined && fundingFlipped(m.hourlyRate, dayAgo)) flags.push("fundingFlipped");
     if (equity && !usOpen) flags.push("marketClosed");
 

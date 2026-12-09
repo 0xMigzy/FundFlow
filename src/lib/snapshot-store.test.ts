@@ -6,6 +6,13 @@ const HOUR = 3600;
 const DAY = 24 * HOUR;
 const NOW = hourBucket(Date.UTC(2026, 11, 8, 19, 42));
 
+const row = (venueId: string, symbol: string, fundingRatePercent: number, fundingIntervalHours = 1) => ({
+  venueId,
+  symbol,
+  fundingRatePercent,
+  fundingIntervalHours,
+});
+
 let db: Client;
 
 beforeEach(async () => {
@@ -20,32 +27,54 @@ describe("snapshot store", () => {
     expect(hourBucket(Date.UTC(2026, 11, 8, 19, 42, 10))).toBe(Date.UTC(2026, 11, 8, 19) / 1000);
   });
 
-  it("returns the snapshot nearest a day ago, keyed by venue and symbol", async () => {
-    await recordSnapshot(db, NOW - DAY - 2 * HOUR, [{ venueId: "phoenix", symbol: "JUP", fundingRatePercent: 0.001 }]);
-    await recordSnapshot(db, NOW - DAY + HOUR, [{ venueId: "phoenix", symbol: "JUP", fundingRatePercent: 0.002 }]);
-    await recordSnapshot(db, NOW, [{ venueId: "phoenix", symbol: "JUP", fundingRatePercent: 0.009 }]);
+  it("returns the snapshot nearest a day ago as hourly rates, keyed by venue and symbol", async () => {
+    await recordSnapshot(db, NOW - DAY - 2 * HOUR, [row("phoenix", "JUP", 0.001)]);
+    await recordSnapshot(db, NOW - DAY + HOUR, [row("phoenix", "JUP", 0.002)]);
+    await recordSnapshot(db, NOW, [row("phoenix", "JUP", 0.009)]);
 
     const snap = await snapshotNear(db, NOW - DAY, 2 * HOUR);
     expect(snap?.takenAt).toBe(NOW - DAY + HOUR);
-    expect(snap?.rates[snapshotKey("phoenix", "JUP")]).toBe(0.002);
+    expect(snap?.hourlyRates[snapshotKey("phoenix", "JUP")]).toBeCloseTo(0.00002, 15);
+  });
+
+  it("converts each rate with the funding interval stored beside it", async () => {
+    await recordSnapshot(db, NOW, [row("phoenix", "GOLD", 0.008, 8), row("phoenix", "SOL", 0.008, 1)]);
+    const snap = await snapshotNear(db, NOW, 0);
+    expect(snap?.hourlyRates[snapshotKey("phoenix", "GOLD")]).toBeCloseTo(0.00001, 15);
+    expect(snap?.hourlyRates[snapshotKey("phoenix", "SOL")]).toBeCloseTo(0.00008, 15);
+  });
+
+  it("adds the interval column to a table from before intervals were stored, reading old rows as hourly", async () => {
+    const old = createClient({ url: ":memory:" });
+    await old.execute(`CREATE TABLE funding_snapshots (
+      taken_at INTEGER NOT NULL, venue_id TEXT NOT NULL, symbol TEXT NOT NULL,
+      funding_rate_percent REAL NOT NULL, PRIMARY KEY (venue_id, symbol, taken_at))`);
+    await old.execute({
+      sql: "INSERT INTO funding_snapshots VALUES (?, 'phoenix', 'SOL', 0.004)",
+      args: [NOW],
+    });
+    await migrate(old);
+    await migrate(old);
+    expect((await snapshotNear(old, NOW, 0))?.hourlyRates[snapshotKey("phoenix", "SOL")]).toBeCloseTo(0.00004, 15);
+    old.close();
   });
 
   it("returns null when no snapshot is within the tolerance", async () => {
-    await recordSnapshot(db, NOW, [{ venueId: "bulk", symbol: "SOL-USD", fundingRatePercent: 0.001 }]);
+    await recordSnapshot(db, NOW, [row("bulk", "SOL-USD", 0.001)]);
     expect(await snapshotNear(db, NOW - DAY, 2 * HOUR)).toBeNull();
   });
 
   it("replaces a second run in the same hour instead of duplicating it", async () => {
-    await recordSnapshot(db, NOW, [{ venueId: "pacifica", symbol: "SOL", fundingRatePercent: 0.001 }]);
-    await recordSnapshot(db, NOW, [{ venueId: "pacifica", symbol: "SOL", fundingRatePercent: 0.003 }]);
+    await recordSnapshot(db, NOW, [row("pacifica", "SOL", 0.001)]);
+    await recordSnapshot(db, NOW, [row("pacifica", "SOL", 0.003)]);
     const count = await db.execute("SELECT COUNT(*) AS n FROM funding_snapshots");
     expect(Number(count.rows[0].n)).toBe(1);
-    expect((await snapshotNear(db, NOW, 0))?.rates[snapshotKey("pacifica", "SOL")]).toBe(0.003);
+    expect((await snapshotNear(db, NOW, 0))?.hourlyRates[snapshotKey("pacifica", "SOL")]).toBeCloseTo(0.00003, 15);
   });
 
   it("drops snapshots older than eight days", async () => {
-    await recordSnapshot(db, NOW - 9 * DAY, [{ venueId: "phoenix", symbol: "SOL", fundingRatePercent: 0.001 }]);
-    await recordSnapshot(db, NOW, [{ venueId: "phoenix", symbol: "SOL", fundingRatePercent: 0.001 }]);
+    await recordSnapshot(db, NOW - 9 * DAY, [row("phoenix", "SOL", 0.001)]);
+    await recordSnapshot(db, NOW, [row("phoenix", "SOL", 0.001)]);
     expect(await snapshotNear(db, NOW - 9 * DAY, HOUR)).toBeNull();
   });
 });

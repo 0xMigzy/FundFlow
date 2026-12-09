@@ -116,5 +116,5 @@ export async function getBiggestMoves(): Promise<Move[] | null> {
   }
   if (!dayAgo) return null;
   const { markets } = await getMarketData();
-  return biggestMoves(markets, dayAgo.rates, 3);
+  return biggestMoves(markets, dayAgo.hourlyRates, 3);
 }

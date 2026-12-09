@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { AssetInfo, PerpTicker, RwaInfo } from "./coingecko";
+import type { AssetInfo, RwaInfo } from "./coingecko";
 import {
   biggestMoves,
   howItWorksFigures,
@@ -8,6 +8,7 @@ import {
   toMarkets,
   toSpotPerpPick,
 } from "./discover-model";
+import type { IntervalTicker } from "./funding-intervals";
 import { snapshotKey } from "./snapshot-store";
 
 // Test inputs only: shaped like CoinGecko responses, values chosen to make the
@@ -15,7 +16,7 @@ import { snapshotKey } from "./snapshot-store";
 const DEEP = { openInterestUsd: 5_000_000, volume24hUsd: 5_000_000 };
 const THIN = { openInterestUsd: 1_000, volume24hUsd: 1_000 };
 
-function ticker(venueId: string, symbol: string, ids: { coinId?: string; rwaId?: string }, pctPerHour: number, extra: Partial<PerpTicker> = {}): PerpTicker {
+function ticker(venueId: string, symbol: string, ids: { coinId?: string; rwaId?: string }, pctPerHour: number, extra: Partial<IntervalTicker> = {}): IntervalTicker {
   return {
     venueId,
     symbol,
@@ -25,6 +26,7 @@ function ticker(venueId: string, symbol: string, ids: { coinId?: string; rwaId?:
     fundingRatePercent: pctPerHour,
     spreadPercent: null,
     priceUsd: null,
+    fundingIntervalHours: 1,
     ...DEEP,
     ...extra,
   };
@@ -43,7 +45,7 @@ const rwas: Record<string, RwaInfo> = {
 };
 
 // 0.006 %/h = 52.56% APR; 0.004 %/h = 35.04%; 0.001 %/h = 8.76%.
-const tickers: PerpTicker[] = [
+const tickers: IntervalTicker[] = [
   ticker("phoenix", "JUP", { coinId: "jup" }, 0.006),
   ticker("pacifica", "JUP-PERP_USDC", { coinId: "jup" }, 0.004, { spreadPercent: 0.05 }),
   ticker("bulk", "JUP-USD", { coinId: "jup" }, 0.001),
@@ -65,6 +67,13 @@ describe("toMarkets", () => {
   it("annualises CoinGecko's percent-per-hour funding", () => {
     expect(find("phoenix", "JUP").apr).toBeCloseTo(0.5256, 12);
     expect(find("phoenix", "SOL").apr).toBeCloseTo(-0.1752, 12);
+  });
+
+  it("spreads a rate quoted per 8-hour interval over its 8 hours", () => {
+    // 0.008% per 8h = 0.001%/h = 8.76% APR
+    const [gold] = toMarkets([ticker("phoenix", "GOLD", { rwaId: "gold" }, 0.008, { fundingIntervalHours: 8 })], coins, rwas);
+    expect(gold.hourlyRate).toBeCloseTo(0.00001, 15);
+    expect(gold.apr).toBeCloseTo(0.0876, 12);
   });
 
   it("drops tickers on other venues or without CoinGecko asset data", () => {
@@ -129,9 +138,10 @@ describe("biggestMoves", () => {
     const moves = biggestMoves(
       markets,
       {
-        [snapshotKey("phoenix", "JUP")]: 0.002, // 17.52% → 52.56%: up 35 points
-        [snapshotKey("phoenix", "SOL")]: 0.001, // 8.76% → −17.52%: flipped
-        [snapshotKey("pacifica", "BONK-PERP_USDC")]: 0.003, // unchanged
+        // Hourly rates (fractions) from the snapshot a day ago.
+        [snapshotKey("phoenix", "JUP")]: 0.00002, // 17.52% → 52.56%: up 35 points
+        [snapshotKey("phoenix", "SOL")]: 0.00001, // 8.76% → −17.52%: flipped
+        [snapshotKey("pacifica", "BONK-PERP_USDC")]: 0.00003, // unchanged
       },
       3
     );

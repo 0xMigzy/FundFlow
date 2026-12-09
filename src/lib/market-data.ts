@@ -10,10 +10,10 @@ import {
   getSolanaMints,
   getSolanaPerpTickers,
   type AssetInfo,
-  type PerpTicker,
 } from "@/lib/coingecko";
 import { getDb } from "@/lib/db";
 import { toMarkets, type Market } from "@/lib/discover-model";
+import { loadFundingIntervals, withFundingIntervals, type IntervalTicker } from "@/lib/funding-intervals";
 import { loadWeeks } from "@/lib/history";
 import { snapshotNear } from "@/lib/snapshot-store";
 import { buildSpotRows, xstockCoinId, type SpotRow } from "@/lib/scanner-model";
@@ -43,7 +43,7 @@ export type MarketData = {
 };
 
 /** Joins CoinGecko tickers, coins, RWAs (with their xStocks token), mints and venue logos. */
-export async function buildMarketData(tickers: readonly PerpTicker[], fetchedAt: number): Promise<MarketData> {
+export async function buildMarketData(tickers: readonly IntervalTicker[], fetchedAt: number): Promise<MarketData> {
   const coinIds = tickers.flatMap((t) => (t.coinId ? [t.coinId] : []));
   const rwaIds = [...new Set(tickers.flatMap((t) => (t.rwaId ? [t.rwaId] : [])))].sort();
   const [coins, rwas, logos, mints, xstocks] = await Promise.all([
@@ -67,12 +67,19 @@ export async function buildMarketData(tickers: readonly PerpTicker[], fetchedAt:
   return { fetchedAt, markets, logos: venueLogos, spotMints };
 }
 
-/** Markets on the Solana venues, refreshed every 2 minutes; throws when CoinGecko fails. */
+/**
+ * Markets on the Solana venues, refreshed every 2 minutes; throws when CoinGecko
+ * fails. Phoenix markets need their funding interval stored by the cron.
+ */
 export async function getMarketData(): Promise<MarketData> {
   "use cache";
   cacheLife({ stale: 60, revalidate: 120, expire: 3600 });
-  const { tickers, fetchedAt } = await getSolanaPerpTickers();
-  return buildMarketData(tickers, fetchedAt);
+  const db = getDb();
+  const [{ tickers, fetchedAt }, intervals] = await Promise.all([
+    getSolanaPerpTickers(),
+    db ? loadFundingIntervals(db).catch(missingTable({})) : {},
+  ]);
+  return buildMarketData(withFundingIntervals(tickers, intervals), fetchedAt);
 }
 
 /** Stored 7-day histories and spot quotes; empty when Turso isn't configured or the cron hasn't run. */
@@ -92,7 +99,7 @@ async function getStored(): Promise<{
     loadSpotQuotes(db).catch(missingTable({})),
     snapshotNear(db, nowSeconds - DAY, DAY_TOLERANCE).catch(missingTable(null)),
   ]);
-  return { weeks, quotes, dayAgoRates: dayAgo?.rates ?? {} };
+  return { weeks, quotes, dayAgoRates: dayAgo?.hourlyRates ?? {} };
 }
 
 /** Tables only exist once the cron has run. */

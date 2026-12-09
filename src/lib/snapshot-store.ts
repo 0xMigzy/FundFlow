@@ -2,13 +2,16 @@
 // which stores one snapshot per hour; Discover compares now with a day ago.
 import type { Client } from "@libsql/client";
 
+import { hourlyRateFromPercent } from "@/lib/math";
+
 const RETENTION_SECONDS = 8 * 24 * 3600;
 const HOUR_SECONDS = 3600;
 
-export type SnapshotRow = { venueId: string; symbol: string; fundingRatePercent: number };
+/** CoinGecko's rate (percent per funding interval) and the interval it covers. */
+export type SnapshotRow = { venueId: string; symbol: string; fundingRatePercent: number; fundingIntervalHours: number };
 
-/** One stored snapshot: unix seconds and rates keyed by snapshotKey(venueId, symbol). */
-export type Snapshot = { takenAt: number; rates: Record<string, number> };
+/** One stored snapshot: unix seconds and hourly rates (fractions) keyed by snapshotKey(venueId, symbol). */
+export type Snapshot = { takenAt: number; hourlyRates: Record<string, number> };
 
 export function snapshotKey(venueId: string, symbol: string): string {
   return `${venueId}|${symbol}`;
@@ -22,12 +25,19 @@ export async function migrate(db: Client): Promise<void> {
         venue_id TEXT NOT NULL,
         symbol TEXT NOT NULL,
         funding_rate_percent REAL NOT NULL,
+        funding_interval_hours REAL NOT NULL DEFAULT 1,
         PRIMARY KEY (venue_id, symbol, taken_at)
       )`,
       "CREATE INDEX IF NOT EXISTS funding_snapshots_taken_at ON funding_snapshots (taken_at)",
     ],
     "write"
   );
+  // Snapshots from before intervals were stored are hourly: every market on
+  // the three venues settled hourly then (checked 9 Dec 2026).
+  const columns = await db.execute("PRAGMA table_info(funding_snapshots)");
+  if (!columns.rows.some((c) => c.name === "funding_interval_hours")) {
+    await db.execute("ALTER TABLE funding_snapshots ADD COLUMN funding_interval_hours REAL NOT NULL DEFAULT 1");
+  }
 }
 
 /** Start of the hour a timestamp falls in, in unix seconds. */
@@ -43,8 +53,9 @@ export async function recordSnapshot(db: Client, takenAt: number, rows: readonly
   await db.batch(
     [
       ...rows.map((r) => ({
-        sql: "INSERT OR REPLACE INTO funding_snapshots (taken_at, venue_id, symbol, funding_rate_percent) VALUES (?, ?, ?, ?)",
-        args: [takenAt, r.venueId, r.symbol, r.fundingRatePercent],
+        sql: `INSERT OR REPLACE INTO funding_snapshots
+                (taken_at, venue_id, symbol, funding_rate_percent, funding_interval_hours) VALUES (?, ?, ?, ?, ?)`,
+        args: [takenAt, r.venueId, r.symbol, r.fundingRatePercent, r.fundingIntervalHours],
       })),
       { sql: "DELETE FROM funding_snapshots WHERE taken_at < ?", args: [takenAt - RETENTION_SECONDS] },
     ],
@@ -54,7 +65,7 @@ export async function recordSnapshot(db: Client, takenAt: number, rows: readonly
 
 /**
  * The stored snapshot closest to `target` (unix seconds), if one exists within
- * `toleranceSeconds`. Rates are keyed by snapshotKey(venueId, symbol).
+ * `toleranceSeconds`, as hourly rates keyed by snapshotKey(venueId, symbol).
  */
 export async function snapshotNear(
   db: Client,
@@ -69,12 +80,15 @@ export async function snapshotNear(
   if (nearest.rows.length === 0) return null;
   const takenAt = Number(nearest.rows[0].taken_at);
   const rows = await db.execute({
-    sql: "SELECT venue_id, symbol, funding_rate_percent FROM funding_snapshots WHERE taken_at = ?",
+    sql: "SELECT venue_id, symbol, funding_rate_percent, funding_interval_hours FROM funding_snapshots WHERE taken_at = ?",
     args: [takenAt],
   });
-  const rates: Record<string, number> = {};
+  const hourlyRates: Record<string, number> = {};
   for (const row of rows.rows) {
-    rates[snapshotKey(String(row.venue_id), String(row.symbol))] = Number(row.funding_rate_percent);
+    hourlyRates[snapshotKey(String(row.venue_id), String(row.symbol))] = hourlyRateFromPercent(
+      Number(row.funding_rate_percent),
+      Number(row.funding_interval_hours)
+    );
   }
-  return { takenAt, rates };
+  return { takenAt, hourlyRates };
 }

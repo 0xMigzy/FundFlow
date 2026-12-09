@@ -24,6 +24,7 @@ import {
   formatUsd,
   fundingAprFromHourlyRate,
   fundingOverDaysUsd,
+  hourlyRateFromPercent,
   netApr,
   priceDifference,
   spreadApr,
@@ -59,7 +60,19 @@ function workedExamples() {
   const spread = spreadApr(shortApr, longApr);
   const rate = formatPercent(hourlyRate, { decimals: 4 });
   const hold = formatInteger(HOLD_DAYS);
+  const intervalHours = 8;
+  const perInterval = hourlyRate * 100 * intervalHours;
   return [
+    {
+      term: "Hourly rate",
+      formula: "rate per funding interval ÷ hours in the interval",
+      plain:
+        "CoinGecko gives each market's rate per its own funding interval. Phoenix sets the interval market by market, so FundFlow reads it from Phoenix every hour and leaves a market out until it's known. Pacifica and BULK settle hourly.",
+      example: `${formatPercent(perInterval / 100, { decimals: 4 })} per ${formatInteger(intervalHours)}h ÷ ${formatInteger(intervalHours)} = ${formatPercent(
+        hourlyRateFromPercent(perInterval, intervalHours),
+        { decimals: 4 }
+      )} an hour`,
+    },
     {
       term: "Funding APR",
       formula: "hourly rate × 24 × 365",
@@ -144,6 +157,12 @@ const SOURCES = [
     endpoint: "/coins/list",
     use: "Each coin's Solana mint for the spot side; stocks and ETFs use their xStocks token",
     refresh: "Daily",
+  },
+  {
+    name: "Phoenix API",
+    endpoint: "/exchange/markets",
+    use: "Each Phoenix market's funding interval, to turn its rate into an hourly rate",
+    refresh: "Hourly",
   },
   {
     name: "Jupiter",

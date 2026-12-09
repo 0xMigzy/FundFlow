@@ -1,6 +1,7 @@
 // Pure functions that turn CoinGecko tickers into what Discover shows.
 // No network access here; src/lib/discover.ts loads the inputs.
-import type { AssetInfo, PerpTicker, RwaInfo } from "@/lib/coingecko";
+import type { AssetInfo, RwaInfo } from "@/lib/coingecko";
+import type { IntervalTicker } from "@/lib/funding-intervals";
 import {
   aprChangePoints,
   bpsOfUsd,
@@ -54,7 +55,7 @@ export type Market = {
 
 /** Joins tickers with CoinGecko asset data. Tickers without a known asset (no logo) are dropped. */
 export function toMarkets(
-  tickers: readonly PerpTicker[],
+  tickers: readonly IntervalTicker[],
   coins: Record<string, AssetInfo>,
   rwas: Record<string, RwaInfo>
 ): Market[] {
@@ -71,7 +72,7 @@ export function toMarkets(
       asset = { key: `coin:${t.coinId}`, kind: "coin", id: t.coinId, ...coin, assetType: null };
     }
     if (!asset) continue;
-    const hourlyRate = hourlyRateFromPercent(t.fundingRatePercent, venue.fundingIntervalHours);
+    const hourlyRate = hourlyRateFromPercent(t.fundingRatePercent, t.fundingIntervalHours);
     markets.push({
       venue,
       symbol: t.symbol,
@@ -175,18 +176,18 @@ export function summarizeCategories(
 
 export type Move = { market: Market; thenApr: number; changePoints: number; flipped: boolean };
 
-/** Largest changes against a snapshot from about a day ago (rates keyed by venue and symbol). */
+/** Largest changes against a snapshot from about a day ago (hourly rates keyed by venue and symbol). */
 export function biggestMoves(
   markets: readonly Market[],
-  dayAgoRates: Record<string, number>,
+  dayAgoHourlyRates: Record<string, number>,
   limit: number
 ): Move[] {
   const moves: Move[] = [];
   for (const m of markets) {
     if (!m.eligible) continue;
-    const then = dayAgoRates[snapshotKey(m.venue.id, m.symbol)];
+    const then = dayAgoHourlyRates[snapshotKey(m.venue.id, m.symbol)];
     if (then === undefined) continue;
-    const thenApr = fundingAprFromHourlyRate(hourlyRateFromPercent(then, m.venue.fundingIntervalHours));
+    const thenApr = fundingAprFromHourlyRate(then);
     const changePoints = aprChangePoints(m.apr, thenApr);
     if (Math.abs(changePoints) < 1) continue;
     moves.push({ market: m, thenApr, changePoints, flipped: fundingFlipped(m.apr, thenApr) });

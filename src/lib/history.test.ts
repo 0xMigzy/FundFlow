@@ -20,13 +20,20 @@ const HOUR = 3600;
 // Recorded real responses (8 Dec 2026), trimmed.
 describe("venue history parsers", () => {
   it("reads Phoenix's percent-per-hour rates and unix-second timestamps", () => {
-    const points = parsePhoenixRates(phoenixJson);
+    const points = parsePhoenixRates(phoenixJson, 1);
     expect(points[0].hour).toBe(1796162400);
     expect(points[0].ratePerHour).toBeCloseTo(-0.00002888, 15);
     // 1796166001 is one second past the hour.
     expect(points[1].hour).toBe(1796166000);
     expect(points.at(-1)!.hour).toBe(1796763600);
     expect(points.at(-1)!.ratePerHour).toBeCloseTo(-0.00010028, 15);
+  });
+
+  it("spreads a Phoenix settlement over the market's funding interval", () => {
+    const hourly = parsePhoenixRates(phoenixJson, 1);
+    const eightHourly = parsePhoenixRates(phoenixJson, 8);
+    expect(eightHourly[0].hour).toBe(hourly[0].hour);
+    expect(eightHourly[0].ratePerHour).toBeCloseTo(-0.00002888 / 8, 15);
   });
 
   it("reads Pacifica's settled hourly rate and millisecond timestamps", () => {
@@ -42,7 +49,7 @@ describe("venue history parsers", () => {
   });
 
   it("rejects responses that don't have the expected shape", () => {
-    expect(() => parsePhoenixRates({ rates: "nope" })).toThrow();
+    expect(() => parsePhoenixRates({ rates: "nope" }, 1)).toThrow();
     expect(() => parsePacificaRates({ success: false, data: null })).toThrow();
   });
 });

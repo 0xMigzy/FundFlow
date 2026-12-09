@@ -3,14 +3,16 @@ import { after } from "next/server";
 
 import { fetchSolanaPerpTickers } from "@/lib/coingecko";
 import { getDb } from "@/lib/db";
+import { withFundingIntervals } from "@/lib/funding-intervals";
 import { buildMarketData } from "@/lib/market-data";
-import { refreshHistory, refreshSpotQuotes } from "@/lib/refresh";
+import { refreshFundingIntervals, refreshHistory, refreshSpotQuotes } from "@/lib/refresh";
 import { hourBucket, migrate, recordSnapshot } from "@/lib/snapshot-store";
 
 // Called by the hourly GitHub workflow (.github/workflows/snapshot.yml):
 //   GET /api/cron/snapshot  with  Authorization: Bearer <CRON_SECRET>
-// Stores every Solana venue perp's funding rate, tops up 7 days of funding
-// history, then (after responding) quotes a batch of Phoenix markets' spot legs on Jupiter.
+// Stores each Phoenix market's funding interval and every Solana venue perp's
+// funding rate, tops up 7 days of funding history, then (after responding)
+// quotes a batch of Phoenix markets' spot legs on Jupiter.
 export const maxDuration = 300;
 
 function authorized(request: Request): boolean {
@@ -36,22 +38,34 @@ export async function GET(request: Request) {
   }
 
   const takenAt = hourBucket(Date.now());
+  const markets = withFundingIntervals(tickers, await refreshFundingIntervals(db, Date.now() / 1000));
   await migrate(db);
   await recordSnapshot(
     db,
     takenAt,
-    tickers.map((t) => ({ venueId: t.venueId, symbol: t.symbol, fundingRatePercent: t.fundingRatePercent }))
+    markets.map((t) => ({
+      venueId: t.venueId,
+      symbol: t.symbol,
+      fundingRatePercent: t.fundingRatePercent,
+      fundingIntervalHours: t.fundingIntervalHours,
+    }))
   );
-  const history = await refreshHistory(db, tickers, Date.now() / 1000);
+  const history = await refreshHistory(db, markets, Date.now() / 1000);
 
   after(async () => {
     try {
-      const quoted = await refreshSpotQuotes(db, await buildMarketData(tickers, Date.now()), Date.now() / 1000);
+      const quoted = await refreshSpotQuotes(db, await buildMarketData(markets, Date.now()), Date.now() / 1000);
       console.log(`Snapshot: ${quoted} spot quotes stored`);
     } catch (error) {
       console.error("Snapshot: spot quotes failed:", error);
     }
   });
 
-  return Response.json({ takenAt, recorded: tickers.length, historyFailed: history.failed, historySkipped: history.skipped });
+  return Response.json({
+    takenAt,
+    recorded: markets.length,
+    withoutInterval: tickers.length - markets.length,
+    historyFailed: history.failed,
+    historySkipped: history.skipped,
+  });
 }

@@ -3,7 +3,13 @@ import "server-only";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { Client } from "@libsql/client";
 
-import type { PerpTicker } from "@/lib/coingecko";
+import {
+  fetchPhoenixFundingIntervals,
+  loadFundingIntervals,
+  migrateFundingIntervals,
+  saveFundingIntervals,
+  type IntervalTicker,
+} from "@/lib/funding-intervals";
 import {
   fetchVenueHistory,
   HISTORY_HOURS,
@@ -34,13 +40,27 @@ const SPOT_QUOTES_PER_RUN_WITH_KEY = 30;
 const SPOT_QUOTES_PER_RUN_KEYLESS = 10;
 
 /**
+ * Stores each Phoenix market's funding interval from Phoenix's market list and
+ * returns every stored interval. When Phoenix doesn't answer, the stored ones stand.
+ */
+export async function refreshFundingIntervals(db: Client, nowSeconds: number): Promise<Record<string, number>> {
+  await migrateFundingIntervals(db);
+  try {
+    await saveFundingIntervals(db, "phoenix", await fetchPhoenixFundingIntervals(), Math.floor(nowSeconds));
+  } catch (error) {
+    console.error("Funding intervals: Phoenix markets unavailable, keeping the stored ones:", error);
+  }
+  return loadFundingIntervals(db);
+}
+
+/**
  * Fetches what's missing of each market's last 7 days from the venues' funding
  * history APIs. Each venue is read one market at a time, deepest markets first;
  * a venue that rate limits is left until the next run.
  */
 export async function refreshHistory(
   db: Client,
-  tickers: readonly PerpTicker[],
+  tickers: readonly IntervalTicker[],
   nowSeconds: number
 ): Promise<{ markets: number; failed: number; skipped: number }> {
   await migrateHistory(db);
@@ -50,7 +70,7 @@ export async function refreshHistory(
   let failed = 0;
   let skipped = 0;
 
-  const byVenue = new Map<VenueId, PerpTicker[]>();
+  const byVenue = new Map<VenueId, IntervalTicker[]>();
   const due = tickers
     .filter((t) => (latest[historyKey(t.venueId, t.symbol)] ?? 0) < currentHour)
     .sort((a, b) => b.openInterestUsd - a.openInterestUsd);
@@ -70,7 +90,7 @@ export async function refreshHistory(
         const stored = latest[historyKey(venueId, t.symbol)];
         const since = Math.max(stored ?? 0, currentHour - HISTORY_HOURS * HOUR);
         try {
-          const points = await fetchVenueHistory(venueId, t.symbol, since);
+          const points = await fetchVenueHistory(venueId, t.symbol, since, t.fundingIntervalHours);
           if (points.length) await saveHistory(db, venueId, t.symbol, points);
         } catch (error) {
           if (error instanceof HistoryHttpError && error.status === 429) {

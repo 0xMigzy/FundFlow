@@ -1,11 +1,14 @@
 // Solana perp venues FundFlow scans. Funding, prices and logos come from the
 // CoinGecko API; the facts below are venue rules CoinGecko does not report.
 //
-// Funding unit: CoinGecko's `funding_rate` is a percentage per the venue's own
-// quoting interval (checked against Binance's 8h and Pacifica's 1h APIs). For
-// these three venues it is per hour:
-// - Phoenix quotes an 8h rate F and settles F/8 hourly. CoinGecko and Phoenix's
-//   history API report the hourly settlement (its site shows "1h Funding").
+// Funding unit: CoinGecko's `funding_rate` is a percentage per the market's own
+// funding interval (checked against Binance's 8h and Pacifica's 1h APIs):
+// - Phoenix sets the interval per market: GET https://perp-api.phoenix.trade/exchange/markets
+//   (`fundingIntervalSeconds`). It quotes the rate over an 8h `fundingPeriodSeconds`
+//   and settles each interval. On 9 Dec 2026 all 115 markets (crypto, equities such
+//   as TSLA and NVDA, commodities such as GOLD) settled every 3600s; CoinGecko's
+//   rate and Phoenix's history matched that hourly settlement. The cron stores each
+//   market's interval (src/lib/funding-intervals.ts).
 //   https://docs.phoenix.trade/phoenix/margin-and-risk/funding-rate.md
 // - Pacifica: hourly. https://docs.pacifica.fi/trading-on-pacifica/funding-rates.md
 //   CoinGecko reports Pacifica's predicted next rate (`next_funding_rate`).
@@ -15,8 +18,8 @@
 // the rate each venue's own trade page showed (Phoenix "1h Funding 0.0013%",
 // Pacifica 0.0012%, BULK 0.00099%):
 // - Phoenix: GET https://perp-api.phoenix.trade/v1/funding/{symbol}/rates
-//   (fundingRatePercentage, percent per hour; timestamp in unix seconds, although
-//   the docs say ISO 8601). https://docs.phoenix.trade/api/exchange/get-funding-rate-history.md
+//   (fundingRatePercentage, percent per settlement; timestamp in unix seconds,
+//   although the docs say ISO 8601). https://docs.phoenix.trade/api/exchange/get-funding-rate-history.md
 // - Pacifica: GET https://api.pacifica.fi/api/v1/funding_rate/history?symbol=…
 //   (funding_rate, fraction per hour; created_at in ms; newest first).
 //   https://docs.pacifica.fi/api-documentation/api/rest-api/markets/get-historical-funding.md
@@ -36,8 +39,8 @@ export type Venue = {
   id: VenueId;
   /** Brand name shown in the app. */
   name: string;
-  /** Hours covered by one CoinGecko `funding_rate` value. */
-  fundingIntervalHours: number;
+  /** Hours covered by one CoinGecko `funding_rate` value; null when it's set per market (Phoenix). */
+  fundingIntervalHours: number | null;
   /** Base-tier taker fee per trade, in basis points. */
   takerFeeBps: number;
   /** The venue's public funding history API (see above). */
@@ -48,7 +51,7 @@ export const SOLANA_VENUES: readonly Venue[] = [
   {
     id: "phoenix",
     name: "Phoenix",
-    fundingIntervalHours: 1,
+    fundingIntervalHours: null,
     takerFeeBps: 3.5,
     history: {
       endpoint: "https://perp-api.phoenix.trade/v1/funding/{symbol}/rates",
