@@ -19,14 +19,9 @@ export function fundingAprFromHourlyRate(hourlyRate: number): number {
   return hourlyRate * HOURS_PER_YEAR;
 }
 
-/** Spread APR (perp + perp) = short venue APR − long venue APR. */
-export function spreadApr(shortApr: number, longApr: number): number {
-  return shortApr - longApr;
-}
-
-/** Change between two APRs in percentage points (0.58 vs 0.22 → 36). */
-export function aprChangePoints(nowApr: number, thenApr: number): number {
-  return (nowApr - thenApr) * 100;
+/** Difference between two APRs in percentage points (0.58 vs 0.22 → 36): a 24-hour move, or Phoenix against the market median. */
+export function aprDifferencePoints(apr: number, otherApr: number): number {
+  return (apr - otherApr) * 100;
 }
 
 /** True when funding changed direction: who pays whom is now the other way round. */
@@ -38,6 +33,14 @@ export function fundingFlipped(nowApr: number, thenApr: number): boolean {
 export function mean(values: readonly number[]): number | null {
   if (values.length === 0) return null;
   return values.reduce((sum, v) => sum + v, 0) / values.length;
+}
+
+/** Middle value (the mean of the two middle ones for an even count); null for an empty list. */
+export function median(values: readonly number[]): number | null {
+  if (values.length === 0) return null;
+  const sorted = [...values].sort((a, b) => a - b);
+  const mid = sorted.length >> 1;
+  return sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
 }
 
 /** Share of values above zero (0…1); null for an empty list. */
@@ -64,11 +67,6 @@ export function dailyFundingUsd(amountUsd: number, hourlyRate: number): number {
 /** Funding earned over `days`, assuming today's rate holds. */
 export function fundingOverDaysUsd(amountUsd: number, hourlyRate: number, days: number): number {
   return dailyFundingUsd(amountUsd, hourlyRate) * days;
-}
-
-/** Spread per day (perp + perp) = size × spread APR ÷ 365. */
-export function spreadPerDayUsd(sizeUsd: number, spreadAprValue: number): number {
-  return (sizeUsd * spreadAprValue) / DAYS_PER_YEAR;
 }
 
 /** A fee in basis points applied to an amount. */
@@ -131,41 +129,6 @@ export function spotPerpFeesBps(input: { perpTakerFeeBps: number; perpSpreadPerc
 /** Price gap between two legs as a fraction of the long leg's price: (short − long) ÷ long. */
 export function priceDifference(shortPrice: number, longPrice: number): number {
   return (shortPrice - longPrice) / longPrice;
-}
-
-/** Perp + perp costs in basis points of the size per side: each leg's taker fee, to open and to close. */
-export function pairFeesBps(shortTakerFeeBps: number, longTakerFeeBps: number): number {
-  return 2 * (shortTakerFeeBps + longTakerFeeBps);
-}
-
-/**
- * Two prices of one asset quote the same unit when they are within a factor of
- * two: a 1000PEPE contract against a PEPE one is not, so its "price difference"
- * means nothing.
- */
-export function comparablePrices(a: number, b: number): boolean {
-  return a > 0 && b > 0 && a / b <= 2 && b / a <= 2;
-}
-
-/**
- * True when every non-zero rate (in percent) is a whole multiple of `stepPercent`,
- * judged on at least `minSample` non-zero rates: how a venue's rounding shows.
- */
-export function isQuantised(ratesPercent: readonly number[], stepPercent: number, minSample = 10): boolean {
-  const nonZero = ratesPercent.filter((r) => r !== 0);
-  if (nonZero.length < minSample) return false;
-  return nonZero.every((r) => Math.abs(r / stepPercent - Math.round(r / stepPercent)) < 1e-6);
-}
-
-/** Hourly spread (short − long, fractions per hour) for the hours where both legs have a rate; inputs are aligned by hour. */
-export function alignedSpreads(short: readonly (number | null)[], long: readonly (number | null)[]): number[] {
-  const spreads: number[] = [];
-  for (let i = 0; i < Math.min(short.length, long.length); i++) {
-    const s = short[i];
-    const l = long[i];
-    if (s !== null && s !== undefined && l !== null && l !== undefined) spreads.push(s - l);
-  }
-  return spreads;
 }
 
 /** Share of the largest value, clamped to 0…1 (for bar widths). Negative values get 0. */

@@ -2,27 +2,26 @@ import "server-only";
 
 import { cacheLife } from "next/cache";
 
+import { benchmarkMarkets, marketBenchmarks, type Benchmark } from "@/lib/benchmark";
 import {
+  getBenchmarkTickers,
   getCategoryCoins,
   getCoins,
   getExchangeLogos,
-  getOtherPerpTickers,
+  getPhoenixPerpTickers,
   getRwas,
   getSolanaMints,
-  getSolanaPerpTickers,
   type AssetInfo,
 } from "@/lib/coingecko";
 import { getDb } from "@/lib/db";
 import { toMarkets, type Market } from "@/lib/discover-model";
 import { loadFundingIntervals, NO_INTERVALS, withFundingIntervals, type IntervalTicker } from "@/lib/funding-intervals";
-import { loadFundingWeeks } from "@/lib/funding-weeks";
-import { loadHistorySlots, loadWeeks } from "@/lib/history";
-import { buildPairData, type PairData } from "@/lib/pair-data";
-import { fetchSolanaFunding, withVenueFunding } from "@/lib/solana-funding";
+import { loadWeeks } from "@/lib/history";
+import { fetchPhoenixFunding, withPhoenixFunding } from "@/lib/phoenix-funding";
 import { snapshotNear } from "@/lib/snapshot-store";
 import { buildSpotRows, xstockCoinId, type SpotRow } from "@/lib/scanner-model";
 import { loadSpotQuotes, type SpotQuote } from "@/lib/spot-quotes";
-import { SOLANA_VENUE_IDS } from "@/lib/venues";
+import { SPOT_PERP_VENUE_ID } from "@/lib/venues";
 
 const IDS_PER_REQUEST = 250;
 const HOUR = 3600;
@@ -40,7 +39,7 @@ async function coinInfo(ids: string[]): Promise<Record<string, AssetInfo>> {
 export type MarketData = {
   fetchedAt: number;
   markets: Market[];
-  /** Logo URL per venue id. */
+  /** Phoenix's CoinGecko logo, keyed by venue id. */
   logos: Record<string, string>;
   /** Solana token Jupiter swaps for the spot leg, per asset key. */
   spotMints: Record<string, string>;
@@ -61,8 +60,7 @@ export async function buildMarketData(tickers: readonly IntervalTicker[], fetche
     }),
   ]);
   const markets = toMarkets(tickers, coins, rwas);
-  // Only the venues FundFlow scans: CoinGecko returns every derivatives exchange's logo.
-  const venueLogos = Object.fromEntries(SOLANA_VENUE_IDS.flatMap((id) => (logos[id] ? [[id, logos[id]]] : [])));
+  const venueLogos: Record<string, string> = logos[SPOT_PERP_VENUE_ID] ? { [SPOT_PERP_VENUE_ID]: logos[SPOT_PERP_VENUE_ID] } : {};
   const spotMints: Record<string, string> = {};
   for (const m of markets) {
     const coinId = m.asset.kind === "coin" ? m.asset.id : xstockCoinId(m.asset.symbol, xstocks);
@@ -72,50 +70,47 @@ export async function buildMarketData(tickers: readonly IntervalTicker[], fetche
 }
 
 /**
- * Markets on the Solana venues, refreshed every 2 minutes, with each venue's own
- * current rate; throws when CoinGecko fails. Phoenix and Backpack markets need
- * their funding interval stored by the cron.
+ * Phoenix's markets, refreshed every 2 minutes, with Phoenix's own current
+ * rate; throws when CoinGecko fails. Markets need their funding interval
+ * stored by the cron.
  */
 export async function getMarketData(): Promise<MarketData> {
   "use cache";
   cacheLife({ stale: 60, revalidate: 120, expire: 3600 });
   const db = getDb();
   const [{ tickers, fetchedAt }, intervals, live] = await Promise.all([
-    getSolanaPerpTickers(),
+    getPhoenixPerpTickers(),
     db ? loadFundingIntervals(db).catch(missingTable(NO_INTERVALS)) : NO_INTERVALS,
-    fetchSolanaFunding(),
+    fetchPhoenixFunding(),
   ]);
-  return buildMarketData(withVenueFunding(withFundingIntervals(tickers, intervals), live), fetchedAt);
+  return buildMarketData(withPhoenixFunding(withFundingIntervals(tickers, intervals), live), fetchedAt);
 }
 
 /**
- * Perp + perp: every market on the 34 venues that can pair with a Solana
- * venue's market, the candidate pairs with their spread history, and each
- * venue's status. Refreshed every 2 minutes (other venues' CoinGecko rates every 10).
+ * The market median per Phoenix asset (see src/lib/benchmark.ts), from the
+ * other 33 venues' CoinGecko rates; refreshed every 10 minutes. Empty when
+ * CoinGecko doesn't answer, so pages still show Phoenix's own rates.
  */
-export async function getPairData(): Promise<PairData> {
+export async function getBenchmarks(): Promise<Record<string, Benchmark>> {
+  try {
+    return await loadBenchmarks();
+  } catch (error) {
+    console.error("Market median unavailable:", error instanceof Error ? error.message : error);
+    return {};
+  }
+}
+
+/** Throws when CoinGecko fails, so a failure isn't cached. */
+async function loadBenchmarks(): Promise<Record<string, Benchmark>> {
   "use cache";
-  cacheLife({ stale: 60, revalidate: 120, expire: 3600 });
+  cacheLife({ stale: 300, revalidate: 600, expire: 3600 });
   const db = getDb();
-  const currentHour = Math.floor(Date.now() / 1000 / HOUR) * HOUR;
-  const [solana, other, intervals, logos, slots, weeks] = await Promise.all([
+  const [{ markets }, { tickers }, intervals] = await Promise.all([
     getMarketData(),
-    getOtherPerpTickers(),
+    getBenchmarkTickers(),
     db ? loadFundingIntervals(db).catch(missingTable(NO_INTERVALS)) : NO_INTERVALS,
-    getExchangeLogos(),
-    db ? loadHistorySlots(db, currentHour).catch(missingTable({})) : {},
-    db ? loadFundingWeeks(db, currentHour).catch(missingTable({})) : {},
   ]);
-  return buildPairData({
-    solanaMarkets: solana.markets,
-    fetchedAt: solana.fetchedAt,
-    otherTickers: other.tickers,
-    otherFetchedAt: other.fetchedAt,
-    intervals,
-    logos,
-    weeks: { ...slots, ...weeks },
-    now: new Date(),
-  });
+  return marketBenchmarks(benchmarkMarkets(markets.map((m) => m.asset), tickers, intervals));
 }
 
 /** Stored 7-day histories and spot quotes; empty when Turso isn't configured or the cron hasn't run. */
@@ -148,14 +143,14 @@ function missingTable<T>(empty: T) {
 
 export type SpotData = { fetchedAt: number; rows: SpotRow[]; logos: Record<string, string> };
 
-/** Spot + perp rows: Phoenix markets whose spot token passed the Jupiter checks, with fees and grades. */
+/** Spot + perp rows: Phoenix markets whose spot token passed the Jupiter checks, with fees, grades and the market median. */
 export async function getSpotRows(): Promise<SpotData> {
   "use cache";
   cacheLife({ stale: 60, revalidate: 120, expire: 3600 });
-  const [data, stored] = await Promise.all([getMarketData(), getStored()]);
+  const [data, stored, benchmarks] = await Promise.all([getMarketData(), getStored(), getBenchmarks()]);
   return {
     fetchedAt: data.fetchedAt,
-    rows: buildSpotRows({ markets: data.markets, spotMints: data.spotMints, ...stored, now: new Date() }),
+    rows: buildSpotRows({ markets: data.markets, spotMints: data.spotMints, ...stored, benchmarks, now: new Date() }),
     logos: data.logos,
   };
 }

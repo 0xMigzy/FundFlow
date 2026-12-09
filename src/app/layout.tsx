@@ -31,7 +31,7 @@ export const metadata: Metadata = {
     template: "%s · FundFlow",
   },
   description:
-    "Scan Solana perp venues for funding-rate hedges: spot-perp and perp-perp carry, ranked by net yield.",
+    "Find Phoenix funding hedges against the market median, open them with Jupiter in one transaction and track them in Portfolio.",
 };
 
 export const viewport: Viewport = {

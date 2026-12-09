@@ -3,6 +3,7 @@
 import { useId, useMemo, useState } from "react";
 import { cn } from "cn";
 
+import { BenchmarkNote } from "@/components/benchmark-note";
 import { GradeBadge } from "@/components/grade-badge";
 import { HedgeButton, ONE_CLICK_READY } from "@/components/hedge/hedge-button";
 import { HedgeDialog } from "@/components/hedge/hedge-dialog";
@@ -179,6 +180,11 @@ export function SpotScanner({ rows, fetchedAt }: { rows: SpotRow[]; fetchedAt: n
                     </td>
                     <td data-label="Funding APR" className={cn(TD, "text-right")}>
                       <span className="font-mono">{formatPercent(r.apr, { signed: true })}</span>
+                      <BenchmarkNote
+                        benchmark={r.benchmark}
+                        gapPoints={r.benchmark?.gapPoints ?? null}
+                        className="mt-0.5 ml-auto max-w-[200px] max-sm:max-w-none"
+                      />
                     </td>
                     <td data-label="Fees paid back in" className={cn(TD, "text-right")}>
                       {r.breakEvenDays === null ? "Never" : formatDecimalDays(r.breakEvenDays)}

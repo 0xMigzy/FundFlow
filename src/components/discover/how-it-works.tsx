@@ -25,10 +25,10 @@ function RatesFigure({ figures, venueLogos }: FigureProps) {
     <Figure title={`${figures.asset.symbol} funding APR`}>
       <div className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-2.5 gap-y-2 text-[13px]">
         {figures.rates.map((r, i) => (
-          <div key={r.venue.id} className="contents">
+          <div key={r.name} className="contents">
             <span className={cn("flex items-center gap-1.5", i === 0 && "font-semibold")}>
-              {venueLogos[r.venue.id] && <RemoteLogo src={venueLogos[r.venue.id]} size={16} />}
-              {r.venue.name}
+              {r.venueId && venueLogos[r.venueId] && <RemoteLogo src={venueLogos[r.venueId]} size={16} />}
+              {r.name}
             </span>
             <span aria-hidden="true" className="h-1.5 rounded-full bg-card">
               <span
@@ -124,19 +124,19 @@ const STEPS = [
   {
     icon: Search,
     title: "Find",
-    text: "Compare funding rates across exchanges and discover the best opportunities.",
+    text: "Compare Phoenix's funding with the market median across other venues, from CoinGecko.",
     figure: RatesFigure,
   },
   {
     icon: ArrowRightLeft,
     title: "Hedge",
-    text: "Open opposing positions to reduce price exposure and capture funding payments.",
+    text: "Buy the coin on Jupiter and short it on Phoenix in one transaction, so price moves cancel out.",
     figure: HedgeFigure,
   },
   {
     icon: ChartLine,
     title: "Track",
-    text: "Monitor funding income, net returns and position health from your portfolio.",
+    text: "Watch funding earned, net PnL and margin health in Portfolio, and close both legs in one transaction.",
     figure: WeekFigure,
   },
 ];

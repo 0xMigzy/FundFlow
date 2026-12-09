@@ -1,7 +1,7 @@
 import { VenueIcon } from "@/components/venue-icon";
 import { getExchangeLogos } from "@/lib/coingecko";
-import { formatBps, formatInteger } from "@/lib/math";
-import { VENUE_TYPE_LABEL, VENUES, type Venue } from "@/lib/venues";
+import { formatInteger } from "@/lib/math";
+import { BENCHMARK_VENUES, VENUE_TYPE_LABEL, type Venue } from "@/lib/venues";
 
 function intervalText(v: Venue): string {
   const spec = v.interval;
@@ -9,7 +9,7 @@ function intervalText(v: Venue): string {
   if (spec.kind === "perMarket") {
     return spec.defaultHours ? `Per market (${formatInteger(spec.defaultHours)}h unless listed), read hourly` : "Per market, read hourly";
   }
-  return "Unverified";
+  return "Unverified, left out";
 }
 
 function SourceLink({ href, what, venue }: { href: string; what: string; venue: string }) {
@@ -21,11 +21,11 @@ function SourceLink({ href, what, venue }: { href: string; what: string; venue: 
   );
 }
 
-/** Every venue FundFlow scans, with its icon, funding interval and taker fee and their sources. */
+/** Every venue in the market median, with its icon and funding interval and its source. */
 export function VenueTable({ logos }: { logos: Record<string, string> }) {
   return (
-    <div role="region" aria-label="Venues FundFlow scans" tabIndex={0} className="relative overflow-x-auto">
-      <table className="table-cards table-cards-flat w-full min-w-[720px] border-collapse text-sm">
+    <div role="region" aria-label="Venues in the market median" tabIndex={0} className="relative overflow-x-auto">
+      <table className="table-cards table-cards-flat w-full min-w-[560px] border-collapse text-sm">
         <thead>
           <tr className="border-b text-left">
             <th scope="col" className="py-2.5 pr-2 font-medium whitespace-nowrap">
@@ -34,16 +34,13 @@ export function VenueTable({ logos }: { logos: Record<string, string> }) {
             <th scope="col" className="px-2 py-2.5 font-medium whitespace-nowrap">
               Type
             </th>
-            <th scope="col" className="px-2 py-2.5 font-medium whitespace-nowrap">
-              Funding interval
-            </th>
             <th scope="col" className="py-2.5 pl-2 font-medium whitespace-nowrap">
-              Taker fee
+              Funding interval
             </th>
           </tr>
         </thead>
         <tbody>
-          {VENUES.map((v) => (
+          {BENCHMARK_VENUES.map((v) => (
             <tr key={v.id} className="border-t">
               <td className="row-full py-3 pr-2 align-top">
                 <span className="flex items-center gap-2 font-medium">
@@ -54,12 +51,8 @@ export function VenueTable({ logos }: { logos: Record<string, string> }) {
               <td data-label="Type" className="px-2 py-3 align-top text-muted-foreground">
                 {VENUE_TYPE_LABEL[v.type]}
               </td>
-              <td data-label="Funding interval" className="px-2 py-3 align-top">
+              <td data-label="Funding interval" className="py-3 pl-2 align-top">
                 {intervalText(v)} · <SourceLink href={v.intervalSource} what="funding interval" venue={v.name} />
-              </td>
-              <td data-label="Taker fee" className="py-3 pl-2 align-top">
-                {formatBps(v.takerFeeBps)} · <SourceLink href={v.takerFeeSource} what="taker fee" venue={v.name} />
-                {v.feeNote && <div className="mt-0.5 text-xs text-muted-foreground">{v.feeNote}</div>}
               </td>
             </tr>
           ))}

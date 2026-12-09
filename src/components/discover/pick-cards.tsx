@@ -1,30 +1,34 @@
 import Link from "next/link";
 import { cn } from "cn";
 
+import { BenchmarkNote } from "@/components/benchmark-note";
 import { GradeBadge } from "@/components/grade-badge";
 import { RemoteLogo } from "@/components/remote-logo";
 import { Badge } from "@/components/ui/badge";
 import { buttonVariants } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
+import type { Benchmark } from "@/lib/benchmark";
 import type { SpotPickGrade } from "@/lib/discover";
 import type { SpotPerpPick } from "@/lib/discover-model";
-import { dailyFundingUsd, formatDays, formatPercent, formatUsd } from "@/lib/math";
-import type { PairRow, SpotRow } from "@/lib/scanner-model";
+import { aprDifferencePoints, dailyFundingUsd, formatDays, formatPercent, formatUsd } from "@/lib/math";
+import type { SpotRow } from "@/lib/scanner-model";
 import { SPOT_PERP_SIZE_USD } from "@/lib/venues";
 
 type PickProps = {
   label: string;
-  tag?: { text: string; variant: "positive" | "warning" | "secondary" } | { grade: SpotPickGrade };
+  tag?: { text: string; variant: "positive" | "warning" } | { grade: SpotPickGrade };
   logo: string;
   title: string;
   big: string;
   bigCaption: string;
   line: string;
+  /** The market median and Phoenix's gap to it, in points. */
+  benchmark: { benchmark: Benchmark | null; gapPoints: number | null };
   href: string;
   action: string;
 };
 
-function Pick({ label, tag, logo, title, big, bigCaption, line, href, action }: PickProps) {
+function Pick({ label, tag, logo, title, big, bigCaption, line, benchmark, href, action }: PickProps) {
   return (
     <li className="flex">
       <Card variant="featured" className="flex-1 gap-2.5 px-6">
@@ -46,6 +50,7 @@ function Pick({ label, tag, logo, title, big, bigCaption, line, href, action }: 
           <span className="text-[13px] text-muted-foreground">{bigCaption}</span>
         </p>
         <p className="text-sm text-pretty text-muted-foreground">{line}</p>
+        <BenchmarkNote {...benchmark} />
         <PickLink href={href}>{action}</PickLink>
       </Card>
     </li>
@@ -78,15 +83,16 @@ export function PickCards({
   spotPerp,
   spotPerpGrade,
   spotRowsEmpty,
-  perpPerp,
   tradfi,
+  benchmarks,
 }: {
   spotPerp: SpotPerpPick | null;
   spotPerpGrade: SpotPickGrade | null;
   spotRowsEmpty: boolean;
-  perpPerp: PairRow | null;
   tradfi: SpotRow | null;
+  benchmarks: Record<string, Benchmark>;
 }) {
+  const spotBenchmark = spotPerp ? (benchmarks[spotPerp.market.asset.key] ?? null) : null;
   return (
     <ul className="grid grid-cols-[repeat(auto-fit,minmax(min(280px,100%),1fr))] gap-4">
       {spotPerp ? (
@@ -100,6 +106,10 @@ export function PickCards({
           line={`Buy ${spotPerp.market.asset.symbol} on Jupiter, short it on ${spotPerp.market.venue.name}.${
             spotPerp.breakEvenDays === null ? "" : ` Fees are paid back in ${formatDays(spotPerp.breakEvenDays)}.`
           }`}
+          benchmark={{
+            benchmark: spotBenchmark,
+            gapPoints: spotBenchmark ? aprDifferencePoints(spotPerp.market.apr, spotBenchmark.medianApr) : null,
+          }}
           href="/spot-perp"
           action="Open in Spot + perp"
         />
@@ -113,26 +123,6 @@ export function PickCards({
           }
           href="/spot-perp"
           action="Open in Spot + perp"
-        />
-      )}
-      {perpPerp ? (
-        <Pick
-          label="Top Perp + perp"
-          tag={{ text: "Advanced", variant: "secondary" }}
-          logo={perpPerp.asset.image}
-          title={`${perpPerp.asset.symbol} · ${perpPerp.short.venue.name} vs ${perpPerp.long.venue.name}`}
-          big={formatPercent(perpPerp.spreadApr, { signed: true })}
-          bigCaption={`spread APR · ≈ ${formatUsd(perpPerp.dailyUsd)} a day on ${formatUsd(perpPerp.sizeUsd)} each side`}
-          line={`Short on ${perpPerp.short.venue.name}, long on ${perpPerp.long.venue.name}. You place both trades yourself.`}
-          href="/perp-perp"
-          action="Open in Perp + perp"
-        />
-      ) : (
-        <NoPick
-          label="Top Perp + perp"
-          text="No coin pays more funding on Phoenix, Pacifica or BULK than on another of them right now."
-          href="/perp-perp"
-          action="Open in Perp + perp"
         />
       )}
       {tradfi ? (
@@ -150,6 +140,7 @@ export function PickCards({
           line={`${tradfi.asset.name}, hedged with its tokenised version on Jupiter.${
             tradfi.flags.includes("marketClosed") ? " The US market is closed, so prices can jump at the open." : ""
           }`}
+          benchmark={{ benchmark: tradfi.benchmark, gapPoints: tradfi.benchmark?.gapPoints ?? null }}
           href="/spot-perp"
           action="Open in Spot + perp"
         />

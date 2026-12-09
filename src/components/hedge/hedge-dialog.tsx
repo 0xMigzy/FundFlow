@@ -2,6 +2,7 @@
 
 import { cn } from "cn";
 
+import { benchmarkText, gapText } from "@/components/benchmark-note";
 import { GradeBadge } from "@/components/grade-badge";
 import { Leg, Row, Sub, TransactionDialog } from "@/components/hedge/transaction-dialog";
 import type { HedgeQuote } from "@/lib/hedge";
@@ -98,6 +99,12 @@ function Preview({ row, build }: { row: SpotRow; build: Built<HedgeQuote> }) {
           {formatUnits(BigInt(quote.usdcUnits), USDC_DECIMALS)} USDC + {formatUnits(BigInt(quote.networkFeeLamports), SOL_DECIMALS)} SOL network fee
         </Row>
         <Row term="You earn">≈ {formatUsdFine(dailyUsd)} a day while funding stays at {formatPercent(row.apr, { signed: true })}</Row>
+        {row.benchmark && (
+          <Row term="Market median">
+            {benchmarkText(row.benchmark)}
+            <Sub>{gapText(row.benchmark.gapPoints)}</Sub>
+          </Row>
+        )}
         <Row term="Fees">
           ≈ {formatUsdFine(feesUsd)} ({formatBps(row.feesBps)}) to get in and out
         </Row>

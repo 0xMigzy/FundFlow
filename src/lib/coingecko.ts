@@ -3,11 +3,11 @@ import "server-only";
 import { cacheLife } from "next/cache";
 import { z } from "zod";
 
-import { SOLANA_VENUE_IDS, VENUE_IDS } from "@/lib/venues";
+import { BENCHMARK_VENUES, SPOT_PERP_VENUE_ID, VENUE_IDS } from "@/lib/venues";
 
 const DEFAULT_BASE_URL = "https://pro-api.coingecko.com/api/v3";
 const PAGE_SIZE = 250;
-/** CoinGecko lists about 1,300 perps on the busiest venue; 12 pages is plenty per venue group. */
+/** CoinGecko lists about 1,300 perps on the busiest venue; 20 pages is plenty per venue group. */
 const MAX_PAGES = 20;
 
 function client() {
@@ -102,33 +102,34 @@ async function fetchPerpTickers(exchangeIds: readonly string[]): Promise<PerpTic
   return tickers;
 }
 
-/** Every perpetual on the Solana venues, straight from CoinGecko (no cache). */
-export function fetchSolanaPerpTickers(): Promise<PerpTicker[]> {
-  return fetchPerpTickers(SOLANA_VENUE_IDS);
+/** Every Phoenix perpetual, straight from CoinGecko (no cache). */
+export function fetchPhoenixPerpTickers(): Promise<PerpTicker[]> {
+  return fetchPerpTickers([SPOT_PERP_VENUE_ID]);
 }
 
-/** Venues per /derivatives request when reading every other venue: 13,000 tickers at 250 a page. */
+/** Phoenix perp tickers, refreshed every 2 minutes. */
+export async function getPhoenixPerpTickers(): Promise<{ tickers: PerpTicker[]; fetchedAt: number }> {
+  "use cache";
+  cacheLife({ stale: 60, revalidate: 120, expire: 3600 });
+  return { tickers: await fetchPhoenixPerpTickers(), fetchedAt: Date.now() };
+}
+
+/** Venues per /derivatives request when reading every other venue: about 13,000 tickers at 250 a page. */
 const VENUES_PER_GROUP = 5;
 
 /**
- * Perpetuals on the 30 non-Solana venues, refreshed every 10 minutes: about 52
- * pages of 250, read in parallel groups. The hourly cron reuses this cache.
+ * Perpetuals on the 33 other venues, for the market median, refreshed every 10
+ * minutes: about 53 pages of 250, read in parallel groups. The hourly cron
+ * reuses this cache.
  */
-export async function getOtherPerpTickers(): Promise<{ tickers: PerpTicker[]; fetchedAt: number }> {
+export async function getBenchmarkTickers(): Promise<{ tickers: PerpTicker[]; fetchedAt: number }> {
   "use cache";
   cacheLife({ stale: 300, revalidate: 600, expire: 3600 });
-  const ids = VENUE_IDS.filter((id) => !SOLANA_VENUE_IDS.includes(id));
+  const ids = BENCHMARK_VENUES.map((v) => v.id);
   const groups: string[][] = [];
   for (let i = 0; i < ids.length; i += VENUES_PER_GROUP) groups.push(ids.slice(i, i + VENUES_PER_GROUP));
   const pages = await Promise.all(groups.map((g) => fetchPerpTickers(g)));
   return { tickers: pages.flat(), fetchedAt: Date.now() };
-}
-
-/** Solana perp tickers, refreshed every 2 minutes. */
-export async function getSolanaPerpTickers(): Promise<{ tickers: PerpTicker[]; fetchedAt: number }> {
-  "use cache";
-  cacheLife({ stale: 60, revalidate: 120, expire: 3600 });
-  return { tickers: await fetchSolanaPerpTickers(), fetchedAt: Date.now() };
 }
 
 const exchangeSchema = z.object({ id: z.string(), name: z.string(), image: z.string().nullable() });

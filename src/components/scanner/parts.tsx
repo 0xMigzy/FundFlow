@@ -1,7 +1,7 @@
 "use client";
 
 import { useSyncExternalStore } from "react";
-import { ChevronDown, Star, TriangleAlert } from "lucide-react";
+import { Star, TriangleAlert } from "lucide-react";
 import { cn } from "cn";
 
 import { RemoteLogo } from "@/components/remote-logo";
@@ -14,7 +14,6 @@ export const FLAG_LABEL: Record<Flag, string> = {
   thinBook: "Thin book",
   fundingFlipped: "Funding flipped",
   marketClosed: "Market closed",
-  lowPrecision: "Low precision (venue rounding)",
 };
 
 /** Bordered control height and look shared by the filter row (design: 36px, 44px on phones). */
@@ -58,35 +57,6 @@ export function SearchField({
         )}
       />
     </>
-  );
-}
-
-/** "Venues 34 of 34": opens and closes the venue picker. */
-export function VenueButton({
-  panelId,
-  open,
-  onToggle,
-  shown,
-  total,
-}: {
-  panelId: string;
-  open: boolean;
-  onToggle: () => void;
-  shown: number;
-  total: number;
-}) {
-  return (
-    <button
-      type="button"
-      aria-expanded={open}
-      aria-controls={panelId}
-      onClick={onToggle}
-      className={cn(FIELD, "inline-flex items-center gap-1.5 px-3 text-sm font-medium")}
-    >
-      <span className="font-normal text-muted-foreground">Venues</span>
-      {shown} of {total}
-      <ChevronDown aria-hidden="true" className="size-3.5" />
-    </button>
   );
 }
 
@@ -154,45 +124,6 @@ export function CoinCell({
           </div>
         ))}
       </div>
-    </div>
-  );
-}
-
-export function VenueCell({
-  name,
-  logo,
-  children,
-  stacked = false,
-}: {
-  name: string;
-  logo: string | null;
-  children?: React.ReactNode;
-  /** Put `children` under the name instead of after it. */
-  stacked?: boolean;
-}) {
-  return (
-    <div className="flex items-center gap-2">
-      {logo ? (
-        <RemoteLogo src={logo} size={24} />
-      ) : (
-        <span
-          aria-hidden="true"
-          className="inline-flex size-6 shrink-0 items-center justify-center rounded-full border bg-muted text-xs font-semibold"
-        >
-          {name[0]}
-        </span>
-      )}
-      {stacked ? (
-        <div className="leading-tight">
-          <div>{name}</div>
-          {children}
-        </div>
-      ) : (
-        <>
-          <span>{name}</span>
-          {children}
-        </>
-      )}
     </div>
   );
 }

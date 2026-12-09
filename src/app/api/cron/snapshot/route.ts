@@ -1,22 +1,23 @@
 import { timingSafeEqual } from "node:crypto";
 import { after } from "next/server";
 
-import { fetchSolanaPerpTickers, getOtherPerpTickers } from "@/lib/coingecko";
+import { fetchPhoenixPerpTickers, getBenchmarkTickers } from "@/lib/coingecko";
 import { getDb } from "@/lib/db";
 import { withFundingIntervals } from "@/lib/funding-intervals";
 import { buildMarketData } from "@/lib/market-data";
 import { snapshotPortfolios } from "@/lib/portfolio-data";
 import { recordOtherVenueHour, refreshFundingIntervals, refreshHistory, refreshSpotQuotes } from "@/lib/refresh";
+import { fetchPhoenixFunding, withPhoenixFunding } from "@/lib/phoenix-funding";
 import { hourBucket, migrate, recordSnapshot } from "@/lib/snapshot-store";
-import { fetchSolanaFunding, withVenueFunding } from "@/lib/solana-funding";
 
 // Called by the hourly GitHub workflow (.github/workflows/snapshot.yml):
 //   GET /api/cron/snapshot  with  Authorization: Bearer <CRON_SECRET>
-// Reads every per-market funding interval (18 venues), stores every Solana
-// venue perp's rate (from the venues' own APIs), tops up their 7 days of
-// funding history, records this hour's rate of every other venue's market that
-// can pair with them, then (after responding) records the equity of wallets
-// with open hedges and quotes a batch of Phoenix markets' spot legs on Jupiter.
+// Reads every per-market funding interval (18 venues), stores every Phoenix
+// perp's rate (from Phoenix's own API), tops up their 7 days of funding
+// history, records this hour's rate of every other venue's market on an asset
+// Phoenix lists (the market median's inputs), then (after responding) records
+// the equity of wallets with open hedges and quotes a batch of Phoenix
+// markets' spot legs on Jupiter.
 // Runs in fra1 (vercel.json): Binance and Bybit refuse US requests.
 export const maxDuration = 300;
 
@@ -37,15 +38,15 @@ export async function GET(request: Request) {
   let tickers;
   let other;
   try {
-    [tickers, other] = await Promise.all([fetchSolanaPerpTickers(), getOtherPerpTickers()]);
+    [tickers, other] = await Promise.all([fetchPhoenixPerpTickers(), getBenchmarkTickers()]);
   } catch (error) {
     console.error("Snapshot: CoinGecko request failed:", error);
     return Response.json({ error: "CoinGecko request failed" }, { status: 502 });
   }
 
   const takenAt = hourBucket(Date.now());
-  const [intervals, live] = await Promise.all([refreshFundingIntervals(db, Date.now() / 1000), fetchSolanaFunding()]);
-  const markets = withVenueFunding(withFundingIntervals(tickers, intervals), live);
+  const [intervals, live] = await Promise.all([refreshFundingIntervals(db, Date.now() / 1000), fetchPhoenixFunding()]);
+  const markets = withPhoenixFunding(withFundingIntervals(tickers, intervals), live);
   await migrate(db);
   await recordSnapshot(
     db,

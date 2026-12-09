@@ -161,9 +161,6 @@ function PortfolioBody({ view, onClose }: { view: PortfolioView; onClose: (symbo
       <p className="text-[13px] text-muted-foreground">
         FundFlow tags trades it sends for you. Funding payments and trades you place on a venue&apos;s own site show that venue.
       </p>
-      <Link href="/venues" className="inline-flex min-h-11 items-center self-start rounded-md px-0.5 text-sm font-medium text-accent-foreground">
-        Venue settings <span aria-hidden="true">&nbsp;→</span>
-      </Link>
     </>
   );
 }

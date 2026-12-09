@@ -1,7 +1,7 @@
 import { createClient, type Client } from "@libsql/client";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import { alignWeek, loadFundingWeeks, mergeHour, saveFundingHour, WEEK_HOURS } from "./funding-weeks";
+import { alignWeek, mergeHour, saveFundingHour, WEEK_HOURS } from "./funding-weeks";
 
 const H = 3600;
 const NOW = 1_796_828_400; // 9 Dec 2026 15:00 UTC, on the hour
@@ -50,19 +50,27 @@ describe("funding_weeks table", () => {
   });
   afterEach(() => db.close());
 
-  it("records an hour per market in batches and reads the weeks back", async () => {
+  const stored = async () =>
+    Object.fromEntries(
+      (await db.execute("SELECT venue_id, symbol, start_hour, rates FROM funding_weeks")).rows.map((r) => [
+        `${r.venue_id}|${r.symbol}`,
+        { startHour: Number(r.start_hour), rates: JSON.parse(String(r.rates)) as (number | null)[] },
+      ])
+    );
+
+  it("records an hour per market in batches, extending each market's row", async () => {
     const entries = Array.from({ length: 900 }, (_, i) => ({ venueId: "binance_futures", symbol: `C${i}USDT`, ratePerHour: i / 1e6 }));
     expect(await saveFundingHour(db, NOW, entries)).toBe(900);
     expect(await saveFundingHour(db, NOW + H, entries.slice(0, 1))).toBe(1);
-    const weeks = await loadFundingWeeks(db, NOW + H);
-    expect(Object.keys(weeks)).toHaveLength(900);
-    expect(weeks["binance_futures|C0USDT"].slice(-2)).toEqual([0, 0]);
-    expect(weeks["binance_futures|C5USDT"].slice(-2)).toEqual([0.000005, null]);
+    const rows = await stored();
+    expect(Object.keys(rows)).toHaveLength(900);
+    expect(rows["binance_futures|C0USDT"]).toEqual({ startHour: NOW, rates: [0, 0] });
+    expect(rows["binance_futures|C5USDT"]).toEqual({ startHour: NOW, rates: [0.000005] });
   });
 
   it("drops markets not seen for 8 days", async () => {
     await saveFundingHour(db, NOW, [{ venueId: "okex_swap", symbol: "OLD-USDT-SWAP", ratePerHour: 0.00001 }]);
     await saveFundingHour(db, NOW + 9 * 24 * H, [{ venueId: "okex_swap", symbol: "BTC-USDT-SWAP", ratePerHour: 0.00001 }]);
-    expect(Object.keys(await loadFundingWeeks(db, NOW + 9 * 24 * H))).toEqual(["okex_swap|BTC-USDT-SWAP"]);
+    expect(Object.keys(await stored())).toEqual(["okex_swap|BTC-USDT-SWAP"]);
   });
 });

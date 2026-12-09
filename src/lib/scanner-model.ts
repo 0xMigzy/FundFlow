@@ -1,42 +1,26 @@
-// Pure functions behind the Spot + perp and Perp + perp scanners.
+// Pure functions behind the Spot + perp scanner.
+import type { Benchmark } from "@/lib/benchmark";
 import type { Asset, Market } from "@/lib/discover-model";
 import {
   gradeMarket,
-  gradePair,
   LIQUIDITY_MIN_OPEN_INTEREST_USD,
   LIQUIDITY_MIN_VOLUME_24H_USD,
-  pairHistory,
   type FailedCheck,
   type Grade,
-  type PairGrade,
-  type PairHistory,
 } from "@/lib/grades";
 import { isUsStockMarketOpen } from "@/lib/market-hours";
 import {
+  aprDifferencePoints,
   bpsOfUsd,
   breakEvenDays,
-  comparablePrices,
   dailyFundingUsd,
-  fundingAprFromHourlyRate,
   fundingFlipped,
   netApr,
-  pairFeesBps,
   priceDifference,
   spotPerpFeesBps,
-  spreadApr,
-  spreadPerDayUsd,
 } from "@/lib/math";
 import { SPOT_QUOTE_MAX_AGE_SECONDS, type SpotQuote } from "@/lib/spot-quotes";
-import {
-  historyKey,
-  HOLD_DAYS,
-  marketUrl,
-  PERP_PERP_SIZE_USD,
-  SPOT_PERP_SIZE_USD,
-  SPOT_PERP_VENUE_ID,
-  type VenueId,
-  type VenueType,
-} from "@/lib/venues";
+import { historyKey, HOLD_DAYS, phoenixMarketUrl, SPOT_PERP_SIZE_USD, SPOT_PERP_VENUE_ID, type VenueId } from "@/lib/venues";
 
 /** Market data older than this shows "Data delayed". */
 export const DATA_DELAYED_AFTER_MS = 5 * 60_000;
@@ -45,7 +29,7 @@ export function isDataDelayed(fetchedAtMs: number, nowMs: number): boolean {
   return nowMs - fetchedAtMs > DATA_DELAYED_AFTER_MS;
 }
 
-export type Flag = "thinBook" | "fundingFlipped" | "marketClosed" | "lowPrecision";
+export type Flag = "thinBook" | "fundingFlipped" | "marketClosed";
 
 export type ScannerAsset = Pick<Asset, "key" | "kind" | "symbol" | "name" | "image">;
 export type ScannerVenue = { id: VenueId; name: string };
@@ -65,6 +49,8 @@ export type SpotRow = {
   feesBps: number;
   breakEvenDays: number | null;
   netApr: number;
+  /** The other venues' median funding on this asset, and Phoenix's APR minus it in percentage points; null under the venue minimum. */
+  benchmark: (Benchmark & { gapPoints: number }) | null;
   /** graded, or building while the market has under 7 days of history. */
   status: "graded" | "building";
   grade: Grade | null;
@@ -104,6 +90,8 @@ export function buildSpotRows(input: {
   now: Date;
   /** Hourly funding rate per history key from the snapshot nearest 24 hours ago. */
   dayAgoRates?: Record<string, number>;
+  /** Market median per asset key (see src/lib/benchmark.ts). */
+  benchmarks?: Record<string, Benchmark>;
 }): SpotRow[] {
   const usOpen = isUsStockMarketOpen(input.now);
   const nowSeconds = input.now.getTime() / 1000;
@@ -136,12 +124,13 @@ export function buildSpotRows(input: {
       breakEvenDays: days,
       marketClosed: equity ? !usOpen : null,
     });
+    const benchmark = input.benchmarks?.[m.asset.key];
     rows.push({
       key,
       asset: pickAsset(m.asset),
       venue: pickVenue(m),
       symbol: m.symbol,
-      marketUrl: marketUrl(m.venue.id, m.symbol),
+      marketUrl: phoenixMarketUrl(m.symbol),
       hourlyRate: m.hourlyRate,
       apr: m.apr,
       openInterestUsd: m.openInterestUsd,
@@ -150,6 +139,7 @@ export function buildSpotRows(input: {
       feesBps,
       breakEvenDays: days,
       netApr: netApr({ amountUsd: SPOT_PERP_SIZE_USD, hourlyRate: m.hourlyRate, feesUsd, holdDays: HOLD_DAYS }),
+      benchmark: benchmark ? { ...benchmark, gapPoints: aprDifferencePoints(m.apr, benchmark.medianApr) } : null,
       status: graded.grade === null ? "building" : "graded",
       grade: graded.grade,
       failed: graded.failed,
@@ -167,209 +157,8 @@ export function topSpotRow(rows: readonly SpotRow[], kind: ScannerAsset["kind"])
   return rows.find((r) => r.asset.kind === kind && r.netApr > 0) ?? null;
 }
 
-// ---------------------------------------------------------------------------
-// Perp + perp
-
-/** A venue as Perp + perp shows it; sent to the browser. */
-export type PairVenue = {
-  id: string;
-  name: string;
-  type: VenueType;
-  logo: string | null;
-  takerFeeBps: number;
-};
-
-/** One market that can be a pair leg; sent to the browser, which re-pairs as venues are ticked. */
-export type PairMarket = {
-  /** Asset key, e.g. "coin:solana" or "rwa:apple". */
-  asset: string;
-  venue: string;
-  symbol: string;
-  /** Funding as a fraction per hour, from the market's own interval. */
-  hourlyRate: number;
-  openInterestUsd: number;
-  volume24hUsd: number;
-  spreadPercent: number | null;
-  priceUsd: number | null;
-  /** An hourly rate the venue rounds to 0.0001%: shown, never ranked at the top. */
-  lowPrecision: boolean;
-  /** This market's taker fee in bps. */
-  takerFeeBps: number;
-};
-
-export type PairAsset = ScannerAsset & {
-  /** True or false for stocks and ETFs (US market hours); null for everything else. */
-  marketClosed: boolean | null;
-};
-
-/**
- * A possible pair, as a tuple to keep the browser's payload small: indexes into
- * PairUniverse.markets (short where funding is higher), then its spread history
- * (hours of aligned history, share of them the spread paid, APR standard
- * deviation); 0 hours means none yet.
- */
-export type PairCandidate = readonly [short: number, long: number, hours: number, positiveShare: number, aprStdDev: number];
-
-const historyOf = (c: PairCandidate): PairHistory | null => (c[2] > 0 ? { hours: c[2], positiveShare: c[3], aprStdDev: c[4] } : null);
-
-export type PairUniverse = {
-  assets: Record<string, PairAsset>;
-  markets: PairMarket[];
-  candidates: PairCandidate[];
-};
-
-export type PairLeg = {
-  venue: PairVenue;
-  symbol: string;
-  marketUrl: string;
-  apr: number;
-  openInterestUsd: number;
-  lowPrecision: boolean;
-};
-
-export type PairRow = {
-  key: string;
-  asset: PairAsset;
-  short: PairLeg;
-  long: PairLeg;
-  spreadApr: number;
-  /** Spread APR after both venues' taker fees to open and close, over a HOLD_DAYS hold. */
-  netApr: number;
-  feesBps: number;
-  sizeUsd: number;
-  dailyUsd: number;
-  breakEvenDays: number | null;
-  /** (short − long) ÷ long price; null when a price is missing or the legs quote different units. */
-  priceDifference: number | null;
-  /** thinBook: a leg under the liquidity minimums; lowPrecision: a leg's hourly rate is rounded by its venue. */
-  flags: Flag[];
-  grade: PairGrade;
-};
-
 const isThin = (m: { openInterestUsd: number; volume24hUsd: number }) =>
   m.openInterestUsd < LIQUIDITY_MIN_OPEN_INTEREST_USD || m.volume24hUsd < LIQUIDITY_MIN_VOLUME_24H_USD;
-
-/**
- * Every possible pair per asset: two markets on different venues, at least one
- * of them on a Solana venue, short where funding is higher. `weeks` holds each
- * market's last 168 hourly rates (by historyKey) for the spread's history.
- */
-export function pairCandidates(
-  markets: readonly PairMarket[],
-  isSolanaVenue: (venueId: string) => boolean,
-  weeks: Record<string, readonly (number | null)[]>
-): PairCandidate[] {
-  const byAsset = new Map<string, number[]>();
-  markets.forEach((m, i) => byAsset.set(m.asset, [...(byAsset.get(m.asset) ?? []), i]));
-  const candidates: PairCandidate[] = [];
-  for (const group of byAsset.values()) {
-    for (let a = 0; a < group.length; a++) {
-      for (let b = a + 1; b < group.length; b++) {
-        const [x, y] = [markets[group[a]], markets[group[b]]];
-        if (x.venue === y.venue || x.hourlyRate === y.hourlyRate) continue;
-        if (!isSolanaVenue(x.venue) && !isSolanaVenue(y.venue)) continue;
-        const [short, long] = x.hourlyRate > y.hourlyRate ? [group[a], group[b]] : [group[b], group[a]];
-        const sw = weeks[historyKey(markets[short].venue, markets[short].symbol)];
-        const lw = weeks[historyKey(markets[long].venue, markets[long].symbol)];
-        const h = sw && lw ? pairHistory(sw, lw) : null;
-        // Rounded to what the steady check can tell apart.
-        candidates.push(h ? [short, long, h.hours, Number(h.positiveShare.toFixed(3)), Number(h.aprStdDev.toFixed(4))] : [short, long, 0, 0, 0]);
-      }
-    }
-  }
-  return candidates;
-}
-
-/** 0: deep books and precise rates; 1: a thin leg; 2: a leg whose venue rounds its hourly rate (never ranked at the top). */
-function tier(row: Pick<PairRow, "flags">): number {
-  return row.flags.includes("lowPrecision") ? 2 : row.flags.includes("thinBook") ? 1 : 0;
-}
-
-function toRow(universe: PairUniverse, venues: Record<string, PairVenue>, c: PairCandidate): PairRow | null {
-  const s = universe.markets[c[0]];
-  const l = universe.markets[c[1]];
-  const asset = universe.assets[s.asset];
-  const sv = venues[s.venue];
-  const lv = venues[l.venue];
-  if (!asset || !sv || !lv) return null;
-  const spreadHourly = s.hourlyRate - l.hourlyRate;
-  const spread = spreadApr(fundingAprFromHourlyRate(s.hourlyRate), fundingAprFromHourlyRate(l.hourlyRate));
-  const feesBps = pairFeesBps(s.takerFeeBps, l.takerFeeBps);
-  const feesUsd = bpsOfUsd(PERP_PERP_SIZE_USD, feesBps);
-  const daily = spreadPerDayUsd(PERP_PERP_SIZE_USD, spread);
-  const days = breakEvenDays(feesUsd, daily);
-  const flags: Flag[] = [];
-  if (isThin(s) || isThin(l)) flags.push("thinBook");
-  if (s.lowPrecision || l.lowPrecision) flags.push("lowPrecision");
-  if (asset.marketClosed) flags.push("marketClosed");
-  const leg = (m: PairMarket, venue: PairVenue): PairLeg => ({
-    venue,
-    symbol: m.symbol,
-    marketUrl: marketUrl(venue.id as VenueId, m.symbol),
-    apr: fundingAprFromHourlyRate(m.hourlyRate),
-    openInterestUsd: m.openInterestUsd,
-    lowPrecision: m.lowPrecision,
-  });
-  return {
-    key: `${s.asset}|${s.venue}|${l.venue}`,
-    asset,
-    short: leg(s, sv),
-    long: leg(l, lv),
-    spreadApr: spread,
-    netApr: netApr({ amountUsd: PERP_PERP_SIZE_USD, hourlyRate: spreadHourly, feesUsd, holdDays: HOLD_DAYS }),
-    feesBps,
-    sizeUsd: PERP_PERP_SIZE_USD,
-    dailyUsd: daily,
-    breakEvenDays: days,
-    priceDifference:
-      s.priceUsd !== null && l.priceUsd !== null && comparablePrices(s.priceUsd, l.priceUsd)
-        ? priceDifference(s.priceUsd, l.priceUsd)
-        : null,
-    flags,
-    grade: gradePair({
-      history: historyOf(c),
-      legs: [
-        { role: "Short", openInterestUsd: s.openInterestUsd, volume24hUsd: s.volume24hUsd, spreadPercent: s.spreadPercent },
-        { role: "Long", openInterestUsd: l.openInterestUsd, volume24hUsd: l.volume24hUsd, spreadPercent: l.spreadPercent },
-      ],
-      breakEvenDays: days,
-      marketClosed: asset.marketClosed,
-    }),
-  };
-}
-
-/** A candidate's place in the ranking without building its row: tier, then net APR. */
-function score(universe: PairUniverse, c: PairCandidate): { tier: number; netApr: number } {
-  const s = universe.markets[c[0]];
-  const l = universe.markets[c[1]];
-  const feesUsd = bpsOfUsd(PERP_PERP_SIZE_USD, pairFeesBps(s.takerFeeBps, l.takerFeeBps));
-  return {
-    tier: s.lowPrecision || l.lowPrecision ? 2 : isThin(s) || isThin(l) ? 1 : 0,
-    netApr: netApr({ amountUsd: PERP_PERP_SIZE_USD, hourlyRate: s.hourlyRate - l.hourlyRate, feesUsd, holdDays: HOLD_DAYS }),
-  };
-}
-
-/**
- * Perp + perp: each coin's best pair among the ticked venues, best first.
- * Best = deep books and precise rates first, then the highest net APR after
- * both venues' taker fees. Every pair has a Solana leg (see pairCandidates).
- */
-export function bestPairs(universe: PairUniverse, venues: Record<string, PairVenue>, isOn: (venueId: string) => boolean): PairRow[] {
-  const best = new Map<string, { candidate: PairCandidate; tier: number; netApr: number }>();
-  for (const c of universe.candidates) {
-    const s = universe.markets[c[0]];
-    const l = universe.markets[c[1]];
-    if (!isOn(s.venue) || !isOn(l.venue)) continue;
-    const ranked = score(universe, c);
-    const current = best.get(s.asset);
-    if (!current || ranked.tier < current.tier || (ranked.tier === current.tier && ranked.netApr > current.netApr)) {
-      best.set(s.asset, { candidate: c, ...ranked });
-    }
-  }
-  return [...best.values()]
-    .flatMap((b) => toRow(universe, venues, b.candidate) ?? [])
-    .sort((a, b) => tier(a) - tier(b) || b.netApr - a.netApr);
-}
 
 // ---------------------------------------------------------------------------
 // Filters

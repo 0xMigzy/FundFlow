@@ -1,27 +1,20 @@
 import { createClient, type Client } from "@libsql/client";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import bulkJson from "./__fixtures__/bulk-funding-sol.json";
-import backpackHistory from "./__fixtures__/venues/backpack-funding-history.json";
-import pacificaJson from "./__fixtures__/pacifica-funding-jup.json";
 import phoenixJson from "./__fixtures__/phoenix-funding-jup.json";
 import {
   HISTORY_MIN_HOURS,
   latestHours,
   loadWeeks,
   migrateHistory,
-  parseBackpackRates,
-  parseBulkRates,
-  parsePacificaRates,
   parsePhoenixRates,
   saveHistory,
   weekFrom,
-  weekSlots,
 } from "./history";
 
 const HOUR = 3600;
 
-// Recorded real responses (8 Dec 2026), trimmed.
-describe("venue history parsers", () => {
+// A recorded real response (8 Dec 2026), trimmed.
+describe("Phoenix history parser", () => {
   it("reads Phoenix's percent-per-hour rates and unix-second timestamps", () => {
     const points = parsePhoenixRates(phoenixJson, 1);
     expect(points[0].hour).toBe(1796162400);
@@ -39,21 +32,8 @@ describe("venue history parsers", () => {
     expect(eightHourly[0].ratePerHour).toBeCloseTo(-0.00002888 / 8, 15);
   });
 
-  it("reads Pacifica's settled hourly rate and millisecond timestamps", () => {
-    const points = parsePacificaRates(pacificaJson);
-    expect(points[0]).toEqual({ hour: 1796763600, ratePerHour: -0.00004261 });
-    expect(points).toHaveLength(3);
-  });
-
-  it("reads BULK's hourly rates and RFC 3339 timestamps", () => {
-    const points = parseBulkRates(bulkJson);
-    expect(points.at(-1)).toEqual({ hour: 1796763600, ratePerHour: 0.00001027 });
-    expect(points[0].hour).toBe(1796756400);
-  });
-
   it("rejects responses that don't have the expected shape", () => {
     expect(() => parsePhoenixRates({ rates: "nope" }, 1)).toThrow();
-    expect(() => parsePacificaRates({ success: false, data: null })).toThrow();
   });
 });
 
@@ -130,35 +110,5 @@ describe("history store", () => {
     await saveHistory(db, "phoenix", "JUP", [{ hour: now, ratePerHour: 0.00001 }]);
     const rows = await db.execute("SELECT COUNT(*) AS n FROM funding_history");
     expect(Number(rows.rows[0].n)).toBe(1);
-  });
-});
-
-describe("Backpack funding history", () => {
-  // GET https://api.backpack.exchange/api/v1/fundingRates?symbol=SOL_USDC_PERP&limit=4, at 16:53:58 UTC.
-  const now = Date.parse("2026-12-09T16:53:58Z") / 1000;
-
-  it("reads a fraction per hour under each settlement hour and drops the hour still in progress", () => {
-    expect(parseBackpackRates(backpackHistory, now)).toEqual([
-      { hour: Date.parse("2026-12-09T16:00:00Z") / 1000, ratePerHour: -0.000011232 },
-      { hour: Date.parse("2026-12-09T15:00:00Z") / 1000, ratePerHour: -0.000009833 },
-      { hour: Date.parse("2026-12-09T14:00:00Z") / 1000, ratePerHour: -0.000019524 },
-    ]);
-  });
-});
-
-describe("weekSlots", () => {
-  it("places each hour in the 168-hour window ending now, oldest first, gaps null", () => {
-    const now = 1_796_828_400;
-    const slots = weekSlots(
-      [
-        { hour: now, ratePerHour: 3 },
-        { hour: now - 2 * 3600, ratePerHour: 1 },
-        { hour: now - 200 * 3600, ratePerHour: 9 },
-      ],
-      now
-    );
-    expect(slots).toHaveLength(168);
-    expect(slots.slice(-3)).toEqual([1, null, 3]);
-    expect(slots.filter((s) => s !== null)).toEqual([1, 3]);
   });
 });
