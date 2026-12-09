@@ -10,15 +10,18 @@ export type GradeState = {
   grade: Grade | null;
   status: "graded" | "building";
   failed: FailedCheck[];
+  /** Shown first, e.g. "Grade from 2 days of data."; while building, replaces the 7-day explanation. */
+  note?: string | null;
 };
 
 const VARIANT = { A: "grade-a", B: "grade-b", C: "grade-c" } as const;
 
-function explain({ grade, status, failed }: GradeState): string[] {
+function explain({ grade, status, failed, note }: GradeState): string[] {
   const lines = failed.map((f) => f.reason);
-  if (status === "building") return ["Grades need 7 days of hourly funding history; FundFlow is still collecting it.", ...lines];
-  if (grade === "A") return ["Passes all four checks."];
-  return lines;
+  const first = note ? [note] : [];
+  if (status === "building") return [note ?? "Grades need 7 days of hourly funding history; FundFlow is still collecting it.", ...lines];
+  if (grade === "A") return [...first, "Passes all four checks."];
+  return [...first, ...lines];
 }
 
 /** Risk grade tag with the reasons in a tooltip (and for screen readers). */

@@ -1,0 +1,14 @@
+{
+ "result": [
+  {
+   "instrument": "BTC_USDT_Perp",
+   "kind": "PERPETUAL",
+   "funding_interval_hours": 8
+  },
+  {
+   "instrument": "ASTER_USDT_Perp",
+   "kind": "PERPETUAL",
+   "funding_interval_hours": 4
+  }
+ ]
+}

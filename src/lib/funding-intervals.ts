@@ -1,39 +1,23 @@
 // Funding interval per market, stored in Turso (table funding_intervals).
-// Phoenix sets it per market; the hourly cron reads it from Phoenix's market
-// list. Pacifica and BULK use one interval per venue. See src/lib/venues.ts.
+// Venues with one interval say so in src/lib/venues.ts; for the rest the
+// hourly cron reads every market's interval (and, where set per market, its
+// taker fee) from the venue's API (src/lib/venue-intervals.ts).
 import type { Client } from "@libsql/client";
-import { z } from "zod";
 
 import type { PerpTicker } from "@/lib/coingecko";
-import { historyKey, venueById } from "@/lib/venues";
+import type { MarketInterval, MarketIntervals } from "@/lib/venue-intervals";
+import { historyKey, venueById, type Venue } from "@/lib/venues";
 
-export const PHOENIX_MARKETS_URL = "https://perp-api.phoenix.trade/exchange/markets";
-const HOUR = 3600;
+/** Venues and CoinGecko differ in case (kBONK vs KBONK, BTC_USDT_Perp vs BTC_USDT_PERP), so intervals match on upper case. */
+export const intervalKey = (venueId: string, symbol: string) => historyKey(venueId, symbol.toUpperCase());
 
-/** CoinGecko upper-cases Phoenix symbols (Phoenix kBONK is CoinGecko KBONK), so intervals match on upper case. */
-const intervalKey = (venueId: string, symbol: string) => historyKey(venueId, symbol.toUpperCase());
+/** Stored intervals by intervalKey, and the venues they were read for. */
+export type StoredIntervals = { markets: Record<string, MarketInterval>; venues: ReadonlySet<string> };
 
-/** A CoinGecko ticker with the hours its funding rate covers. */
-export type IntervalTicker = PerpTicker & { fundingIntervalHours: number };
+export const NO_INTERVALS: StoredIntervals = { markets: {}, venues: new Set() };
 
-const phoenixMarketsSchema = z.array(z.object({ symbol: z.string(), fundingIntervalSeconds: z.number() }));
-
-/** Phoenix's market list → funding interval in hours per symbol; markets without a positive interval are left out. */
-export function parsePhoenixFundingIntervals(json: unknown): Record<string, number> {
-  const intervals: Record<string, number> = {};
-  for (const m of phoenixMarketsSchema.parse(json)) {
-    if (Number.isFinite(m.fundingIntervalSeconds) && m.fundingIntervalSeconds > 0) {
-      intervals[m.symbol] = m.fundingIntervalSeconds / HOUR;
-    }
-  }
-  return intervals;
-}
-
-export async function fetchPhoenixFundingIntervals(): Promise<Record<string, number>> {
-  const res = await fetch(PHOENIX_MARKETS_URL, { signal: AbortSignal.timeout(10_000) });
-  if (!res.ok) throw new Error(`Phoenix markets returned ${res.status}`);
-  return parsePhoenixFundingIntervals(await res.json());
-}
+/** A CoinGecko ticker with the hours its funding rate covers and the taker fee its market charges. */
+export type IntervalTicker = PerpTicker & { fundingIntervalHours: number; takerFeeBps: number };
 
 export async function migrateFundingIntervals(db: Client): Promise<void> {
   await db.execute(`CREATE TABLE IF NOT EXISTS funding_intervals (
@@ -43,47 +27,66 @@ export async function migrateFundingIntervals(db: Client): Promise<void> {
     checked_at INTEGER NOT NULL,
     PRIMARY KEY (venue_id, symbol)
   )`);
+  const columns = await db.execute("PRAGMA table_info(funding_intervals)");
+  if (!columns.rows.some((c) => c.name === "taker_fee_bps")) {
+    await db.execute("ALTER TABLE funding_intervals ADD COLUMN taker_fee_bps REAL");
+  }
 }
 
-/** Stores one venue's intervals by symbol; `checkedAt` in unix seconds. */
-export async function saveFundingIntervals(
-  db: Client,
-  venueId: string,
-  intervals: Record<string, number>,
-  checkedAt: number
-): Promise<void> {
-  await db.batch(
-    Object.entries(intervals).map(([symbol, hours]) => ({
-      sql: "INSERT OR REPLACE INTO funding_intervals (venue_id, symbol, interval_hours, checked_at) VALUES (?, ?, ?, ?)",
-      args: [venueId, symbol, hours, checkedAt],
-    })),
-    "write"
-  );
+/** Replaces one venue's intervals (markets it no longer lists disappear); `checkedAt` in unix seconds. */
+export async function saveFundingIntervals(db: Client, venueId: string, intervals: MarketIntervals, checkedAt: number): Promise<void> {
+  const rows = Object.entries(intervals);
+  for (let i = 0; i === 0 || i < rows.length; i += 400) {
+    await db.batch(
+      [
+        ...(i === 0 ? [{ sql: "DELETE FROM funding_intervals WHERE venue_id = ?", args: [venueId] }] : []),
+        ...rows.slice(i, i + 400).map(([symbol, m]) => ({
+          sql: "INSERT OR REPLACE INTO funding_intervals (venue_id, symbol, interval_hours, checked_at, taker_fee_bps) VALUES (?, ?, ?, ?, ?)",
+          args: [venueId, symbol, m.hours, checkedAt, m.takerFeeBps ?? null],
+        })),
+      ],
+      "write"
+    );
+    if (rows.length === 0) break;
+  }
 }
 
-/** Stored intervals in hours, keyed by venue and upper-case symbol. */
-export async function loadFundingIntervals(db: Client): Promise<Record<string, number>> {
-  const rows = await db.execute("SELECT venue_id, symbol, interval_hours FROM funding_intervals");
-  const intervals: Record<string, number> = {};
-  for (const r of rows.rows) intervals[intervalKey(String(r.venue_id), String(r.symbol))] = Number(r.interval_hours);
-  return intervals;
+export async function loadFundingIntervals(db: Client): Promise<StoredIntervals> {
+  const rows = await db.execute("SELECT venue_id, symbol, interval_hours, taker_fee_bps FROM funding_intervals");
+  const markets: Record<string, MarketInterval> = {};
+  const venues = new Set<string>();
+  for (const r of rows.rows) {
+    const fee = r.taker_fee_bps === null ? undefined : Number(r.taker_fee_bps);
+    markets[intervalKey(String(r.venue_id), String(r.symbol))] = { hours: Number(r.interval_hours), ...(fee === undefined ? {} : { takerFeeBps: fee }) };
+    venues.add(String(r.venue_id));
+  }
+  return { markets, venues };
 }
 
 /**
- * Tickers on FundFlow's venues with their funding interval: the venue's own,
- * or the stored per-market one (Phoenix). A market whose interval isn't
- * stored yet is left out rather than assumed hourly.
+ * A market's verified interval and taker fee: the venue's own interval, or the
+ * stored per-market one (with the venue's default for markets its list leaves
+ * out, once the list has been read). Null when unverified: such markets are
+ * never ranked.
  */
-export function withFundingIntervals(
-  tickers: readonly PerpTicker[],
-  stored: Record<string, number>
-): IntervalTicker[] {
+export function intervalFor(venue: Venue, symbol: string, stored: StoredIntervals): { hours: number; takerFeeBps: number } | null {
+  if (venue.feeUnverified?.(symbol)) return null;
+  const spec = venue.interval;
+  if (spec.kind === "unverified") return null;
+  if (spec.kind === "fixed") return { hours: spec.hours, takerFeeBps: venue.takerFeeBps };
+  const market = stored.markets[intervalKey(venue.id, venue.intervalSymbol?.(symbol) ?? symbol)];
+  if (market) return { hours: market.hours, takerFeeBps: market.takerFeeBps ?? venue.takerFeeBps };
+  if (spec.defaultHours !== undefined && stored.venues.has(venue.id)) return { hours: spec.defaultHours, takerFeeBps: venue.takerFeeBps };
+  return null;
+}
+
+/** Tickers on FundFlow's venues with a verified interval; the rest are left out rather than assumed. */
+export function withFundingIntervals(tickers: readonly PerpTicker[], stored: StoredIntervals): IntervalTicker[] {
   const out: IntervalTicker[] = [];
   for (const t of tickers) {
     const venue = venueById(t.venueId);
-    if (!venue) continue;
-    const hours = venue.fundingIntervalHours ?? stored[intervalKey(t.venueId, t.symbol)];
-    if (hours !== undefined) out.push({ ...t, fundingIntervalHours: hours });
+    const interval = venue && intervalFor(venue, t.symbol, stored);
+    if (interval) out.push({ ...t, fundingIntervalHours: interval.hours, takerFeeBps: interval.takerFeeBps });
   }
   return out;
 }

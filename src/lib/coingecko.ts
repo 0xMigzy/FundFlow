@@ -3,10 +3,12 @@ import "server-only";
 import { cacheLife } from "next/cache";
 import { z } from "zod";
 
-import { SOLANA_VENUE_IDS } from "@/lib/venues";
+import { SOLANA_VENUE_IDS, VENUE_IDS } from "@/lib/venues";
 
 const DEFAULT_BASE_URL = "https://pro-api.coingecko.com/api/v3";
 const PAGE_SIZE = 250;
+/** CoinGecko lists about 1,300 perps on the busiest venue; 12 pages is plenty per venue group. */
+const MAX_PAGES = 20;
 
 function client() {
   const baseUrl = process.env.COINGECKO_BASE_URL || DEFAULT_BASE_URL;
@@ -46,7 +48,8 @@ const tickerSchema = z.object({
   funding_rate: z.number().nullable(),
   open_interest: z.number().nullable(),
   volume_24h: z.number().nullable(),
-  last_traded_at: z.number(),
+  // Null for some venues (Backpack); FundFlow doesn't gate on it.
+  last_traded_at: z.number().nullable().optional(),
 });
 
 export type PerpTicker = {
@@ -65,14 +68,14 @@ export type PerpTicker = {
   priceUsd: number | null;
 };
 
-/** Every perpetual on the Solana venues, straight from CoinGecko (no cache). */
-export async function fetchSolanaPerpTickers(): Promise<PerpTicker[]> {
+/** Every perpetual with a funding rate on these venues, straight from CoinGecko (no cache). */
+async function fetchPerpTickers(exchangeIds: readonly string[]): Promise<PerpTicker[]> {
   const tickers: PerpTicker[] = [];
-  for (let page = 1; page <= 10; page++) {
+  for (let page = 1; page <= MAX_PAGES; page++) {
     const rows = await get(
       "/derivatives",
       {
-        exchange_ids: SOLANA_VENUE_IDS.join(","),
+        exchange_ids: exchangeIds.join(","),
         contract_type: "perpetual",
         per_page: String(PAGE_SIZE),
         page: String(page),
@@ -99,6 +102,28 @@ export async function fetchSolanaPerpTickers(): Promise<PerpTicker[]> {
   return tickers;
 }
 
+/** Every perpetual on the Solana venues, straight from CoinGecko (no cache). */
+export function fetchSolanaPerpTickers(): Promise<PerpTicker[]> {
+  return fetchPerpTickers(SOLANA_VENUE_IDS);
+}
+
+/** Venues per /derivatives request when reading every other venue: 13,000 tickers at 250 a page. */
+const VENUES_PER_GROUP = 5;
+
+/**
+ * Perpetuals on the 30 non-Solana venues, refreshed every 10 minutes: about 52
+ * pages of 250, read in parallel groups. The hourly cron reuses this cache.
+ */
+export async function getOtherPerpTickers(): Promise<{ tickers: PerpTicker[]; fetchedAt: number }> {
+  "use cache";
+  cacheLife({ stale: 300, revalidate: 600, expire: 3600 });
+  const ids = VENUE_IDS.filter((id) => !SOLANA_VENUE_IDS.includes(id));
+  const groups: string[][] = [];
+  for (let i = 0; i < ids.length; i += VENUES_PER_GROUP) groups.push(ids.slice(i, i + VENUES_PER_GROUP));
+  const pages = await Promise.all(groups.map((g) => fetchPerpTickers(g)));
+  return { tickers: pages.flat(), fetchedAt: Date.now() };
+}
+
 /** Solana perp tickers, refreshed every 2 minutes. */
 export async function getSolanaPerpTickers(): Promise<{ tickers: PerpTicker[]; fetchedAt: number }> {
   "use cache";
@@ -108,12 +133,17 @@ export async function getSolanaPerpTickers(): Promise<{ tickers: PerpTicker[]; f
 
 const exchangeSchema = z.object({ id: z.string(), name: z.string(), image: z.string().nullable() });
 
-/** Logo URL per derivatives exchange id. */
+/** Logo URL per derivatives exchange id, for FundFlow's venues (/derivatives/exchanges, every page). */
 export async function getExchangeLogos(): Promise<Record<string, string>> {
   "use cache";
   cacheLife("days");
-  const rows = await get("/derivatives/exchanges", { per_page: String(PAGE_SIZE) }, z.array(exchangeSchema));
-  return Object.fromEntries(rows.filter((r) => r.image).map((r) => [r.id, r.image as string]));
+  const logos: Record<string, string> = {};
+  for (let page = 1; page <= MAX_PAGES; page++) {
+    const rows = await get("/derivatives/exchanges", { per_page: String(PAGE_SIZE), page: String(page) }, z.array(exchangeSchema));
+    for (const r of rows) if (r.image && VENUE_IDS.some((id) => id === r.id)) logos[r.id] = r.image;
+    if (rows.length < PAGE_SIZE) break;
+  }
+  return logos;
 }
 
 // ---------------------------------------------------------------------------

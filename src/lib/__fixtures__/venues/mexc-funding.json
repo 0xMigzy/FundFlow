@@ -1,0 +1,54 @@
+{
+ "success": true,
+ "code": 0,
+ "data": [
+  {
+   "symbol": "BTC_USDT",
+   "fundingRate": -0.000028,
+   "maxFundingRate": 0.0018,
+   "minFundingRate": -0.0018,
+   "collectCycle": 8,
+   "nextSettleTime": 1796860800000,
+   "timestamp": 1796834729261,
+   "idxPrice": 50745.6,
+   "fairPrice": 50725.1,
+   "fundingType": 0
+  },
+  {
+   "symbol": "XAU_USDT",
+   "fundingRate": 0.000076,
+   "maxFundingRate": 0.03,
+   "minFundingRate": -0.03,
+   "collectCycle": 4,
+   "nextSettleTime": 1796846400000,
+   "timestamp": 1796834729261,
+   "idxPrice": 3789.5,
+   "fairPrice": 3792.03,
+   "fundingType": 0
+  },
+  {
+   "symbol": "EDEN_USDT",
+   "fundingRate": 0.000007,
+   "maxFundingRate": 0.03,
+   "minFundingRate": -0.03,
+   "collectCycle": 4,
+   "nextSettleTime": 1796846400000,
+   "timestamp": 1796834729261,
+   "idxPrice": 0.10776,
+   "fairPrice": 0.10776,
+   "fundingType": 0
+  },
+  {
+   "symbol": "ETH_USDT",
+   "fundingRate": 0.000038,
+   "maxFundingRate": 0.0018,
+   "minFundingRate": -0.0018,
+   "collectCycle": 8,
+   "nextSettleTime": 1796860800000,
+   "timestamp": 1796834729261,
+   "idxPrice": 1512.68,
+   "fairPrice": 1512.05,
+   "fundingType": 0
+  }
+ ]
+}

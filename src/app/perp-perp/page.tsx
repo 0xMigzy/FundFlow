@@ -4,9 +4,9 @@ import { connection } from "next/server";
 
 import { PAIR_COPY } from "@/components/scanner/copy";
 import { PairScanner } from "@/components/scanner/pair-scanner";
-import { ScannerLoading, ScannerUnavailable, venueOptions } from "@/components/scanner/scanner-fallback";
-import { getMarketData, type MarketData } from "@/lib/market-data";
-import { toPairMarket } from "@/lib/scanner-model";
+import { ScannerLoading, ScannerUnavailable } from "@/components/scanner/scanner-fallback";
+import { getPairData } from "@/lib/market-data";
+import type { PairData } from "@/lib/pair-data";
 
 export const metadata: Metadata = { title: "Perp + perp" };
 
@@ -26,9 +26,9 @@ export default function PerpPerpPage() {
 
 async function PerpPerpResults() {
   await connection();
-  let data: MarketData;
+  let data: PairData;
   try {
-    data = await getMarketData();
+    data = await getPairData();
   } catch (error) {
     console.error("Perp + perp data unavailable:", error);
     return (
@@ -37,5 +37,5 @@ async function PerpPerpResults() {
       </section>
     );
   }
-  return <PairScanner markets={data.markets.map(toPairMarket)} venues={venueOptions(data.logos)} fetchedAt={data.fetchedAt} />;
+  return <PairScanner data={data} />;
 }

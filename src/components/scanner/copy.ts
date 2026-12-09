@@ -15,6 +15,6 @@ export const PAIR_COPY: ScannerCopy = {
   title: "Perp + perp funding scanner",
   tight: true,
   text:
-    "The same coin can pay different funding on Phoenix, Pacifica and BULK. Short it where the pay is high and long it where it is low. " +
+    "The same coin can pay different funding on two venues. Short it where the pay is high and long it where it is low, with one leg always on a Solana venue. " +
     "You place both trades yourself; FundFlow only finds them.",
 };

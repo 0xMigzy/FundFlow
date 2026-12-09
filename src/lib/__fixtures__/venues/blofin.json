@@ -1,0 +1,42 @@
+{
+ "code": "0",
+ "msg": "success",
+ "data": [
+  {
+   "instId": "BTC-USDC",
+   "fundingRate": "-0.000034628999999999997",
+   "fundingTime": "1796860800000",
+   "fundingInterval": "8",
+   "fundingIntervalUnit": "hour",
+   "fundingRateCap": "0.005",
+   "fundingRateFloor": "-0.005"
+  },
+  {
+   "instId": "ZBT-USDT",
+   "fundingRate": "0.000027426385872602474",
+   "fundingTime": "1796846400000",
+   "fundingInterval": "4",
+   "fundingIntervalUnit": "hour",
+   "fundingRateCap": "0.03",
+   "fundingRateFloor": "-0.03"
+  },
+  {
+   "instId": "SUPER-USDT",
+   "fundingRate": "0.000021840959736646815",
+   "fundingTime": "1796846400000",
+   "fundingInterval": "4",
+   "fundingIntervalUnit": "hour",
+   "fundingRateCap": "0.05",
+   "fundingRateFloor": "-0.05"
+  },
+  {
+   "instId": "OPG-USDT",
+   "fundingRate": "0.00004304973030743322",
+   "fundingTime": "1796846400000",
+   "fundingInterval": "4",
+   "fundingIntervalUnit": "hour",
+   "fundingRateCap": "0.03",
+   "fundingRateFloor": "-0.03"
+  }
+ ]
+}

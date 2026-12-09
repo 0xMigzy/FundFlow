@@ -59,6 +59,20 @@ export function parseBulkRates(json: unknown): HistoryPoint[] {
   }));
 }
 
+const backpackSchema = z.array(z.object({ fundingRate: z.string(), intervalEndTimestamp: z.string() }));
+
+/**
+ * Backpack: fraction per hour, newest first; timestamps are UTC without a "Z".
+ * The first row is the hour still in progress, so rows ending after `nowSeconds` are dropped.
+ */
+export function parseBackpackRates(json: unknown, nowSeconds: number): HistoryPoint[] {
+  return backpackSchema
+    .parse(json)
+    .map((r) => ({ end: Date.parse(r.intervalEndTimestamp.endsWith("Z") ? r.intervalEndTimestamp : `${r.intervalEndTimestamp}Z`) / 1000, rate: Number(r.fundingRate) }))
+    .filter((r) => Number.isFinite(r.end) && r.end <= nowSeconds)
+    .map((r) => ({ hour: toHour(r.end), ratePerHour: r.rate }));
+}
+
 /** A venue answered with an error status; `retryAfterSeconds` from its Retry-After header. */
 export class HistoryHttpError extends Error {
   constructor(
@@ -105,6 +119,13 @@ export async function fetchVenueHistory(
           `https://portfolio-api.bulk.trade/v1/markets/${encodeURIComponent(symbol)}/funding-rates?from=${new Date(sinceHour * 1000).toISOString()}&limit=1000`
         )
       );
+    case "backpack-futures":
+      return parseBackpackRates(
+        await get(`https://api.backpack.exchange/api/v1/fundingRates?symbol=${encodeURIComponent(symbol)}&limit=${Math.min(1000, hoursWanted + 1)}`),
+        Date.now() / 1000
+      );
+    default:
+      throw new Error(`${venueId} has no funding history API in FundFlow`);
   }
 }
 
@@ -158,8 +179,18 @@ export async function latestHours(db: Client): Promise<Record<string, number>> {
   return Object.fromEntries(rows.rows.map((r) => [historyKey(String(r.venue_id), String(r.symbol)), Number(r.hour)]));
 }
 
-/** Every stored market's last 7 days (see weekFrom), keyed by historyKey; null while still building. */
-export async function loadWeeks(db: Client, currentHour: number): Promise<Record<string, number[] | null>> {
+/** The 168 hours ending at `currentHour`, oldest first; hours without a point are null. */
+export function weekSlots(points: readonly HistoryPoint[], currentHour: number): (number | null)[] {
+  const start = currentHour - (HISTORY_HOURS - 1) * HOUR;
+  const slots: (number | null)[] = Array(HISTORY_HOURS).fill(null);
+  for (const p of points) {
+    const i = (p.hour - start) / HOUR;
+    if (Number.isInteger(i) && i >= 0 && i < HISTORY_HOURS) slots[i] = p.ratePerHour;
+  }
+  return slots;
+}
+
+async function loadPoints(db: Client, currentHour: number): Promise<Map<string, HistoryPoint[]>> {
   const rows = await db.execute({
     sql: "SELECT venue_id, symbol, hour, rate_per_hour FROM funding_history WHERE hour > ? ORDER BY hour",
     args: [currentHour - HISTORY_HOURS * HOUR],
@@ -171,5 +202,17 @@ export async function loadWeeks(db: Client, currentHour: number): Promise<Record
     list.push({ hour: Number(r.hour), ratePerHour: Number(r.rate_per_hour) });
     points.set(key, list);
   }
+  return points;
+}
+
+/** Every stored Solana market's last 168 hours, hour by hour (see weekSlots), keyed by historyKey; for pair grades. */
+export async function loadHistorySlots(db: Client, currentHour: number): Promise<Record<string, (number | null)[]>> {
+  const points = await loadPoints(db, currentHour);
+  return Object.fromEntries([...points].map(([key, list]) => [key, weekSlots(list, currentHour)]));
+}
+
+/** Every stored market's last 7 days (see weekFrom), keyed by historyKey; null while still building. */
+export async function loadWeeks(db: Client, currentHour: number): Promise<Record<string, number[] | null>> {
+  const points = await loadPoints(db, currentHour);
   return Object.fromEntries([...points].map(([key, list]) => [key, weekFrom(list, currentHour)]));
 }

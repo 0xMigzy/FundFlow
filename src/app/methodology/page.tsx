@@ -1,5 +1,7 @@
 import type { Metadata } from "next";
+import { Suspense } from "react";
 
+import { VenueTable, VenueTableWithLogos } from "@/components/methodology/venue-table";
 import { PageHeading } from "@/components/page-heading";
 import {
   BREAK_EVEN_MAX_DAYS,
@@ -7,6 +9,8 @@ import {
   LIQUIDITY_MAX_SPREAD_PERCENT,
   LIQUIDITY_MIN_OPEN_INTEREST_USD,
   LIQUIDITY_MIN_VOLUME_24H_USD,
+  PAIR_A_MIN_HOURS,
+  PAIR_MIN_GRADE_HOURS,
   STEADY_HISTORY_HOURS,
   STEADY_MAX_APR_STDDEV,
   STEADY_MIN_POSITIVE_SHARE,
@@ -27,13 +31,15 @@ import {
   fundingOverDaysUsd,
   hourlyRateFromPercent,
   netApr,
+  pairFeesBps,
   priceDifference,
   spreadApr,
   spreadPerDayUsd,
 } from "@/lib/math";
 import { SPOT_PRICE_MAX_DEVIATION } from "@/lib/scanner-model";
 import { SPOT_QUOTE_MAX_AGE_SECONDS } from "@/lib/spot-quotes";
-import { HOLD_DAYS, PERP_PERP_SIZE_USD, SOLANA_VENUES, SPOT_PERP_SIZE_USD } from "@/lib/venues";
+import { COINGECKO_ROUNDING_PERCENT } from "@/lib/pair-data";
+import { HOLD_DAYS, PERP_PERP_SIZE_USD, SOLANA_VENUES, SPOT_PERP_SIZE_USD, VENUES } from "@/lib/venues";
 
 export const metadata: Metadata = { title: "Data & methodology" };
 
@@ -68,7 +74,7 @@ function workedExamples() {
       term: "Hourly rate",
       formula: "rate per funding interval ÷ hours in the interval",
       plain:
-        "CoinGecko gives each market's rate per its own funding interval. Phoenix sets the interval market by market, so FundFlow reads it from Phoenix every hour and leaves a market out until it's known. Pacifica and BULK settle hourly.",
+        "Each venue quotes funding per its own funding interval: 1, 4 or 8 hours, sometimes different for each market. FundFlow turns every rate into an hourly rate with that market's own interval before comparing two venues. Where a venue sets the interval per market, FundFlow reads it from the venue every hour and leaves a market out until it's known.",
       example: `${formatPercent(perInterval / 100, { decimals: 4 })} per ${formatInteger(intervalHours)}h ÷ ${formatInteger(intervalHours)} = ${formatPercent(
         hourlyRateFromPercent(perInterval, intervalHours),
         { decimals: 4 }
@@ -114,6 +120,23 @@ function workedExamples() {
       example: `${formatPercent(shortApr)} − ${formatPercent(longApr)} = ${formatPercent(spread)} a year`,
     },
     {
+      term: "Net APR (Perp + perp)",
+      formula: `(${hold} days of spread − both legs' taker fees to open and close) ÷ size × 365 ÷ ${hold}`,
+      plain: `What a pair keeps over a ${hold}-day hold on the size per side, after each venue's taker fee on the way in and out.`,
+      example: `fees 2 × (3.5 + 5) = ${formatInteger(pairFeesBps(3.5, 5))} bps of ${formatUsd(PERP_PERP_SIZE_USD)} = ${formatUsd(
+        bpsOfUsd(PERP_PERP_SIZE_USD, pairFeesBps(3.5, 5))
+      )}; (${formatUsd(spreadPerDayUsd(PERP_PERP_SIZE_USD, spread) * HOLD_DAYS)} − ${formatUsd(bpsOfUsd(PERP_PERP_SIZE_USD, pairFeesBps(3.5, 5)))}) ÷ ${formatUsd(
+        PERP_PERP_SIZE_USD
+      )} × 365 ÷ ${hold} ≈ ${formatPercent(
+        netApr({
+          amountUsd: PERP_PERP_SIZE_USD,
+          hourlyRate: spread / (24 * 365),
+          feesUsd: bpsOfUsd(PERP_PERP_SIZE_USD, pairFeesBps(3.5, 5)),
+          holdDays: HOLD_DAYS,
+        })
+      )}`,
+    },
+    {
       term: "Spread per day",
       formula: "size × spread APR ÷ 365",
       plain: "What the spread pays each day on each side.",
@@ -133,15 +156,28 @@ function workedExamples() {
   ];
 }
 
-const venueCount = formatInteger(SOLANA_VENUES.length);
+const venueCount = formatInteger(VENUES.length);
+const solanaVenueNames = SOLANA_VENUES.map((v) => v.name).join(", ").replace(/, ([^,]+)$/, " and $1");
 /** One-click hedges are on once FundFlow's Phoenix lookup table is configured. */
 const ONE_CLICK = Boolean(process.env.NEXT_PUBLIC_PHOENIX_LUT);
 const SOURCES = [
   {
     name: "CoinGecko API",
     endpoint: "/derivatives",
-    use: `Funding rates, prices, open interest, 24h volume and spread for every perp on the ${venueCount} Solana venues`,
+    use: `Funding rates, prices, open interest, 24h volume and spread for every perp on the ${venueCount} venues`,
+    refresh: "Every 2 minutes (Solana venues), 10 minutes (others)",
+  },
+  {
+    name: "Solana venues' APIs",
+    endpoint: "Phoenix · Pacifica · BULK · Backpack",
+    use: "The current funding rate of every market on the Solana venues, at the venue's full precision",
     refresh: "Every 2 minutes",
+  },
+  {
+    name: "Venue APIs",
+    endpoint: "Funding interval lists (18 venues)",
+    use: "Each market's funding interval where a venue sets it per market, and MEXC's and Phoenix's per-market taker fees",
+    refresh: "Hourly",
   },
   {
     name: "CoinGecko API",
@@ -203,7 +239,7 @@ const SOURCES = [
     : []),
   {
     name: "Venue APIs",
-    endpoint: "Phoenix · Pacifica · BULK",
+    endpoint: "Phoenix · Pacifica · BULK · Backpack",
     use: `Hourly funding for the last ${formatInteger(HISTORY_HOURS / 24)} days, for risk grades`,
     refresh: "Hourly",
   },
@@ -222,7 +258,7 @@ const SOURCES = [
   {
     name: "FundFlow snapshots",
     endpoint: "CoinGecko /derivatives, stored hourly",
-    use: "24-hour funding changes and the Funding flipped flag",
+    use: "24-hour funding changes and the Funding flipped flag; for every other venue's market that can pair with a Solana venue, the hourly rates Perp + perp grades come from",
     refresh: "Hourly",
   },
 ];
@@ -278,13 +314,13 @@ export default function MethodologyPage() {
             </p>
           </div>
           <div className="flex flex-col gap-1.5 rounded-[10px] border px-4 py-3.5">
-            <h3 className="font-semibold">Perp + perp: Phoenix, Pacifica and BULK</h3>
+            <h3 className="font-semibold">Perp + perp: {venueCount} venues, one leg on Solana</h3>
             <p className="text-sm text-muted-foreground">
-              Short a coin on the venue paying the most funding and long it on the one paying the least, always on two
-              different venues. Each coin gets one pair: the widest spread between markets with at least{" "}
-              {formatCompactUsd(LIQUIDITY_MIN_OPEN_INTEREST_USD)} open interest and{" "}
-              {formatCompactUsd(LIQUIDITY_MIN_VOLUME_24H_USD)} of 24h volume, or else its widest pair, flagged Thin book.
-              Pairs between deep books come first, then by spread APR.
+              Short a coin where funding pays the most and long it where it pays the least, on two different venues, one of
+              them a Solana venue ({solanaVenueNames}). Each coin gets one pair: the highest net APR after both
+              venues&apos; taker fees between markets with at least {formatCompactUsd(LIQUIDITY_MIN_OPEN_INTEREST_USD)} open
+              interest and {formatCompactUsd(LIQUIDITY_MIN_VOLUME_24H_USD)} of 24h volume, or else its best pair, flagged
+              Thin book. Pick the venues to pair with the Venues filter.
             </p>
           </div>
         </div>
@@ -295,8 +331,10 @@ export default function MethodologyPage() {
           Supported markets and token eligibility
         </h2>
         <p className={LEAD}>
-          Perp + perp covers every perpetual CoinGecko reports on Phoenix, Pacifica and BULK, crypto and TradFi. Spot +
-          perp shows a Phoenix market only when all of these hold:
+          Perp + perp covers every perpetual CoinGecko reports on the {venueCount} venues below, crypto and TradFi, for coins a
+          Solana venue also lists (a pair always has a Solana leg). Stocks are matched across venues by CoinGecko&apos;s asset
+          id, or by their base symbol where a venue writes it differently (AAPL.US is AAPL). Spot + perp shows a Phoenix market
+          only when all of these hold:
         </p>
         <ul className="mb-4 flex list-disc flex-col gap-1.5 pl-5">
           <li>Shorts are being paid: the market&apos;s funding rate is positive.</li>
@@ -315,6 +353,40 @@ export default function MethodologyPage() {
           </li>
         </ul>
         <p className="text-sm text-muted-foreground">Markets that fail a check are left out, not estimated.</p>
+      </section>
+
+      <section aria-labelledby="method-venues" className={CARD}>
+        <h2 id="method-venues" className={H2}>
+          Venues
+        </h2>
+        <p className={LEAD}>
+          Each venue&apos;s funding interval and base taker fee (no volume or token discount), checked against the venue&apos;s own
+          docs or API.
+        </p>
+        <ul className="mb-4 flex list-disc flex-col gap-1.5 pl-5 text-sm">
+          <li>
+            <b className="font-semibold">Pair rule.</b> Every pair has at least one leg on a Solana venue; the other leg can be
+            on any venue, another Solana venue included. Pairs without a Solana leg are never shown.
+          </li>
+          <li>
+            <b className="font-semibold">Ranking.</b> Each coin shows its best pair among the venues you tick. Pairs between deep
+            books with precise rates come first, then by net APR after both venues&apos; taker fees; thin books next; low-precision
+            pairs last.
+          </li>
+          <li>
+            <b className="font-semibold">Precision.</b> The Solana venues&apos; rates come from their own APIs. For other venues,
+            hourly markets whose CoinGecko rates are all rounded to {formatPercent(COINGECKO_ROUNDING_PERCENT / 100, { decimals: 4 })}{" "}
+            (±{formatPercent((COINGECKO_ROUNDING_PERCENT / 100 / 2) * 24 * 365, { decimals: 2 })} APR) are tagged Low precision
+            (CoinGecko rounding) and never ranked at the top.
+          </li>
+          <li>
+            <b className="font-semibold">Not ranked.</b> A market whose funding interval or taker fee FundFlow can&apos;t verify is
+            left out of pairs (Not ranked: interval unverified), never assumed.
+          </li>
+        </ul>
+        <Suspense fallback={<VenueTable logos={{}} />}>
+          <VenueTableWithLogos />
+        </Suspense>
       </section>
 
       <section aria-labelledby="method-sources" className={CARD}>
@@ -405,8 +477,15 @@ export default function MethodologyPage() {
         <p className="text-sm text-muted-foreground">
           <b className="font-semibold text-foreground">Building history.</b> A market needs at least{" "}
           {formatInteger(HISTORY_MIN_HOURS)} of the last {formatInteger(HISTORY_HOURS)} hourly rates before it gets a
-          grade; nothing is filled in or estimated. Phoenix, Pacifica and BULK publish their funding history, and
-          FundFlow tops it up every hour.
+          grade; nothing is filled in or estimated. The Solana venues publish their funding history, and FundFlow tops
+          it up every hour.
+        </p>
+        <p className="mt-2 text-sm text-muted-foreground">
+          <b className="font-semibold text-foreground">Perp + perp pairs.</b> The steady-funding check looks at the spread, hour
+          by hour where both legs have a rate: Solana legs from the venue&apos;s own history, other legs from FundFlow&apos;s hourly
+          snapshots. Liquidity is checked on both legs. A pair gets a grade after {formatInteger(PAIR_MIN_GRADE_HOURS)} hours of
+          history, shows &ldquo;Grade from N days of data&rdquo; until it has {formatInteger(STEADY_HISTORY_HOURS / 24)} days, and
+          never gets an A on under {formatInteger(PAIR_A_MIN_HOURS / 24)} days.
         </p>
       </section>
 
@@ -443,8 +522,9 @@ export default function MethodologyPage() {
             </li>
           )}
           <li>
-            <b className="font-semibold text-foreground">Open the trade on the venue.</b> Trade ↗ opens the market on
-            Phoenix, Pacifica or BULK in a new tab, where you place the order with your own wallet.
+            <b className="font-semibold text-foreground">Open the trade on the venue.</b> Trade ↗ opens the market on the
+            venue in a new tab, where you place the order with your own account or wallet (Orderly has no trading page of its
+            own; its link opens Orderly&apos;s market dashboard).
             {ONE_CLICK ? " Perp + perp is always two trades you place yourself." : " For Spot + perp you buy the spot leg on Jupiter yourself."}
           </li>
           <li>

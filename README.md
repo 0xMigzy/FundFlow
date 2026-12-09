@@ -9,7 +9,7 @@ Find Solana funding-rate hedges, then open and close them in one wallet signatur
 Perpetual futures pay funding every hour. When a perp trades above spot, shorts get paid. A hedge holds a short and an equal long, so price moves cancel out and the funding is what's left. FundFlow finds these hedges across Solana and shows what they earn after fees.
 
 - **Spot + perp (Phoenix + Jupiter).** Buy a coin's Solana token on Jupiter and short the same dollar amount on Phoenix. Markets are ranked by net APR after fees over a 7-day hold, with a risk grade. The Hedge button builds one transaction that does three things: swaps USDC for the token on Jupiter, deposits margin on Phoenix and opens the short. It lands whole or not at all. **Portfolio** shows each open hedge: funding earned, fees, net PnL, net delta, margin health and when fees are paid back. Close hedge unwinds both legs in one transaction too. History lists opens, closes and funding payments with Solscan links.
-- **Perp + perp scanner (Phoenix, Pacifica, BULK).** For each coin listed on more than one venue, the pair to short where funding is highest and long where it is lowest, with the spread APR, the price difference between the two perps and a risk grade. This screen only shows opportunities; you place the trades on the venues.
+- **Perp + perp scanner (34 venues, one leg always on Solana).** The four Solana venues (Phoenix, Pacifica, BULK, Backpack) are paired with each other and with 15 CEXs and 15 perp DEXs. For each coin, the screen shows the best pair: short where funding is highest, long where it is lowest. It lists the spread and net APR after both venues' taker fees, the price difference between the two perps, and a risk grade. A venue picker (Solana, CEX, Perp DEX) chooses which venues to pair. This screen only shows opportunities; you place the trades on the venues.
 - **Discover.** The day's biggest funding moves and the venues covered.
 - **Data & methodology** (`/methodology`). Every source, formula and threshold, with worked examples.
 
@@ -32,9 +32,9 @@ All market data is fetched on the server with the CoinGecko Pro API (`src/lib/co
 
 | Endpoint | Used for | Screens |
 |---|---|---|
-| `/derivatives` | Funding rate, price, open interest, 24h volume and bid-ask spread of every perp on Phoenix, Pacifica and BULK (refreshed every 2 minutes) | Discover, Spot + perp, Perp + perp, Portfolio (next funding payment), header (venue count, data age) |
-| `/derivatives` (stored hourly by the cron) | 24-hour funding changes and the "Funding flipped" flag | Discover, Spot + perp, Perp + perp |
-| `/derivatives/exchanges` | Venue names and logos | Discover, Spot + perp, Perp + perp |
+| `/derivatives` | Funding rate, price, open interest, 24h volume and bid-ask spread of every perp on the 34 venues (Solana venues every 2 minutes, the others every 10) | Discover, Spot + perp, Perp + perp, Portfolio (next funding payment), header (venue count, data age) |
+| `/derivatives` (stored hourly by the cron) | 24-hour funding changes and the "Funding flipped" flag; the other venues' hourly rates that Perp + perp grades come from | Discover, Spot + perp, Perp + perp |
+| `/derivatives/exchanges` | Venue logos (every page) | Discover, Spot + perp, Perp + perp, venue picker, Data & methodology |
 | `/coins/markets` | Coin names, logos and categories (Meme, DeFi, AI…) | Discover, Spot + perp, Perp + perp, footer (Solana logo) |
 | `/rwas/markets` | Names and logos of tokenised stocks and ETFs | Spot + perp, Perp + perp |
 | `/coins/list?include_platform=true` | Each coin's Solana mint, which is the token Spot + perp buys on Jupiter | Spot + perp, Portfolio (which token a recorded hedge holds) |
@@ -43,7 +43,8 @@ All market data is fetched on the server with the CoinGecko Pro API (`src/lib/co
 Other sources:
 - **Phoenix:** funding intervals and fees, the short side of a hedge, and the wallet's position, fills and funding history.
 - **Jupiter:** spot round-trip costs, swap instructions and token prices.
-- **Pacifica and BULK:** 7-day funding history, used for risk grades.
+- **The Solana venues (Phoenix, Pacifica, BULK, Backpack):** current funding at full precision, plus 7-day funding history for risk grades.
+- **18 venues that set funding intervals per market:** read hourly from each venue's public API. The checked interval, fee and source for every venue are in `src/lib/venues.ts` and on `/methodology`.
 
 The full table is on `/methodology`.
 
@@ -53,13 +54,14 @@ Every number on screen comes from one file, [`src/lib/math.ts`](src/lib/math.ts)
 
 | Number | Formula |
 |---|---|
-| Hourly rate | venue rate per funding interval ÷ hours in the interval (Phoenix intervals read from Phoenix; Pacifica and BULK settle hourly) |
+| Hourly rate | venue rate per funding interval ÷ hours in that market's interval (1, 4 or 8h; read per market where a venue varies it) |
 | Funding APR | hourly rate × 24 × 365 |
 | You earn per day | amount × hourly rate × 24 |
 | Fees (Spot + perp) | Phoenix taker fee × 2 + Phoenix bid-ask spread + what a $1,000 Jupiter buy-and-sell round trip loses |
 | Break-even | fees ÷ earnings per day |
 | Net APR | (7 days of earnings − fees) ÷ amount × 365 ÷ 7 |
 | Spread (Perp + perp) | short venue APR − long venue APR |
+| Net APR (Perp + perp) | (7 days of spread − both legs' taker fees to open and close) ÷ size × 365 ÷ 7 |
 | Net PnL (Portfolio) | spot value − spot cost + short PnL + funding − fees |
 | Net delta (Portfolio) | spot tokens − short size, and its dollar value at Jupiter's spot price |
 
@@ -89,7 +91,7 @@ flowchart LR
   V --> CG[CoinGecko API]
   V --> PX[Phoenix API]
   V --> J[Jupiter API]
-  V --> P2[Pacifica / BULK APIs]
+  V --> P2[Other venue APIs]
   V -->|/api/rpc proxy| RPC[Solana RPC]
   V <--> T[(Turso)]
   GH[GitHub Actions, hourly] -->|/api/cron/snapshot| V
@@ -105,17 +107,20 @@ flowchart LR
   Nothing runs in the background and nothing is written to disk.
 - **Turso (libSQL).** Holds:
   - funding snapshots and 7-day funding history
-  - Phoenix funding intervals
+  - per-market funding intervals (and MEXC and Phoenix per-market fees) for 18 venues
+  - the last 168 hourly rates of every other venue's market that can pair with a Solana venue
   - Jupiter spot quotes
   - recorded hedges, closes and hourly portfolio equity
   - per-IP rate limits
-- **GitHub Actions, hourly** ([`.github/workflows/snapshot.yml`](.github/workflows/snapshot.yml)). Calls `/api/cron/snapshot` at one minute past every hour, authenticated with `CRON_SECRET`. Each run does four things:
-  - stores every Solana perp's funding rate from CoinGecko
-  - tops up 7 days of hourly funding from Phoenix, Pacifica and BULK
+- **GitHub Actions, hourly** ([`.github/workflows/snapshot.yml`](.github/workflows/snapshot.yml)). Calls `/api/cron/snapshot` at one minute past every hour, authenticated with `CRON_SECRET`. Each run does six things:
+  - stores every Solana perp's funding rate, from the venues' own APIs
+  - reads every per-market funding interval (18 venues)
+  - tops up 7 days of hourly funding from the four Solana venues
+  - records this hour's rate of every other venue's market that can pair with them (table `funding_weeks`, written in batches)
   - records the equity of wallets with open hedges
   - quotes a batch of Phoenix markets' spot tokens on Jupiter
 
-  The route creates its tables on first run and keeps eight days of funding data.
+  The route creates its tables on first run and keeps eight days of funding data. It runs in `fra1` (`vercel.json`) because Binance and Bybit refuse US requests.
 - **CI** runs lint, typecheck, tests and build on every push, and gitleaks scans each commit for secrets.
 
 ## Run locally

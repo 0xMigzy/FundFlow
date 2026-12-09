@@ -2,18 +2,25 @@
 import type { Asset, Market } from "@/lib/discover-model";
 import {
   gradeMarket,
+  gradePair,
   LIQUIDITY_MIN_OPEN_INTEREST_USD,
   LIQUIDITY_MIN_VOLUME_24H_USD,
+  pairHistory,
   type FailedCheck,
   type Grade,
+  type PairGrade,
+  type PairHistory,
 } from "@/lib/grades";
 import { isUsStockMarketOpen } from "@/lib/market-hours";
 import {
   bpsOfUsd,
   breakEvenDays,
+  comparablePrices,
   dailyFundingUsd,
+  fundingAprFromHourlyRate,
   fundingFlipped,
   netApr,
+  pairFeesBps,
   priceDifference,
   spotPerpFeesBps,
   spreadApr,
@@ -28,6 +35,7 @@ import {
   SPOT_PERP_SIZE_USD,
   SPOT_PERP_VENUE_ID,
   type VenueId,
+  type VenueType,
 } from "@/lib/venues";
 
 /** Market data older than this shows "Data delayed". */
@@ -37,7 +45,7 @@ export function isDataDelayed(fetchedAtMs: number, nowMs: number): boolean {
   return nowMs - fetchedAtMs > DATA_DELAYED_AFTER_MS;
 }
 
-export type Flag = "thinBook" | "fundingFlipped" | "marketClosed";
+export type Flag = "thinBook" | "fundingFlipped" | "marketClosed" | "lowPrecision";
 
 export type ScannerAsset = Pick<Asset, "key" | "kind" | "symbol" | "name" | "image">;
 export type ScannerVenue = { id: VenueId; name: string };
@@ -162,107 +170,205 @@ export function topSpotRow(rows: readonly SpotRow[], kind: ScannerAsset["kind"])
 // ---------------------------------------------------------------------------
 // Perp + perp
 
+/** A venue as Perp + perp shows it; sent to the browser. */
+export type PairVenue = {
+  id: string;
+  name: string;
+  type: VenueType;
+  logo: string | null;
+  takerFeeBps: number;
+};
+
+/** One market that can be a pair leg; sent to the browser, which re-pairs as venues are ticked. */
+export type PairMarket = {
+  /** Asset key, e.g. "coin:solana" or "rwa:apple". */
+  asset: string;
+  venue: string;
+  symbol: string;
+  /** Funding as a fraction per hour, from the market's own interval. */
+  hourlyRate: number;
+  openInterestUsd: number;
+  volume24hUsd: number;
+  spreadPercent: number | null;
+  priceUsd: number | null;
+  /** An hourly rate CoinGecko rounds to 0.0001%: shown, never ranked at the top. */
+  lowPrecision: boolean;
+  /** This market's taker fee in bps. */
+  takerFeeBps: number;
+};
+
+export type PairAsset = ScannerAsset & {
+  /** True or false for stocks and ETFs (US market hours); null for everything else. */
+  marketClosed: boolean | null;
+};
+
+/**
+ * A possible pair, as a tuple to keep the browser's payload small: indexes into
+ * PairUniverse.markets (short where funding is higher), then its spread history
+ * (hours of aligned history, share of them the spread paid, APR standard
+ * deviation); 0 hours means none yet.
+ */
+export type PairCandidate = readonly [short: number, long: number, hours: number, positiveShare: number, aprStdDev: number];
+
+const historyOf = (c: PairCandidate): PairHistory | null => (c[2] > 0 ? { hours: c[2], positiveShare: c[3], aprStdDev: c[4] } : null);
+
+export type PairUniverse = {
+  assets: Record<string, PairAsset>;
+  markets: PairMarket[];
+  candidates: PairCandidate[];
+};
+
 export type PairLeg = {
-  venue: ScannerVenue;
+  venue: PairVenue;
   symbol: string;
   marketUrl: string;
   apr: number;
   openInterestUsd: number;
+  lowPrecision: boolean;
 };
 
 export type PairRow = {
   key: string;
-  asset: ScannerAsset;
+  asset: PairAsset;
   short: PairLeg;
   long: PairLeg;
   spreadApr: number;
+  /** Spread APR after both venues' taker fees to open and close, over a HOLD_DAYS hold. */
+  netApr: number;
+  feesBps: number;
   sizeUsd: number;
   dailyUsd: number;
-  /** (short − long) ÷ long price; null when a price is missing. */
+  breakEvenDays: number | null;
+  /** (short − long) ÷ long price; null when a price is missing or the legs quote different units. */
   priceDifference: number | null;
-  /** thinBook: either leg is under the liquidity minimums. */
+  /** thinBook: a leg under the liquidity minimums; lowPrecision: a leg's hourly rate is CoinGecko-rounded. */
   flags: Flag[];
+  grade: PairGrade;
 };
-
-/** What pairing needs of a market; small enough to send to the browser, which re-pairs as venues are toggled. */
-export type PairMarket = {
-  asset: ScannerAsset;
-  venue: ScannerVenue;
-  symbol: string;
-  apr: number;
-  openInterestUsd: number;
-  volume24hUsd: number;
-  priceUsd: number | null;
-};
-
-export const toPairMarket = (m: Market): PairMarket => ({
-  asset: pickAsset(m.asset),
-  venue: pickVenue(m),
-  symbol: m.symbol,
-  apr: m.apr,
-  openInterestUsd: m.openInterestUsd,
-  volume24hUsd: m.volume24hUsd,
-  priceUsd: m.priceUsd,
-});
 
 const isThin = (m: { openInterestUsd: number; volume24hUsd: number }) =>
   m.openInterestUsd < LIQUIDITY_MIN_OPEN_INTEREST_USD || m.volume24hUsd < LIQUIDITY_MIN_VOLUME_24H_USD;
 
-const leg = (m: PairMarket): PairLeg => ({
-  venue: pickVenue(m),
-  symbol: m.symbol,
-  marketUrl: marketUrl(m.venue.id, m.symbol),
-  apr: m.apr,
-  openInterestUsd: m.openInterestUsd,
-});
+/**
+ * Every possible pair per asset: two markets on different venues, at least one
+ * of them on a Solana venue, short where funding is higher. `weeks` holds each
+ * market's last 168 hourly rates (by historyKey) for the spread's history.
+ */
+export function pairCandidates(
+  markets: readonly PairMarket[],
+  isSolanaVenue: (venueId: string) => boolean,
+  weeks: Record<string, readonly (number | null)[]>
+): PairCandidate[] {
+  const byAsset = new Map<string, number[]>();
+  markets.forEach((m, i) => byAsset.set(m.asset, [...(byAsset.get(m.asset) ?? []), i]));
+  const candidates: PairCandidate[] = [];
+  for (const group of byAsset.values()) {
+    for (let a = 0; a < group.length; a++) {
+      for (let b = a + 1; b < group.length; b++) {
+        const [x, y] = [markets[group[a]], markets[group[b]]];
+        if (x.venue === y.venue || x.hourlyRate === y.hourlyRate) continue;
+        if (!isSolanaVenue(x.venue) && !isSolanaVenue(y.venue)) continue;
+        const [short, long] = x.hourlyRate > y.hourlyRate ? [group[a], group[b]] : [group[b], group[a]];
+        const sw = weeks[historyKey(markets[short].venue, markets[short].symbol)];
+        const lw = weeks[historyKey(markets[long].venue, markets[long].symbol)];
+        const h = sw && lw ? pairHistory(sw, lw) : null;
+        // Rounded to what the steady check can tell apart.
+        candidates.push(h ? [short, long, h.hours, Number(h.positiveShare.toFixed(3)), Number(h.aprStdDev.toFixed(4))] : [short, long, 0, 0, 0]);
+      }
+    }
+  }
+  return candidates;
+}
 
-/** Highest-funding short and lowest-funding long on another venue, if that pays. */
-function widestPair(group: readonly PairMarket[]): [PairMarket, PairMarket] | null {
-  const sorted = [...group].sort((a, b) => b.apr - a.apr);
-  const short = sorted[0];
-  const long = sorted.findLast((m) => m.venue.id !== short?.venue.id);
-  return short && long && spreadApr(short.apr, long.apr) > 0 ? [short, long] : null;
+/** 0: deep books and precise rates; 1: a thin leg; 2: a CoinGecko-rounded leg (never ranked at the top). */
+function tier(row: Pick<PairRow, "flags">): number {
+  return row.flags.includes("lowPrecision") ? 2 : row.flags.includes("thinBook") ? 1 : 0;
+}
+
+function toRow(universe: PairUniverse, venues: Record<string, PairVenue>, c: PairCandidate): PairRow | null {
+  const s = universe.markets[c[0]];
+  const l = universe.markets[c[1]];
+  const asset = universe.assets[s.asset];
+  const sv = venues[s.venue];
+  const lv = venues[l.venue];
+  if (!asset || !sv || !lv) return null;
+  const spreadHourly = s.hourlyRate - l.hourlyRate;
+  const spread = spreadApr(fundingAprFromHourlyRate(s.hourlyRate), fundingAprFromHourlyRate(l.hourlyRate));
+  const feesBps = pairFeesBps(s.takerFeeBps, l.takerFeeBps);
+  const feesUsd = bpsOfUsd(PERP_PERP_SIZE_USD, feesBps);
+  const daily = spreadPerDayUsd(PERP_PERP_SIZE_USD, spread);
+  const days = breakEvenDays(feesUsd, daily);
+  const flags: Flag[] = [];
+  if (isThin(s) || isThin(l)) flags.push("thinBook");
+  if (s.lowPrecision || l.lowPrecision) flags.push("lowPrecision");
+  if (asset.marketClosed) flags.push("marketClosed");
+  const leg = (m: PairMarket, venue: PairVenue): PairLeg => ({
+    venue,
+    symbol: m.symbol,
+    marketUrl: marketUrl(venue.id as VenueId, m.symbol),
+    apr: fundingAprFromHourlyRate(m.hourlyRate),
+    openInterestUsd: m.openInterestUsd,
+    lowPrecision: m.lowPrecision,
+  });
+  return {
+    key: `${s.asset}|${s.venue}|${l.venue}`,
+    asset,
+    short: leg(s, sv),
+    long: leg(l, lv),
+    spreadApr: spread,
+    netApr: netApr({ amountUsd: PERP_PERP_SIZE_USD, hourlyRate: spreadHourly, feesUsd, holdDays: HOLD_DAYS }),
+    feesBps,
+    sizeUsd: PERP_PERP_SIZE_USD,
+    dailyUsd: daily,
+    breakEvenDays: days,
+    priceDifference:
+      s.priceUsd !== null && l.priceUsd !== null && comparablePrices(s.priceUsd, l.priceUsd)
+        ? priceDifference(s.priceUsd, l.priceUsd)
+        : null,
+    flags,
+    grade: gradePair({
+      history: historyOf(c),
+      legs: [
+        { role: "Short", openInterestUsd: s.openInterestUsd, volume24hUsd: s.volume24hUsd, spreadPercent: s.spreadPercent },
+        { role: "Long", openInterestUsd: l.openInterestUsd, volume24hUsd: l.volume24hUsd, spreadPercent: l.spreadPercent },
+      ],
+      breakEvenDays: days,
+      marketClosed: asset.marketClosed,
+    }),
+  };
+}
+
+/** A candidate's place in the ranking without building its row: tier, then net APR. */
+function score(universe: PairUniverse, c: PairCandidate): { tier: number; netApr: number } {
+  const s = universe.markets[c[0]];
+  const l = universe.markets[c[1]];
+  const feesUsd = bpsOfUsd(PERP_PERP_SIZE_USD, pairFeesBps(s.takerFeeBps, l.takerFeeBps));
+  return {
+    tier: s.lowPrecision || l.lowPrecision ? 2 : isThin(s) || isThin(l) ? 1 : 0,
+    netApr: netApr({ amountUsd: PERP_PERP_SIZE_USD, hourlyRate: s.hourlyRate - l.hourlyRate, feesUsd, holdDays: HOLD_DAYS }),
+  };
 }
 
 /**
- * Perp + perp: one pair per coin (within `venueIds` when given), short where
- * funding is highest and long where it is lowest, always on two different
- * venues. Prefers the widest pair between deep books; otherwise the widest pair
- * overall, flagged. Pairs that don't pay are left out; widest first.
+ * Perp + perp: each coin's best pair among the ticked venues, best first.
+ * Best = deep books and precise rates first, then the highest net APR after
+ * both venues' taker fees. Every pair has a Solana leg (see pairCandidates).
  */
-export function buildPairs(markets: readonly PairMarket[], venueIds?: readonly string[] | null): PairRow[] {
-  const byAsset = new Map<string, PairMarket[]>();
-  for (const m of markets) {
-    if (venueIds && !venueIds.includes(m.venue.id)) continue;
-    byAsset.set(m.asset.key, [...(byAsset.get(m.asset.key) ?? []), m]);
+export function bestPairs(universe: PairUniverse, venues: Record<string, PairVenue>, isOn: (venueId: string) => boolean): PairRow[] {
+  const best = new Map<string, { candidate: PairCandidate; tier: number; netApr: number }>();
+  for (const c of universe.candidates) {
+    const s = universe.markets[c[0]];
+    const l = universe.markets[c[1]];
+    if (!isOn(s.venue) || !isOn(l.venue)) continue;
+    const ranked = score(universe, c);
+    const current = best.get(s.asset);
+    if (!current || ranked.tier < current.tier || (ranked.tier === current.tier && ranked.netApr > current.netApr)) {
+      best.set(s.asset, { candidate: c, ...ranked });
+    }
   }
-  const pairs: PairRow[] = [];
-  for (const group of byAsset.values()) {
-    const legs = widestPair(group.filter((m) => !isThin(m))) ?? widestPair(group);
-    if (!legs) continue;
-    const [short, long] = legs;
-    const spread = spreadApr(short.apr, long.apr);
-    pairs.push({
-      key: `${short.asset.key}|${short.venue.id}|${long.venue.id}`,
-      asset: pickAsset(short.asset),
-      short: leg(short),
-      long: leg(long),
-      spreadApr: spread,
-      sizeUsd: PERP_PERP_SIZE_USD,
-      dailyUsd: spreadPerDayUsd(PERP_PERP_SIZE_USD, spread),
-      priceDifference:
-        short.priceUsd !== null && long.priceUsd !== null && long.priceUsd > 0
-          ? priceDifference(short.priceUsd, long.priceUsd)
-          : null,
-      flags: isThin(short) || isThin(long) ? ["thinBook"] : [],
-    });
-  }
-  return pairs.sort((a, b) => b.spreadApr - a.spreadApr);
-}
-
-/** The order Perp + perp lists pairs in: pairs between deep books first, each group widest spread first. */
-export function pairsBestFirst(pairs: readonly PairRow[]): PairRow[] {
-  return [...pairs].sort((a, b) => Number(a.flags.length > 0) - Number(b.flags.length > 0) || b.spreadApr - a.spreadApr);
+  return [...best.values()]
+    .flatMap((b) => toRow(universe, venues, b.candidate) ?? [])
+    .sort((a, b) => tier(a) - tier(b) || b.netApr - a.netApr);
 }
 
 // ---------------------------------------------------------------------------

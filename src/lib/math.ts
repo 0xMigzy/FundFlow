@@ -133,6 +133,41 @@ export function priceDifference(shortPrice: number, longPrice: number): number {
   return (shortPrice - longPrice) / longPrice;
 }
 
+/** Perp + perp costs in basis points of the size per side: each leg's taker fee, to open and to close. */
+export function pairFeesBps(shortTakerFeeBps: number, longTakerFeeBps: number): number {
+  return 2 * (shortTakerFeeBps + longTakerFeeBps);
+}
+
+/**
+ * Two prices of one asset quote the same unit when they are within a factor of
+ * two: a 1000PEPE contract against a PEPE one is not, so its "price difference"
+ * means nothing.
+ */
+export function comparablePrices(a: number, b: number): boolean {
+  return a > 0 && b > 0 && a / b <= 2 && b / a <= 2;
+}
+
+/**
+ * True when every non-zero rate (in percent) is a whole multiple of `stepPercent`,
+ * judged on at least `minSample` non-zero rates: how CoinGecko's rounding shows.
+ */
+export function isQuantised(ratesPercent: readonly number[], stepPercent: number, minSample = 10): boolean {
+  const nonZero = ratesPercent.filter((r) => r !== 0);
+  if (nonZero.length < minSample) return false;
+  return nonZero.every((r) => Math.abs(r / stepPercent - Math.round(r / stepPercent)) < 1e-6);
+}
+
+/** Hourly spread (short − long, fractions per hour) for the hours where both legs have a rate; inputs are aligned by hour. */
+export function alignedSpreads(short: readonly (number | null)[], long: readonly (number | null)[]): number[] {
+  const spreads: number[] = [];
+  for (let i = 0; i < Math.min(short.length, long.length); i++) {
+    const s = short[i];
+    const l = long[i];
+    if (s !== null && s !== undefined && l !== null && l !== undefined) spreads.push(s - l);
+  }
+  return spreads;
+}
+
 /** Share of the largest value, clamped to 0…1 (for bar widths). Negative values get 0. */
 export function shareOfMax(value: number, max: number): number {
   if (max <= 0 || value <= 0) return 0;

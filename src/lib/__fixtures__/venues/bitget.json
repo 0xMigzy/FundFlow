@@ -1,0 +1,39 @@
+{
+ "code": "00000",
+ "msg": "success",
+ "requestTime": 1796834725846,
+ "data": [
+  {
+   "symbol": "BTCUSDT",
+   "fundingRate": "-0.00005",
+   "fundingRateInterval": "8",
+   "nextUpdate": "1796860800000",
+   "minFundingRate": "-0.003",
+   "maxFundingRate": "0.003"
+  },
+  {
+   "symbol": "XTZUSDT",
+   "fundingRate": "-0.000055",
+   "fundingRateInterval": "4",
+   "nextUpdate": "1796846400000",
+   "minFundingRate": "-0.018",
+   "maxFundingRate": "0.018"
+  },
+  {
+   "symbol": "AXSUSDT",
+   "fundingRate": "0.00005",
+   "fundingRateInterval": "4",
+   "nextUpdate": "1796846400000",
+   "minFundingRate": "-0.01875",
+   "maxFundingRate": "0.01875"
+  },
+  {
+   "symbol": "ETHUSDT",
+   "fundingRate": "0.000036",
+   "fundingRateInterval": "8",
+   "nextUpdate": "1796860800000",
+   "minFundingRate": "-0.003",
+   "maxFundingRate": "0.003"
+  }
+ ]
+}

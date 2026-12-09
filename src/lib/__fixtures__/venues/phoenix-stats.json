@@ -1,0 +1,25 @@
+{
+ "markets": [
+  {
+   "symbol": "BTC",
+   "timestamp_ms": "1796834913000",
+   "mark_price": 50750,
+   "current_funding_rate": 0.00124515051998,
+   "annualized_funding_rate": 10.907518555
+  },
+  {
+   "symbol": "SOL",
+   "timestamp_ms": "1796834913000",
+   "mark_price": 62.33,
+   "current_funding_rate": 0.00128349109578,
+   "annualized_funding_rate": 11.243381999
+  },
+  {
+   "symbol": "kBONK",
+   "timestamp_ms": "1796834913000",
+   "mark_price": 0.001935,
+   "current_funding_rate": -0.0117873959231,
+   "annualized_funding_rate": -103.257588286
+  }
+ ]
+}

@@ -1,0 +1,38 @@
+[
+ {
+  "symbol": "MSTR",
+  "assetId": 54,
+  "marketStatus": "active",
+  "marketPubkey": "G86UMmDMW8aAEr6Twi2V2WzVRYQmd6DZBvSeSywnhVDJ",
+  "splinePubkey": "G7PGzFNLQRXQLGLZKRUQtekQtAem74UkWNZPKCG7akbA",
+  "tickSize": 10,
+  "baseLotsDecimals": 2,
+  "takerFee": 0.00035,
+  "makerFee": 0.00005,
+  "fundingIntervalSeconds": 3600,
+  "fundingPeriodSeconds": 28800,
+  "maxFundingRatePerInterval": 1545,
+  "maxFundingRatePerIntervalPercentage": 0.22007920002279135,
+  "openInterestCapBaseLots": "4798772",
+  "maxLiquidationSizeBaseLots": "302000",
+  "isolatedOnly": false
+ },
+ {
+  "symbol": "NET",
+  "assetId": 72,
+  "marketStatus": "active",
+  "marketPubkey": "ACfj7jHeshFZkityUdr6qTYzyc4PMd1G44EhMgYC1uKA",
+  "splinePubkey": "EzgvWVg2GjJneKagsrpHWy4s2rkNymoAzUS94rNPGjWJ",
+  "tickSize": 10,
+  "baseLotsDecimals": 3,
+  "takerFee": 0.00035,
+  "makerFee": 0.00005,
+  "fundingIntervalSeconds": 3600,
+  "fundingPeriodSeconds": 28800,
+  "maxFundingRatePerInterval": 831,
+  "maxFundingRatePerIntervalPercentage": 0.23036620186843346,
+  "openInterestCapBaseLots": "10660000",
+  "maxLiquidationSizeBaseLots": "1070000",
+  "isolatedOnly": false
+ }
+]

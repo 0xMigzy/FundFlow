@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { gradeMarket, type GradeInput } from "./grades";
+import {
+  gradeDataNote,
+  gradeMarket,
+  gradePair,
+  PAIR_A_MIN_HOURS,
+  pairHistory,
+  type GradeInput,
+} from "./grades";
 
 const HOURS = 168;
 // 0.0000125 per hour = 10.95% APR, the usual baseline rate.
@@ -106,5 +113,56 @@ describe("gradeMarket", () => {
     it("explains the flag for the tooltip", () => {
       expect(gradeMarket({ ...good, marketClosed: true }).failed[0].reason).toBe("US market closed.");
     });
+  });
+});
+
+describe("pair grades", () => {
+  const deep = { openInterestUsd: 5_000_000, volume24hUsd: 20_000_000, spreadPercent: 0.01 };
+  const legs = [
+    { role: "Short" as const, ...deep },
+    { role: "Long" as const, ...deep },
+  ];
+  const hours = (n: number, short: number, long: number) => [Array(n).fill(short), Array(n).fill(long)] as const;
+
+  it("grades the spread hour by hour where both legs have a rate", () => {
+    const short = [0.00003, null, 0.00003, 0.00001];
+    const long = [0.00001, 0.00001, null, 0.00002];
+    expect(pairHistory(short, long)).toEqual({ hours: 2, positiveShare: 0.5, aprStdDev: expect.any(Number) });
+    expect(pairHistory([null], [0.1])).toBeNull();
+  });
+
+  it("gives an A for a steady, liquid spread with 7 days of history", () => {
+    const h = pairHistory(...hours(168, 0.00004, 0.00001));
+    expect(gradePair({ history: h, legs, breakEvenDays: 2, marketClosed: null })).toEqual({ grade: "A", failed: [], hours: 168, capped: false });
+    expect(gradeDataNote(168, false)).toBeNull();
+  });
+
+  it("never gives an A on under 3 days of data, and says how many days it used", () => {
+    const h = pairHistory(...hours(50, 0.00004, 0.00001));
+    const grade = gradePair({ history: h, legs, breakEvenDays: 2, marketClosed: null });
+    expect(grade).toMatchObject({ grade: "B", hours: 50, capped: true });
+    expect(gradeDataNote(grade.hours, grade.capped)).toBe("Grade from 2 days of data; an A needs 3 days.");
+    expect(PAIR_A_MIN_HOURS).toBe(72);
+    const enough = gradePair({ history: pairHistory(...hours(80, 0.00004, 0.00001)), legs, breakEvenDays: 2, marketClosed: null });
+    expect(enough).toMatchObject({ grade: "A", capped: false });
+    expect(gradeDataNote(80, false)).toBe("Grade from 3 days of data.");
+  });
+
+  it("waits for a day of history before grading at all", () => {
+    const grade = gradePair({ history: pairHistory(...hours(20, 0.00004, 0.00001)), legs, breakEvenDays: 2, marketClosed: null });
+    expect(grade.grade).toBeNull();
+    expect(gradeDataNote(20, false)).toBeNull();
+  });
+
+  it("fails the checks a pair misses: an unsteady spread, a thin leg, slow break-even, a closed market", () => {
+    const flipping = pairHistory(
+      Array.from({ length: 168 }, (_, i) => (i % 3 === 0 ? -0.0002 : 0.0001)),
+      Array(168).fill(0)
+    );
+    const thinLong = [legs[0], { role: "Long" as const, openInterestUsd: 20_000, volume24hUsd: 20_000_000, spreadPercent: null }];
+    const grade = gradePair({ history: flipping, legs: thinLong, breakEvenDays: 9, marketClosed: true });
+    expect(grade.grade).toBe("C");
+    expect(grade.failed.map((f) => f.check)).toEqual(["steady", "liquidity", "breakEven", "flags"]);
+    expect(grade.failed[1].reason).toBe("Long leg: Open interest $20k (needs $100k).");
   });
 });

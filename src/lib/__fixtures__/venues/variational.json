@@ -1,0 +1,25 @@
+{
+ "listings": [
+  {
+   "ticker": "BTC-PERP",
+   "contract_type": "perpetual",
+   "funding": {
+    "interval_seconds": 28800
+   }
+  },
+  {
+   "ticker": "USFNG-SWAP",
+   "contract_type": "swap",
+   "funding": {
+    "interval_seconds": 86400
+   }
+  },
+  {
+   "ticker": "EUL-PERP",
+   "contract_type": "perpetual",
+   "funding": {
+    "interval_seconds": 3600
+   }
+  }
+ ]
+}

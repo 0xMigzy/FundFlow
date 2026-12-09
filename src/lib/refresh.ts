@@ -3,13 +3,15 @@ import "server-only";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { Client } from "@libsql/client";
 
+import type { PerpTicker } from "@/lib/coingecko";
 import {
-  fetchPhoenixFundingIntervals,
   loadFundingIntervals,
   migrateFundingIntervals,
   saveFundingIntervals,
   type IntervalTicker,
+  type StoredIntervals,
 } from "@/lib/funding-intervals";
+import { saveFundingHour } from "@/lib/funding-weeks";
 import {
   fetchVenueHistory,
   HISTORY_HOURS,
@@ -21,8 +23,10 @@ import {
 import { getJupiterTokens, spotRoundTrip } from "@/lib/jupiter";
 import { tokenPriceUsd } from "@/lib/math";
 import type { MarketData } from "@/lib/market-data";
+import { buildPairData } from "@/lib/pair-data";
 import { loadSpotQuotes, migrateSpotQuotes, quoteQueue, saveSpotQuote } from "@/lib/spot-quotes";
-import { historyKey, SPOT_PERP_SIZE_USD, SPOT_PERP_VENUE_ID, venueById, type VenueId } from "@/lib/venues";
+import { INTERVAL_FETCHERS } from "@/lib/venue-intervals";
+import { historyKey, isSolanaVenue, SPOT_PERP_SIZE_USD, SPOT_PERP_VENUE_ID, venueById, type VenueId } from "@/lib/venues";
 
 const HOUR = 3600;
 /**
@@ -30,7 +34,7 @@ const HOUR = 3600;
  * credits a minute per IP (https://docs.pacifica.fi/api-documentation/api/rate-limits.md);
  * Phoenix asks clients to back off on 429 and sends Retry-After.
  */
-const HISTORY_GAP_MS: Record<VenueId, number> = { phoenix: 300, pacifica: 800, bulk: 300 };
+const HISTORY_GAP_MS: Partial<Record<VenueId, number>> = { phoenix: 300, pacifica: 800, bulk: 300, "backpack-futures": 300 };
 /** Longest Retry-After we wait for before leaving a venue to the next hourly run. */
 const MAX_RETRY_AFTER_SECONDS = 5;
 /** Stop starting history requests after this long, so the hourly workflow gets its answer well inside its timeout. */
@@ -40,17 +44,55 @@ const SPOT_QUOTES_PER_RUN_WITH_KEY = 30;
 const SPOT_QUOTES_PER_RUN_KEYLESS = 10;
 
 /**
- * Stores each Phoenix market's funding interval from Phoenix's market list and
- * returns every stored interval. When Phoenix doesn't answer, the stored ones stand.
+ * Reads every market's funding interval from each venue that sets it per market
+ * (in parallel) and returns every stored interval. A venue that doesn't answer
+ * keeps its stored intervals.
  */
-export async function refreshFundingIntervals(db: Client, nowSeconds: number): Promise<Record<string, number>> {
+export async function refreshFundingIntervals(db: Client, nowSeconds: number): Promise<StoredIntervals> {
   await migrateFundingIntervals(db);
-  try {
-    await saveFundingIntervals(db, "phoenix", await fetchPhoenixFundingIntervals(), Math.floor(nowSeconds));
-  } catch (error) {
-    console.error("Funding intervals: Phoenix markets unavailable, keeping the stored ones:", error);
-  }
+  const results = await Promise.allSettled(
+    Object.entries(INTERVAL_FETCHERS).map(async ([venueId, read]) => {
+      const intervals = await read();
+      // An empty list means the response changed shape; keep what's stored.
+      if (Object.keys(intervals).length === 0) throw new Error("no markets in the response");
+      await saveFundingIntervals(db, venueId, intervals, Math.floor(nowSeconds));
+      return venueId;
+    })
+  );
+  results.forEach((r, i) => {
+    if (r.status === "rejected") {
+      const venueId = Object.keys(INTERVAL_FETCHERS)[i];
+      console.error(`Funding intervals: ${venueId} unavailable, keeping the stored ones:`, r.reason instanceof Error ? r.reason.message : r.reason);
+    }
+  });
   return loadFundingIntervals(db);
+}
+
+/**
+ * Records this hour's rate of every market on the other venues that can pair
+ * with a Solana venue's market (funding_weeks), for pair grades.
+ */
+export async function recordOtherVenueHour(
+  db: Client,
+  data: MarketData,
+  otherTickers: readonly PerpTicker[],
+  intervals: StoredIntervals,
+  nowSeconds: number
+): Promise<number> {
+  const { universe } = buildPairData({
+    solanaMarkets: data.markets,
+    fetchedAt: data.fetchedAt,
+    otherTickers,
+    otherFetchedAt: data.fetchedAt,
+    intervals,
+    logos: {},
+    weeks: {},
+    now: new Date(nowSeconds * 1000),
+  });
+  const entries = universe.markets
+    .filter((m) => !isSolanaVenue(m.venue))
+    .map((m) => ({ venueId: m.venue, symbol: m.symbol, ratePerHour: m.hourlyRate }));
+  return saveFundingHour(db, Math.floor(nowSeconds / HOUR) * HOUR, entries);
 }
 
 /**
@@ -76,7 +118,7 @@ export async function refreshHistory(
     .sort((a, b) => b.openInterestUsd - a.openInterestUsd);
   for (const t of due) {
     const venue = venueById(t.venueId);
-    if (venue) byVenue.set(venue.id, [...(byVenue.get(venue.id) ?? []), t]);
+    if (venue?.history) byVenue.set(venue.id, [...(byVenue.get(venue.id) ?? []), t]);
   }
 
   await Promise.all(
@@ -107,7 +149,7 @@ export async function refreshHistory(
           failed++;
           console.error(`History for ${venueId} ${t.symbol} unavailable:`, error);
         }
-        await sleep(HISTORY_GAP_MS[venueId]);
+        await sleep(HISTORY_GAP_MS[venueId] ?? 300);
       }
     })
   );

@@ -8,9 +8,9 @@ import { MainNav, VenuesLink } from "@/components/site-nav";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { UpdatedAgo } from "@/components/updated-ago";
 import { WalletButton, type WalletPrices } from "@/components/wallet/wallet-button";
-import { getSolanaPerpTickers, getUsdPrices } from "@/lib/coingecko";
+import { getOtherPerpTickers, getSolanaPerpTickers, getUsdPrices } from "@/lib/coingecko";
 import { formatInteger } from "@/lib/math";
-import { SOLANA_VENUES } from "@/lib/venues";
+import { VENUES } from "@/lib/venues";
 
 /** Venue count and data age; dashes while loading or when CoinGecko is unavailable. */
 function DataStatus({ venuesLive, fetchedAt }: { venuesLive: number | null; fetchedAt: number | null }) {
@@ -31,9 +31,13 @@ async function LiveDataStatus() {
   await connection();
   let status: { venuesLive: number; fetchedAt: number } | null = null;
   try {
-    const { tickers, fetchedAt } = await getSolanaPerpTickers();
-    const venuesLive = SOLANA_VENUES.filter((v) => tickers.some((t) => t.venueId === v.id)).length;
-    status = { venuesLive, fetchedAt };
+    const [{ tickers, fetchedAt }, other] = await Promise.all([
+      getSolanaPerpTickers(),
+      // Without the other venues, the Solana ones still count.
+      getOtherPerpTickers().catch(() => ({ tickers: [] })),
+    ]);
+    const live = new Set([...tickers, ...other.tickers].map((t) => t.venueId));
+    status = { venuesLive: VENUES.filter((v) => live.has(v.id)).length, fetchedAt };
   } catch {
     // CoinGecko unavailable: keep the dashes.
   }

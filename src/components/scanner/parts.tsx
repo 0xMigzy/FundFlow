@@ -14,6 +14,7 @@ export const FLAG_LABEL: Record<Flag, string> = {
   thinBook: "Thin book",
   fundingFlipped: "Funding flipped",
   marketClosed: "Market closed",
+  lowPrecision: "Low precision (CoinGecko rounding)",
 };
 
 /** Bordered control height and look shared by the filter row (design: 36px, 44px on phones). */
@@ -28,18 +29,20 @@ export function SearchField({
   value,
   onChange,
   placeholder,
+  label = "Search assets",
   className,
 }: {
   id: string;
   value: string;
   onChange: (value: string) => void;
   placeholder: string;
+  label?: string;
   className?: string;
 }) {
   return (
     <>
       <label className="sr-only" htmlFor={id}>
-        Search assets
+        {label}
       </label>
       <input
         id={id}
@@ -58,9 +61,7 @@ export function SearchField({
   );
 }
 
-export type VenueOption = { id: string; name: string; logo: string | null };
-
-/** "Venues 4 of 4": opens and closes the VenuePanel. */
+/** "Venues 34 of 34": opens and closes the venue picker. */
 export function VenueButton({
   panelId,
   open,
@@ -86,63 +87,6 @@ export function VenueButton({
       {shown} of {total}
       <ChevronDown aria-hidden="true" className="size-3.5" />
     </button>
-  );
-}
-
-/** Venue toggles with logos, full width under the filter buttons. */
-export function VenuePanel({
-  id,
-  venues,
-  off,
-  onChange,
-}: {
-  id: string;
-  venues: readonly VenueOption[];
-  off: readonly string[];
-  onChange: (off: string[]) => void;
-}) {
-  return (
-    <div
-      id={id}
-      role="group"
-      aria-label="Venues to show"
-      className="flex basis-full flex-wrap items-center gap-1.5 rounded-[14px] border bg-card p-3 shadow-sm"
-    >
-      {venues.map((v) => {
-        const on = !off.includes(v.id);
-        return (
-          <button
-            key={v.id}
-            type="button"
-            aria-pressed={on}
-            onClick={() => onChange(on ? [...off, v.id] : off.filter((x) => x !== v.id))}
-            className={cn(
-              "inline-flex min-h-8 items-center gap-1.5 rounded-lg border py-[3px] pr-2.5 pl-1 text-[13px] font-medium max-sm:min-h-11",
-              on ? "border-muted bg-muted text-foreground" : "border-input bg-card text-muted-foreground"
-            )}
-          >
-            {v.logo ? (
-              <RemoteLogo src={v.logo} size={20} className={on ? undefined : "opacity-45"} />
-            ) : (
-              <span
-                aria-hidden="true"
-                className="inline-flex size-5 items-center justify-center rounded-full bg-muted text-[11px]"
-              >
-                {v.name[0]}
-              </span>
-            )}
-            {v.name}
-          </button>
-        );
-      })}
-      <button
-        type="button"
-        onClick={() => onChange([])}
-        className="ml-auto min-h-8 rounded-md px-1 text-[13px] font-semibold text-accent-foreground max-sm:min-h-11"
-      >
-        Show all
-      </button>
-    </div>
   );
 }
 

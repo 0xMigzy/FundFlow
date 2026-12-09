@@ -18,13 +18,7 @@ import {
 } from "@/lib/math";
 import { LIQUIDITY_MIN_OPEN_INTEREST_USD, LIQUIDITY_MIN_VOLUME_24H_USD } from "@/lib/grades";
 import { snapshotKey } from "@/lib/snapshot-store";
-import {
-  HOLD_DAYS,
-  SOLANA_VENUES,
-  SPOT_PERP_SIZE_USD,
-  type Venue,
-  venueById,
-} from "@/lib/venues";
+import { HOLD_DAYS, SOLANA_VENUES, SPOT_PERP_SIZE_USD, venueById, type VenueId, type VenueType } from "@/lib/venues";
 
 export type Asset = {
   /** Unique across coins and real-world assets, e.g. "coin:solana", "rwa:nvidia". */
@@ -38,12 +32,23 @@ export type Asset = {
   assetType: string | null;
 };
 
+/** A market's venue: plain data, so markets can be cached and sent to the browser. */
+export type MarketVenue = {
+  id: VenueId;
+  name: string;
+  type: VenueType;
+  /** This market's taker fee in bps (the venue's base fee unless the venue sets it per market). */
+  takerFeeBps: number;
+};
+
 export type Market = {
-  venue: Venue;
+  venue: MarketVenue;
   /** Venue's market symbol, e.g. "JUP-PERP_USDC". */
   symbol: string;
   asset: Asset;
   hourlyRate: number;
+  /** Hours one funding rate covers on this market. */
+  intervalHours: number;
   apr: number;
   spreadPercent: number | null;
   openInterestUsd: number;
@@ -53,7 +58,7 @@ export type Market = {
   eligible: boolean;
 };
 
-/** Joins tickers with CoinGecko asset data. Tickers without a known asset (no logo) are dropped. */
+/** Joins Solana venues' tickers with CoinGecko asset data. Other venues' tickers and tickers without a known asset (no logo) are dropped. */
 export function toMarkets(
   tickers: readonly IntervalTicker[],
   coins: Record<string, AssetInfo>,
@@ -62,7 +67,7 @@ export function toMarkets(
   const markets: Market[] = [];
   for (const t of tickers) {
     const venue = venueById(t.venueId);
-    if (!venue) continue;
+    if (!venue || venue.type !== "solana") continue;
     let asset: Asset | null = null;
     const rwa = t.rwaId ? rwas[t.rwaId] : undefined;
     const coin = t.coinId ? coins[t.coinId] : undefined;
@@ -74,10 +79,11 @@ export function toMarkets(
     if (!asset) continue;
     const hourlyRate = hourlyRateFromPercent(t.fundingRatePercent, t.fundingIntervalHours);
     markets.push({
-      venue,
+      venue: { id: venue.id, name: venue.name, type: venue.type, takerFeeBps: t.takerFeeBps },
       symbol: t.symbol,
       asset,
       hourlyRate,
+      intervalHours: t.fundingIntervalHours,
       apr: fundingAprFromHourlyRate(hourlyRate),
       spreadPercent: t.spreadPercent,
       openInterestUsd: t.openInterestUsd,
@@ -201,7 +207,7 @@ export function biggestMoves(
 export type HowItWorksFigures = {
   asset: Asset;
   /** The coin's funding on each Solana venue, highest first (up to three). */
-  rates: { venue: Venue; apr: number; share: number }[];
+  rates: { venue: MarketVenue; apr: number; share: number }[];
   hedge: { spotUsd: number; perpUsd: number; exposureUsd: number; perp: Market };
   week: { cumulativeUsd: number[]; earnedUsd: number; feesUsd: number; netUsd: number };
 };

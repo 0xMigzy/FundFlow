@@ -1,0 +1,32 @@
+{
+ "code": 0,
+ "msg": "",
+ "data": {
+  "perpProductsV2": [
+   {
+    "symbol": "BTCUSDT",
+    "status": "Listed",
+    "settleCurrency": "USDT",
+    "fundingInterval": 28800
+   },
+   {
+    "symbol": "PAXGUSDT",
+    "status": "Listed",
+    "settleCurrency": "USDT",
+    "fundingInterval": 14400
+   },
+   {
+    "symbol": "HOOKUSDT",
+    "status": "Delisted",
+    "settleCurrency": "USDT",
+    "fundingInterval": 28800
+   },
+   {
+    "symbol": "BTCUSDC",
+    "status": "Listed",
+    "settleCurrency": "USDC",
+    "fundingInterval": 28800
+   }
+  ]
+ }
+}

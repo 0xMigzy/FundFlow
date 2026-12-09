@@ -10,6 +10,7 @@ import {
 } from "./discover-model";
 import type { IntervalTicker } from "./funding-intervals";
 import { snapshotKey } from "./snapshot-store";
+import { venueById } from "./venues";
 
 // Test inputs only: shaped like CoinGecko responses, values chosen to make the
 // arithmetic easy to check by hand.
@@ -27,6 +28,7 @@ function ticker(venueId: string, symbol: string, ids: { coinId?: string; rwaId?:
     spreadPercent: null,
     priceUsd: null,
     fundingIntervalHours: 1,
+    takerFeeBps: venueById(venueId)?.takerFeeBps ?? 0,
     ...DEEP,
     ...extra,
   };
@@ -91,9 +93,9 @@ describe("toMarkets", () => {
 });
 
 describe("summarizeVenues", () => {
-  it("lists the three Solana venues with CoinGecko logos and whether they have markets", () => {
+  it("lists the four Solana venues with CoinGecko logos and whether they have markets", () => {
     const venues = summarizeVenues(markets.filter((m) => m.venue.id !== "bulk"), { phoenix: "https://img/phx.png" });
-    expect(venues.map((v) => v.name)).toEqual(["Phoenix", "Pacifica", "BULK"]);
+    expect(venues.map((v) => v.name)).toEqual(["Phoenix", "Pacifica", "BULK", "Backpack"]);
     expect(venues[0]).toMatchObject({ logo: "https://img/phx.png", live: true });
     expect(venues[1].logo).toBeNull();
     expect(venues[2].live).toBe(false);

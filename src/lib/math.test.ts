@@ -23,7 +23,11 @@ import {
   sellPriceLimitUsd,
   shortfallUnits,
   usdToUnits,
+  alignedSpreads,
   bpsOfUsd,
+  comparablePrices,
+  isQuantised,
+  pairFeesBps,
   breakEvenDays,
   dailyFundingUsd,
   formatAge,
@@ -426,5 +430,46 @@ describe("loadedAccountsDataLimitFor", () => {
     expect(MAX_LOADED_ACCOUNTS_DATA_BYTES).toBe(67_108_864);
     expect(loadedAccountsDataLimitFor(60_000_000)).toBe(67_108_864);
     expect(loadedAccountsDataLimitFor(null)).toBe(67_108_864);
+  });
+});
+
+describe("perp + perp", () => {
+  it("normalises each leg to its own funding interval before comparing", () => {
+    // Binance 0.01% per 8h and Hyperliquid 0.00125% per 1h are the same hourly rate.
+    expect(hourlyRateFromPercent(0.01, 8)).toBeCloseTo(0.0000125, 12);
+    expect(hourlyRateFromPercent(0.00125, 1)).toBeCloseTo(0.0000125, 12);
+    // 0.02% per 4h (some Bybit markets) is twice that.
+    expect(hourlyRateFromPercent(0.02, 4)).toBeCloseTo(0.00005, 12);
+  });
+
+  it("charges each leg's taker fee to open and to close", () => {
+    // Phoenix 3.5 bps short, Binance 5 bps long: 2 × (3.5 + 5) = 17 bps.
+    expect(pairFeesBps(3.5, 5)).toBe(17);
+  });
+
+  it("nets the fees out of a 7-day hold on the size per side", () => {
+    // 0.001% an hour spread on $10,000: $2.40 a day, $16.80 a week; 17 bps = $17 of fees.
+    const apr = netApr({ amountUsd: 10_000, hourlyRate: 0.00001, feesUsd: bpsOfUsd(10_000, pairFeesBps(3.5, 5)), holdDays: 7 });
+    expect(apr).toBeCloseTo(((16.8 - 17) / 10_000) * (365 / 7), 10);
+  });
+
+  it("only compares prices quoted in the same unit", () => {
+    expect(comparablePrices(0.0101, 0.01)).toBe(true);
+    // kPEPE (per 1,000) against PEPE.
+    expect(comparablePrices(0.0101, 0.0000101)).toBe(false);
+    expect(comparablePrices(0, 1)).toBe(false);
+  });
+
+  it("spots CoinGecko's rounding to 0.0001% steps", () => {
+    const rounded = [0.0012, -0.0018, 0.0011, 0.0003, 0.0004, 0.0005, 0.0013, -0.0001, 0.0002, 0.0007];
+    expect(isQuantised(rounded, 0.0001)).toBe(true);
+    // Full precision, as Hyperliquid reports.
+    expect(isQuantised([...rounded.slice(1), -0.00153912], 0.0001)).toBe(false);
+    // Too few non-zero rates to tell.
+    expect(isQuantised([0.0012, 0, 0], 0.0001)).toBe(false);
+  });
+
+  it("aligns two legs' hours and skips hours either leg is missing", () => {
+    expect(alignedSpreads([0.0002, null, 0.0003, 0.0001], [0.0001, 0.0001, null, 0.0002])).toEqual([0.0002 - 0.0001, 0.0001 - 0.0002]);
   });
 });

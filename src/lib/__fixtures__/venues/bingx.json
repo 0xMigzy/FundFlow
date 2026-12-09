@@ -1,0 +1,50 @@
+{
+ "code": 0,
+ "msg": "",
+ "data": [
+  {
+   "symbol": "BTC-USDT",
+   "markPrice": "50725.8",
+   "indexPrice": "50754.4",
+   "lastFundingRate": "-0.00002100",
+   "nextFundingTime": 1796860800000,
+   "fundingIntervalHours": 8,
+   "minFundingRate": "-0.003000",
+   "maxFundingRate": "0.003000",
+   "updateTime": 1796832000000
+  },
+  {
+   "symbol": "XTZ-USDT",
+   "markPrice": "0.2014",
+   "indexPrice": "0.2022",
+   "lastFundingRate": "-0.00005900",
+   "nextFundingTime": 1796846400000,
+   "fundingIntervalHours": 4,
+   "minFundingRate": "-0.02",
+   "maxFundingRate": "0.02",
+   "updateTime": 1796832000000
+  },
+  {
+   "symbol": "AXS-USDT",
+   "markPrice": "0.5291",
+   "indexPrice": "0.5291",
+   "lastFundingRate": "0.00005000",
+   "nextFundingTime": 1796846400000,
+   "fundingIntervalHours": 4,
+   "minFundingRate": "-0.02",
+   "maxFundingRate": "0.02",
+   "updateTime": 1796832000000
+  },
+  {
+   "symbol": "ETH-USDT",
+   "markPrice": "1512.09",
+   "indexPrice": "1512.93",
+   "lastFundingRate": "0.00010000",
+   "nextFundingTime": 1796860800000,
+   "fundingIntervalHours": 8,
+   "minFundingRate": "-0.003000",
+   "maxFundingRate": "0.003000",
+   "updateTime": 1796832000000
+  }
+ ]
+}

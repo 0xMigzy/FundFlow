@@ -1,0 +1,8 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "functions": {
+    "src/app/api/cron/snapshot/route.ts": {
+      "regions": ["fra1"]
+    }
+  }
+}

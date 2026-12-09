@@ -19,8 +19,8 @@ import {
   type VenueSummary,
 } from "@/lib/discover-model";
 import type { FailedCheck, Grade } from "@/lib/grades";
-import { getMarketData, getSpotRows } from "@/lib/market-data";
-import { buildPairs, pairsBestFirst, topSpotRow, toPairMarket, type PairRow, type SpotRow } from "@/lib/scanner-model";
+import { getMarketData, getPairData, getSpotRows } from "@/lib/market-data";
+import { bestPairs, topSpotRow, type PairRow, type SpotRow } from "@/lib/scanner-model";
 import { snapshotNear, type Snapshot } from "@/lib/snapshot-store";
 import { historyKey } from "@/lib/venues";
 
@@ -58,10 +58,14 @@ export async function getDiscoverData(): Promise<DiscoverData> {
   "use cache";
   cacheLife({ stale: 60, revalidate: 120, expire: 3600 });
 
-  const [{ fetchedAt, markets, logos }, spot, categoryCoins] = await Promise.all([
+  const [{ fetchedAt, markets, logos }, spot, categoryCoins, pairs] = await Promise.all([
     getMarketData(),
     getSpotRows(),
     Promise.allSettled(COIN_CATEGORIES.map((c) => getCategoryCoins(c.id))),
+    getPairData().catch((error: unknown) => {
+      console.error("Perp + perp pick unavailable:", error);
+      return null;
+    }),
   ]);
 
   const categoryDefs: CategoryDef[] = COIN_CATEGORIES.flatMap((c, i) => {
@@ -86,7 +90,7 @@ export async function getDiscoverData(): Promise<DiscoverData> {
     spotPerp,
     spotPerpGrade: row && spotPerp ? { grade: row.grade, status: row.status, failed: row.failed } : null,
     spotRowsEmpty: spot.rows.length === 0,
-    perpPerp: pairsBestFirst(buildPairs(markets.map(toPairMarket)))[0] ?? null,
+    perpPerp: pairs ? (bestPairs(pairs.universe, Object.fromEntries(pairs.venues.map((v) => [v.id, v])), () => true)[0] ?? null) : null,
     tradfi: topSpotRow(spot.rows, "rwa"),
     categories: summarizeCategories(markets, categoryDefs),
     how: spotPerp ? howItWorksFigures(spotPerp, markets) : null,
