@@ -1,0 +1,40 @@
+{
+ "slot": 479388033,
+ "blockTime": 1796817500,
+ "version": 0,
+ "meta": {
+  "err": {
+   "InstructionError": [
+    6,
+    {
+     "Custom": 24578
+    }
+   ]
+  }
+ },
+ "transaction": {
+  "signatures": [
+   "gfqUqETj36cgoE51sNdCdsgST2Rhgx5sKDLetZTYDDnmdjvwQ89b7LJtq5MgBDFYwyDZXVdAE3C6u7ujfYrEz5Z"
+  ],
+  "message": {
+   "accountKeys": [
+    "C2ceeUATMvWK5cwmqQcMvzjxzomHVm97SwZCmPMdAAB9",
+    "2U32rSzzrQS3eVmGHsnbw5kcqKF3wQXpHGd3hMq5YJok",
+    "2nHGAaEw3D5dd4hVueaUNoygkQFmoeKqRQWnSPqSMFUC",
+    "2rueSrdyKJVS6LtYswNSFF7XpREqKrPQNeCVQk3xQ8WB",
+    "2zskx2iyCvb6Stg7RBZkt1f6MrF4dpYtMG3yMvKwqtUZ",
+    "3KCKozbAaF75qEU33jtzozcJ29yJuaLJTy2jFdzUY8bT",
+    "Bk11RA3c8BX4Q4YknB9bgZHu6ZuNcRrCVQuk7Ne2c4iq",
+    "Cm5wBBtANNaMVjujv7pvzFnKNSDeqeQ5DfnnjnuehX62",
+    "DMRWZvvsrTbYwDpx41KQhvd82Z5NWiqDLG8y63rxTsfS",
+    "HCrPXLByGqRh2szQi3gj7oRdRVBNi1gccAyn4CQCT3HK",
+    "11111111111111111111111111111111",
+    "ComputeBudget111111111111111111111111111111",
+    "L2TExMFKdjpN9kozasaurPirfHy9P8sbXoAN1qA3S95",
+    "SysvarRecentB1ockHashes11111111111111111111",
+    "EtrnLzgbS7nMMy5fbD42kXiUzGg8XQzJ972Xtk1cjWih",
+    "GdxfTLSsdSY37G6fZoYtdGDSfgFnbT2EmRpuePZxWShS"
+   ]
+  }
+ }
+}

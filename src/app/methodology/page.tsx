@@ -12,6 +12,7 @@ import {
   STEADY_MIN_POSITIVE_SHARE,
 } from "@/lib/grades";
 import { HISTORY_HOURS, HISTORY_MIN_HOURS } from "@/lib/history";
+import { HEDGE_SLIPPAGE_BPS, MAX_TRANSACTION_ACCOUNTS, MAX_TRANSACTION_BYTES } from "@/lib/hedge-tx";
 import {
   bpsOfUsd,
   breakEvenDays,
@@ -133,6 +134,8 @@ function workedExamples() {
 }
 
 const venueCount = formatInteger(SOLANA_VENUES.length);
+/** One-click hedges are on once FundFlow's Phoenix lookup table is configured. */
+const ONE_CLICK = Boolean(process.env.NEXT_PUBLIC_PHOENIX_LUT);
 const SOURCES = [
   {
     name: "CoinGecko API",
@@ -170,6 +173,22 @@ const SOURCES = [
     use: `For each Phoenix market's spot token: what buying ${formatUsd(SPOT_PERP_SIZE_USD)} and selling it straight back would lose, the price paid, and whether Jupiter verifies the mint`,
     refresh: "Hourly, a batch of markets at a time",
   },
+  ...(ONE_CLICK
+    ? [
+        {
+          name: "Jupiter",
+          endpoint: "Swap API /build",
+          use: "A live quote and the swap instructions for a one-click hedge",
+          refresh: "When you open a hedge, again every 30 seconds",
+        },
+        {
+          name: "Phoenix API",
+          endpoint: "/v1/trader/state · mark price",
+          use: "Whether your wallet can trade on Phoenix, and the short's price limit",
+          refresh: "When you open a hedge",
+        },
+      ]
+    : []),
   {
     name: "Venue APIs",
     endpoint: "Phoenix · Pacifica · BULK",
@@ -388,10 +407,22 @@ export default function MethodologyPage() {
             <b className="font-semibold text-foreground">Find and compare hedges.</b> Both scanners and Discover update
             from live market data every few minutes.
           </li>
+          {ONE_CLICK && (
+            <li>
+              <b className="font-semibold text-foreground">Hedge in one click on Phoenix.</b> For a wallet Phoenix has
+              activated, Hedge builds one transaction that buys the coin on Jupiter, deposits the same amount of USDC as
+              Phoenix margin and shorts the same dollar size. You sign once. The short must fill completely within{" "}
+              {formatPercent(HEDGE_SLIPPAGE_BPS / 10_000, { decimals: 0 })} of the mark price and the swap within{" "}
+              {formatPercent(HEDGE_SLIPPAGE_BPS / 10_000, { decimals: 0 })} of its quote; otherwise the whole
+              transaction fails and nothing changes. Before your wallet is asked, FundFlow checks your USDC and SOL,
+              that the transaction fits Solana&apos;s limits ({formatInteger(MAX_TRANSACTION_BYTES)} bytes,{" "}
+              {formatInteger(MAX_TRANSACTION_ACCOUNTS)} accounts) and that it succeeds in a simulation.
+            </li>
+          )}
           <li>
             <b className="font-semibold text-foreground">Open the trade on the venue.</b> Trade ↗ opens the market on
-            Phoenix, Pacifica or BULK in a new tab, where you place the order with your own wallet. For Spot + perp you
-            buy the spot leg on Jupiter yourself. FundFlow doesn&apos;t place trades.
+            Phoenix, Pacifica or BULK in a new tab, where you place the order with your own wallet.
+            {ONE_CLICK ? " Perp + perp is always two trades you place yourself." : " For Spot + perp you buy the spot leg on Jupiter yourself."}
           </li>
           <li>
             <b className="font-semibold text-foreground">See your balances.</b> Connecting a wallet shows its SOL and USDC

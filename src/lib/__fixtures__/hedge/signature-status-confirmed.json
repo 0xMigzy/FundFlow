@@ -1,0 +1,16 @@
+{
+ "context": {
+  "slot": 479388089
+ },
+ "value": [
+  {
+   "slot": 479388034,
+   "confirmations": null,
+   "status": {
+    "Ok": null
+   },
+   "err": null,
+   "confirmationStatus": "finalized"
+  }
+ ]
+}

@@ -12,6 +12,10 @@ export type RateLimiter = {
 
 /** JSON-RPC calls a client may make through /api/rpc per minute. */
 export const RPC_RATE_LIMIT: RateLimit = { limit: 120, windowSeconds: 60 };
+/** Hedge builds (each quotes Jupiter and simulates) a client may request per minute. */
+export const HEDGE_RATE_LIMIT: RateLimit = { limit: 20, windowSeconds: 60 };
+/** Phoenix activation checks and saved trades a client may request per minute. */
+export const LOOKUP_RATE_LIMIT: RateLimit = { limit: 60, windowSeconds: 60 };
 
 function windowOf(nowMs: number, { windowSeconds }: RateLimit) {
   const start = Math.floor(nowMs / 1000 / windowSeconds) * windowSeconds;

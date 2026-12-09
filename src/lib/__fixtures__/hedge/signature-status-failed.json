@@ -1,0 +1,30 @@
+{
+ "context": {
+  "slot": 479388096
+ },
+ "value": [
+  {
+   "slot": 479388033,
+   "confirmations": null,
+   "status": {
+    "Err": {
+     "InstructionError": [
+      6,
+      {
+       "Custom": 24578
+      }
+     ]
+    }
+   },
+   "err": {
+    "InstructionError": [
+     6,
+     {
+      "Custom": 24578
+     }
+    ]
+   },
+   "confirmationStatus": "finalized"
+  }
+ ]
+}

@@ -77,3 +77,43 @@ export async function getJupiterTokens(mints: readonly string[]): Promise<Map<st
   }
   return found;
 }
+
+/**
+ * Jupiter Swap V2 /build: a live USDC → `outputMint` quote as raw instructions
+ * (https://developers.jup.ag/docs/api-reference/swap/build.md). v0 with lookup
+ * tables; `maxAccounts` keeps the route small enough to share a transaction.
+ */
+export async function fetchJupiterBuild(input: {
+  outputMint: string;
+  usdcUnits: bigint;
+  taker: string;
+  maxAccounts: number;
+  slippageBps: number;
+}): Promise<unknown> {
+  const apiKey = process.env.JUPITER_API_KEY;
+  const params = new URLSearchParams({
+    inputMint: USDC_MINT,
+    outputMint: input.outputMint,
+    amount: input.usdcUnits.toString(),
+    taker: input.taker,
+    slippageBps: String(input.slippageBps),
+    maxAccounts: String(input.maxAccounts),
+    transactionVersion: "0",
+  });
+  const res = await fetch(`${BASE_URL}/build?${params}`, {
+    headers: apiKey ? { "x-api-key": apiKey } : {},
+    signal: AbortSignal.timeout(10_000),
+  });
+  if (res.ok) return res.json();
+  const body = z.object({ error: z.string() }).safeParse(await res.json().catch(() => null));
+  throw new JupiterBuildError(res.status, body.success ? body.data.error : null);
+}
+
+export class JupiterBuildError extends Error {
+  constructor(
+    readonly status: number,
+    readonly reason: string | null
+  ) {
+    super(`Jupiter /build returned ${status}${reason ? `: ${reason}` : ""}`);
+  }
+}

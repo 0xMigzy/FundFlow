@@ -1,0 +1,121 @@
+// The one-click hedge as the browser sees it: quote → preview → sign → send →
+// confirm, with every way out. Pure, so each step and error is testable.
+import type { HedgeBuild, HedgeFailureKind } from "@/lib/hedge";
+
+export const CANCELLED_MESSAGE = "Cancelled. Nothing was sent.";
+export const REVERTED_MESSAGE = "Nothing changed: both legs were reverted.";
+export const EXPIRED_NOTICE = "The quote expired, so here's a fresh one.";
+
+type Built = Extract<HedgeBuild, { ok: true }>;
+
+export type HedgeFlowState =
+  | { step: "quoting"; notice?: string }
+  | { step: "preview"; build: Built; notice?: string }
+  | { step: "blocked"; kind: HedgeFailureKind | "error"; message: string }
+  | { step: "signing"; build: Built }
+  | { step: "confirming"; build: Built; signature: string }
+  | { step: "done"; signature: string }
+  | { step: "failed"; message: string; signature?: string };
+
+export type HedgeFlowEvent =
+  | { type: "quoted"; result: HedgeBuild }
+  | { type: "quoteFailed"; message: string }
+  | { type: "expired" }
+  | { type: "requote" }
+  | { type: "sign" }
+  | { type: "rejected" }
+  | { type: "sendExpired" }
+  | { type: "sent"; signature: string }
+  | { type: "sendFailed"; message: string }
+  | { type: "landed" }
+  | { type: "reverted" };
+
+export function hedgeFlow(state: HedgeFlowState, event: HedgeFlowEvent): HedgeFlowState {
+  switch (event.type) {
+    case "quoted":
+      if (state.step !== "quoting") return state;
+      if (event.result.ok) return { step: "preview", build: event.result };
+      if (event.result.kind === "expired") return { step: "quoting", notice: EXPIRED_NOTICE };
+      return { step: "blocked", kind: event.result.kind, message: event.result.message };
+    case "quoteFailed":
+      return state.step === "quoting" ? { step: "blocked", kind: "error", message: event.message } : state;
+    case "expired":
+      return state.step === "preview" ? { step: "quoting", notice: EXPIRED_NOTICE } : state;
+    case "requote":
+      return state.step === "blocked" || state.step === "failed" || state.step === "preview" ? { step: "quoting" } : state;
+    case "sign":
+      return state.step === "preview" ? { step: "signing", build: state.build } : state;
+    case "rejected":
+      return state.step === "signing" ? { step: "preview", build: state.build, notice: CANCELLED_MESSAGE } : state;
+    case "sendExpired":
+      return state.step === "signing" || state.step === "confirming" ? { step: "quoting", notice: EXPIRED_NOTICE } : state;
+    case "sent":
+      return state.step === "signing" ? { step: "confirming", build: state.build, signature: event.signature } : state;
+    case "sendFailed":
+      return state.step === "signing" ? { step: "failed", message: event.message } : state;
+    case "landed":
+      return state.step === "confirming" ? { step: "done", signature: state.signature } : state;
+    case "reverted":
+      return state.step === "confirming" ? { step: "failed", message: REVERTED_MESSAGE, signature: state.signature } : state;
+  }
+}
+
+const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null;
+
+/** /api/hedge's answer, or null for anything that isn't one (an error page, a bare { error }). */
+export function parseHedgeResponse(body: unknown): HedgeBuild | null {
+  if (!isRecord(body)) return null;
+  if (body.ok === true) {
+    const { transaction, lastValidBlockHeight, expiresAt, quote } = body;
+    if (typeof transaction !== "string" || typeof lastValidBlockHeight !== "string" || typeof expiresAt !== "number") return null;
+    if (!isRecord(quote) || !isRecord(quote.spot) || !isRecord(quote.short)) return null;
+    // Our own route built the quote; its fields are typed there.
+    return body as Extract<HedgeBuild, { ok: true }>;
+  }
+  if (body.ok === false && typeof body.kind === "string" && typeof body.message === "string") {
+    return body as Extract<HedgeBuild, { ok: false }>;
+  }
+  return null;
+}
+
+/** Wallet errors and their causes, flattened to messages and codes. */
+function errorChain(error: unknown): { message: string; code: unknown }[] {
+  const out: { message: string; code: unknown }[] = [];
+  let current: unknown = error;
+  for (let depth = 0; depth < 4 && current && typeof current === "object"; depth++) {
+    out.push({
+      message: "message" in current && typeof current.message === "string" ? current.message : "",
+      code: "code" in current ? current.code : undefined,
+    });
+    current = "error" in current ? current.error : "cause" in current ? current.cause : null;
+  }
+  return out;
+}
+
+/** The person closed or declined the wallet's prompt (EIP-1193 code 4001, or the wallet's own words). */
+export function isWalletRejection(error: unknown): boolean {
+  return errorChain(error).some(({ message, code }) => code === 4001 || /reject|declin|denied|cancel/i.test(message));
+}
+
+/** The RPC refused the transaction because its blockhash is gone: the quote expired before it was sent. */
+export function isExpiredSendError(error: unknown): boolean {
+  return errorChain(error).some(({ message }) => /blockhash not found|block height exceeded|BlockhashNotFound/i.test(message));
+}
+
+export type SignatureStatus = { confirmationStatus?: string | null; err: unknown } | null;
+
+/** One poll of a sent transaction: landed, reverted on-chain, still pending, or never landed before its blockhash expired. */
+export function confirmationOutcome(input: {
+  status: SignatureStatus;
+  blockHeight: number;
+  lastValidBlockHeight: number;
+}): "landed" | "reverted" | "pending" | "expired" {
+  const { status } = input;
+  if (status && (status.confirmationStatus === "confirmed" || status.confirmationStatus === "finalized")) {
+    return status.err === null ? "landed" : "reverted";
+  }
+  if (!status && input.blockHeight > input.lastValidBlockHeight) return "expired";
+  return "pending";
+}
+
+export const solscanTransactionUrl = (signature: string) => `https://solscan.io/tx/${signature}`;

@@ -1,0 +1,122 @@
+import "server-only";
+
+import { getAddressLookupTableDecoder } from "@solana-program/address-lookup-table";
+import { address, getAddressEncoder, getBase64Encoder, getProgramDerivedAddress, isAddress, type Address } from "@solana/kit";
+import { z } from "zod";
+
+import type { HedgeDeps } from "@/lib/hedge";
+import { HEDGE_SLIPPAGE_BPS } from "@/lib/hedge-tx";
+import { fetchJupiterBuild, JupiterBuildError } from "@/lib/jupiter";
+import { fetchTraderActivated, phoenixHedgeInstructions, phoenixMarket } from "@/lib/phoenix-sdk";
+import { PlainError, rpcCall } from "@/lib/solana-rpc";
+import { USDC_MINT } from "@/lib/wallet";
+
+const TOKEN_PROGRAM = address("TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA");
+const ASSOCIATED_TOKEN_PROGRAM = address("ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL");
+const TABLE_TTL_MS = 10 * 60 * 1000;
+
+/** FundFlow's Phoenix lookup table from NEXT_PUBLIC_PHOENIX_LUT, or null when unset. */
+export function lookupTableAddress(): Address | null {
+  const value = process.env.NEXT_PUBLIC_PHOENIX_LUT?.trim();
+  return value && isAddress(value) ? value : null;
+}
+
+const accountSchema = z.object({ value: z.object({ data: z.tuple([z.string(), z.literal("base64")]) }).nullable() });
+
+/** A lookup table's authority and addresses, or null when the account doesn't exist. */
+export async function fetchLookupTable(table: Address): Promise<{ authority: Address | null; addresses: Address[] } | null> {
+  const { value } = await rpcCall("getAccountInfo", [table, { encoding: "base64", commitment: "confirmed" }], accountSchema);
+  if (!value) return null;
+  const decoded = getAddressLookupTableDecoder().decode(getBase64Encoder().encode(value.data[0]));
+  return { authority: decoded.authority.__option === "Some" ? decoded.authority.value : null, addresses: [...decoded.addresses] };
+}
+
+let cachedTable: { at: number; value: { address: Address; addresses: Address[] } | null } | undefined;
+
+async function lookupTable(): Promise<{ address: Address; addresses: Address[] } | null> {
+  const table = lookupTableAddress();
+  if (!table) return null;
+  if (cachedTable && cachedTable.value?.address === table && Date.now() - cachedTable.at < TABLE_TTL_MS) return cachedTable.value;
+  const loaded = await fetchLookupTable(table);
+  const value = loaded ? { address: table, addresses: loaded.addresses } : null;
+  cachedTable = { at: Date.now(), value };
+  return value;
+}
+
+async function usdcAccount(owner: Address): Promise<Address> {
+  const encode = getAddressEncoder();
+  const [ata] = await getProgramDerivedAddress({
+    programAddress: ASSOCIATED_TOKEN_PROGRAM,
+    seeds: [encode.encode(owner), encode.encode(TOKEN_PROGRAM), encode.encode(address(USDC_MINT))],
+  });
+  return ata;
+}
+
+const parsedAccountSchema = z.object({
+  value: z
+    .object({ data: z.object({ parsed: z.object({ info: z.record(z.string(), z.unknown()) }) }) })
+    .nullable(),
+});
+const tokenAmountSchema = z.object({ tokenAmount: z.object({ amount: z.string() }) });
+const mintSchema = z.object({ decimals: z.number().int().nonnegative() });
+const simulationSchema = z.object({
+  value: z.object({
+    err: z.unknown(),
+    logs: z.array(z.string()).nullable().optional(),
+    unitsConsumed: z.number().nullable().optional(),
+  }),
+});
+
+/** Jupiter, Phoenix and Solana for the hedge route. Failures a person can act on come out as PlainError. */
+export function serverHedgeDeps(): HedgeDeps {
+  return {
+    lookupTable,
+    traderActivated: fetchTraderActivated,
+    market: phoenixMarket,
+    async balances(wallet) {
+      const [balance, usdc] = await Promise.all([
+        rpcCall("getBalance", [wallet, { commitment: "confirmed" }], z.object({ value: z.number() })),
+        rpcCall("getAccountInfo", [await usdcAccount(wallet), { encoding: "jsonParsed", commitment: "confirmed" }], parsedAccountSchema),
+      ]);
+      const usdcUnits = usdc.value ? BigInt(tokenAmountSchema.parse(usdc.value.data.parsed.info).tokenAmount.amount) : 0n;
+      return { lamports: balance.value, usdcUnits };
+    },
+    async spotDecimals(mint) {
+      const { value } = await rpcCall("getAccountInfo", [mint, { encoding: "jsonParsed", commitment: "confirmed" }], parsedAccountSchema);
+      if (!value) throw new PlainError("The spot token's mint wasn't found on Solana.");
+      return mintSchema.parse(value.data.parsed.info).decimals;
+    },
+    async jupiterBuild({ outputMint, usdcUnits, taker, maxAccounts }) {
+      try {
+        return await fetchJupiterBuild({ outputMint, usdcUnits, taker, maxAccounts, slippageBps: HEDGE_SLIPPAGE_BPS });
+      } catch (error) {
+        if (error instanceof JupiterBuildError && error.status === 400) {
+          throw new PlainError("Jupiter has no route to buy this token right now.");
+        }
+        if (error instanceof JupiterBuildError && error.status === 429) {
+          throw new PlainError("Jupiter is busy. Try again in a moment.");
+        }
+        throw error;
+      }
+    },
+    phoenixInstructions: phoenixHedgeInstructions,
+    async missingAccounts(addresses) {
+      if (addresses.length === 0) return [];
+      const { value } = await rpcCall(
+        "getMultipleAccounts",
+        [addresses, { encoding: "base64", commitment: "confirmed", dataSlice: { offset: 0, length: 0 } }],
+        z.object({ value: z.array(z.unknown().nullable()) })
+      );
+      return addresses.filter((_, i) => value[i] === null);
+    },
+    async simulate(transaction) {
+      const { value } = await rpcCall(
+        "simulateTransaction",
+        [transaction, { encoding: "base64", sigVerify: false, replaceRecentBlockhash: true, commitment: "confirmed" }],
+        simulationSchema
+      );
+      return { err: value.err ?? null, logs: value.logs ?? null, unitsConsumed: value.unitsConsumed ?? null };
+    },
+    now: () => Date.now(),
+  };
+}

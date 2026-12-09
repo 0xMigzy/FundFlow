@@ -14,6 +14,7 @@ describe("parseRpcRequest", () => {
   it("allows exactly the wallet's methods", () => {
     expect([...RPC_ALLOWED_METHODS].sort()).toEqual([
       "getBalance",
+      "getBlockHeight",
       "getLatestBlockhash",
       "getSignatureStatuses",
       "getSignaturesForAddress",

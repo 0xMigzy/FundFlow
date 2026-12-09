@@ -4,6 +4,9 @@ import { useId, useMemo, useState } from "react";
 import { cn } from "cn";
 
 import { GradeBadge } from "@/components/grade-badge";
+import { HedgeButton, ONE_CLICK_READY } from "@/components/hedge/hedge-button";
+import { HedgeDialog } from "@/components/hedge/hedge-dialog";
+import { usePhoenixActivation } from "@/components/hedge/use-phoenix-activation";
 import { SPOT_COPY } from "@/components/scanner/copy";
 import {
   CoinCell,
@@ -46,6 +49,9 @@ export function SpotScanner({ rows, fetchedAt }: { rows: SpotRow[]; fetchedAt: n
   const [amountText, setAmountText] = useState(formatInteger(SPOT_PERP_SIZE_USD));
   const watchlist = useWatchlist();
   const ids = useId();
+  const activation = usePhoenixActivation();
+  // One dialog for the table; `session` gives each opening a fresh quote.
+  const [hedge, setHedge] = useState<{ row: SpotRow; amountUsd: number; session: number; open: boolean } | null>(null);
 
   const amount = parseAmount(amountText);
   const amountUsd = amount ?? SPOT_PERP_SIZE_USD;
@@ -181,9 +187,21 @@ export function SpotScanner({ rows, fetchedAt }: { rows: SpotRow[]; fetchedAt: n
                       <GradeBadge state={r} />
                     </td>
                     <td className="row-full row-action px-4 py-3.5 text-right">
-                      <TradeLink href={r.marketUrl} srText={`short ${r.asset.symbol} on Phoenix`}>
-                        Trade
-                      </TradeLink>
+                      <div className="flex flex-wrap justify-end gap-2 max-sm:[&>*]:flex-1">
+                        {ONE_CLICK_READY && (
+                          <HedgeButton
+                            symbol={r.asset.symbol}
+                            activation={activation}
+                            disabled={amount === null}
+                            onHedge={() =>
+                              setHedge((h) => ({ row: r, amountUsd, session: (h?.session ?? 0) + 1, open: true }))
+                            }
+                          />
+                        )}
+                        <TradeLink href={r.marketUrl} srText={`short ${r.asset.symbol} on Phoenix`}>
+                          Trade
+                        </TradeLink>
+                      </div>
                     </td>
                   </tr>
                 ))}
@@ -192,6 +210,15 @@ export function SpotScanner({ rows, fetchedAt }: { rows: SpotRow[]; fetchedAt: n
           </div>
         )}
       </section>
+      {hedge && (
+        <HedgeDialog
+          key={hedge.session}
+          row={hedge.row}
+          amountUsd={hedge.amountUsd}
+          open={hedge.open}
+          onOpenChange={(open) => setHedge((h) => (h ? { ...h, open } : h))}
+        />
+      )}
     </>
   );
 }

@@ -1,6 +1,15 @@
 import { describe, expect, it } from "vitest";
 import {
   aprChangePoints,
+  baseUnitsForUsd,
+  computeUnitLimitFor,
+  formatUnits,
+  hedgeUsdcUnits,
+  lotSize,
+  networkFeeLamports,
+  sellPriceLimitUsd,
+  shortfallUnits,
+  usdToUnits,
   bpsOfUsd,
   breakEvenDays,
   dailyFundingUsd,
@@ -253,5 +262,70 @@ describe("wallet balances", () => {
     expect(formatTokenAmountShort(9_999.99)).toBe("9,999.99");
     expect(formatTokenAmountShort(12_345.6)).toBe("12.3k");
     expect(formatTokenAmountShort(9_000_003.43)).toBe("9M");
+  });
+});
+
+describe("one-click hedge", () => {
+  it("turns dollars into raw token units, rounding down", () => {
+    expect(usdToUnits(10, 6)).toBe(10_000_000n);
+    expect(usdToUnits(12.3456789, 6)).toBe(12_345_678n);
+    expect(usdToUnits(0.0000001, 6)).toBe(0n);
+  });
+
+  it("needs the size in USDC twice: the spot buy and the Phoenix margin", () => {
+    expect(hedgeUsdcUnits(10)).toBe(20_000_000n);
+    expect(hedgeUsdcUnits(1_000.5)).toBe(2_001_000_000n);
+  });
+
+  it("sizes the short in whole Phoenix lots, never above the dollar amount", () => {
+    // $10 at $60.77 = 0.16455… SOL; SOL lots are 0.01.
+    expect(baseUnitsForUsd(10, 60.77, 2)).toBe("0.16");
+    // JUP lots are whole tokens.
+    expect(baseUnitsForUsd(10, 0.3337, 0)).toBe("29");
+    // TSLA lots are 0.001 shares.
+    expect(baseUnitsForUsd(1_000, 356.49, 3)).toBe("2.805");
+    // Under one lot: nothing to short.
+    expect(baseUnitsForUsd(1, 356.49, 2)).toBe("0");
+    // PUMP, kBONK, kPEPE and kSHIB trade in lots of 100 (baseLotsDecimals −2).
+    expect(baseUnitsForUsd(10, 0.00185, -2)).toBe("5400");
+    expect(baseUnitsForUsd(0.1, 0.00185, -2)).toBe("0");
+  });
+
+  it("writes a market's lot size from its lot decimals", () => {
+    expect(lotSize(2)).toBe("0.01");
+    expect(lotSize(0)).toBe("1");
+    expect(lotSize(-2)).toBe("100");
+  });
+
+  it("caps a short's fill price 1% under the mark", () => {
+    expect(sellPriceLimitUsd(60, 100)).toBeCloseTo(59.4, 12);
+    expect(sellPriceLimitUsd(356.49, 50)).toBeCloseTo(354.70755, 9);
+  });
+
+  it("prices the network fee: 5,000 lamports a signature plus the priority fee", () => {
+    // 100,000 micro-lamports per CU × 363,000 CU = 36,300 lamports.
+    expect(networkFeeLamports({ signatures: 1, computeUnitPriceMicroLamports: 100_000, computeUnitLimit: 363_000 })).toBe(41_300);
+    // Partial lamports round up, as the runtime charges them.
+    expect(networkFeeLamports({ signatures: 1, computeUnitPriceMicroLamports: 1, computeUnitLimit: 1 })).toBe(5_001);
+    expect(networkFeeLamports({ signatures: 1, computeUnitPriceMicroLamports: 0, computeUnitLimit: 1_400_000 })).toBe(5_000);
+  });
+
+  it("sets the compute limit 20% above what the simulation used, within Solana's maximum", () => {
+    expect(computeUnitLimitFor(302_368)).toBe(362_842);
+    expect(computeUnitLimitFor(1_300_000)).toBe(1_400_000);
+  });
+
+  it("writes raw token units exactly, so a shortfall is never rounded away", () => {
+    expect(formatUnits(15_000_000n, 6)).toBe("15");
+    expect(formatUnits(3_997_186n, 9)).toBe("0.003997186");
+    expect(formatUnits(1_234_500_000n, 6)).toBe("1,234.5");
+    expect(formatUnits(4_000n, 6)).toBe("0.004");
+    expect(formatUnits(0n, 9)).toBe("0");
+  });
+
+  it("reports how much is missing, or nothing", () => {
+    expect(shortfallUnits(5_000_000n, 20_000_000n)).toBe(15_000_000n);
+    expect(shortfallUnits(20_000_000n, 20_000_000n)).toBe(0n);
+    expect(shortfallUnits(30_000_000n, 20_000_000n)).toBe(0n);
   });
 });

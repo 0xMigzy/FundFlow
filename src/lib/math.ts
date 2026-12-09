@@ -172,6 +172,88 @@ export function valueUsd(amount: number, priceUsd: number): number {
 }
 
 // ---------------------------------------------------------------------------
+// One-click hedge
+
+/** Truncates a non-negative number to `decimals` places as a digit string without the point ("12.3456" at 2 → "1234"). */
+function truncatedDigits(value: number, decimals: number): string {
+  const [whole, fraction = ""] = value.toFixed(Math.min(decimals + 6, 100)).split(".");
+  return whole + fraction.slice(0, decimals);
+}
+
+/** Dollars (or tokens) as raw units with `decimals`, rounded down. Via decimal strings: 0.57 × 10⁶ is 569,999.99… in floating point. */
+export function usdToUnits(amount: number, decimals: number): bigint {
+  return BigInt(truncatedDigits(amount, decimals));
+}
+
+const USDC_UNITS_DECIMALS = 6;
+
+/** USDC a hedge of `amountUsd` per leg spends: the spot buy plus the same amount deposited as Phoenix margin. */
+export function hedgeUsdcUnits(amountUsd: number): bigint {
+  return 2n * usdToUnits(amountUsd, USDC_UNITS_DECIMALS);
+}
+
+/**
+ * The short's size in base units, rounded down to whole lots of 10^-lotDecimals
+ * (negative decimals are lots of 10, 100… tokens); "0" when under one lot.
+ */
+export function baseUnitsForUsd(amountUsd: number, priceUsd: number, lotDecimals: number): string {
+  const units = amountUsd / priceUsd;
+  if (lotDecimals < 0) {
+    const lot = 10n ** BigInt(-lotDecimals);
+    return ((BigInt(truncatedDigits(units, 0)) / lot) * lot).toString();
+  }
+  const digits = truncatedDigits(units, lotDecimals);
+  if (BigInt(digits) === 0n) return "0";
+  if (lotDecimals === 0) return digits;
+  const padded = digits.padStart(lotDecimals + 1, "0");
+  return `${padded.slice(0, -lotDecimals)}.${padded.slice(-lotDecimals)}`;
+}
+
+/** One lot in base units: 10^-lotDecimals ("0.01", "1", "100"). */
+export function lotSize(lotDecimals: number): string {
+  return lotDecimals > 0 ? `0.${"1".padStart(lotDecimals, "0")}` : (10n ** BigInt(-lotDecimals)).toString();
+}
+
+/** Lowest price a short (a sell) may fill at: `slippageBps` under the mark. */
+export function sellPriceLimitUsd(markPriceUsd: number, slippageBps: number): number {
+  return markPriceUsd * (1 - slippageBps / 10_000);
+}
+
+const LAMPORTS_PER_SIGNATURE = 5_000;
+const MICRO_LAMPORTS_PER_LAMPORT = 1_000_000;
+
+/** Network fee in lamports: 5,000 per signature plus the priority fee (price × compute limit), rounded up. */
+export function networkFeeLamports(input: {
+  signatures: number;
+  computeUnitPriceMicroLamports: number;
+  computeUnitLimit: number;
+}): number {
+  const priority = Math.ceil((input.computeUnitPriceMicroLamports * input.computeUnitLimit) / MICRO_LAMPORTS_PER_LAMPORT);
+  return LAMPORTS_PER_SIGNATURE * input.signatures + priority;
+}
+
+/** Solana's per-transaction compute maximum. */
+export const MAX_COMPUTE_UNITS = 1_400_000;
+
+/** Compute limit for a transaction: 20% above what its simulation used, capped at Solana's maximum. */
+export function computeUnitLimitFor(unitsConsumed: number): number {
+  return Math.min(MAX_COMPUTE_UNITS, Math.ceil(unitsConsumed * 1.2));
+}
+
+/** How many raw units are missing to reach `need`; 0 when `have` covers it. */
+export function shortfallUnits(have: bigint, need: bigint): bigint {
+  return need > have ? need - have : 0n;
+}
+
+/** Raw token units as an exact decimal ("3997186" at 9 → "0.003997186"), grouped, trailing zeros dropped. */
+export function formatUnits(raw: bigint, decimals: number): string {
+  const scale = 10n ** BigInt(decimals);
+  const whole = (raw / scale).toLocaleString("en-US");
+  const fraction = (raw % scale).toString().padStart(decimals, "0").replace(/0+$/, "");
+  return fraction ? `${whole}.${fraction}` : whole;
+}
+
+// ---------------------------------------------------------------------------
 // Formatting
 
 const MINUS = "−";

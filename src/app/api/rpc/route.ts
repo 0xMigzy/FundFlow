@@ -1,12 +1,5 @@
-import { getDb } from "@/lib/db";
-import {
-  clientKey,
-  createMemoryRateLimiter,
-  createTursoRateLimiter,
-  RPC_RATE_LIMIT,
-  type RateLimiter,
-  type RateLimitResult,
-} from "@/lib/rate-limit";
+import { RPC_RATE_LIMIT } from "@/lib/rate-limit";
+import { routeRateLimiter } from "@/lib/route-rate-limit";
 import { MAX_RPC_BODY_BYTES, parseRpcRequest, rpcError } from "@/lib/rpc-proxy";
 
 // The wallet connection's endpoint. Forwards allow-listed JSON-RPC calls to
@@ -15,25 +8,7 @@ import { MAX_RPC_BODY_BYTES, parseRpcRequest, rpcError } from "@/lib/rpc-proxy";
 const INTERNAL_ERROR = -32603;
 const RATE_LIMITED = -32005;
 
-// Per instance: Turso when configured (shared across instances), memory otherwise
-// and as the fallback when Turso can't be reached.
-const memoryLimiter = createMemoryRateLimiter(RPC_RATE_LIMIT);
-let tursoLimiter: RateLimiter | null | undefined;
-
-async function rateLimit(key: string, cost: number): Promise<RateLimitResult> {
-  if (tursoLimiter === undefined) {
-    const db = getDb();
-    tursoLimiter = db ? createTursoRateLimiter(db, RPC_RATE_LIMIT) : null;
-  }
-  if (tursoLimiter) {
-    try {
-      return await tursoLimiter.hit(key, Date.now(), cost);
-    } catch (error) {
-      console.error("RPC proxy: rate limit store unavailable, using memory:", error);
-    }
-  }
-  return memoryLimiter.hit(key, Date.now(), cost);
-}
+const rateLimit = routeRateLimiter(RPC_RATE_LIMIT, "rpc");
 
 function json(body: unknown, status: number, headers: Record<string, string> = {}) {
   return Response.json(body, { status, headers: { "cache-control": "no-store", ...headers } });
@@ -49,7 +24,7 @@ export async function POST(request: Request) {
   const parsed = parseRpcRequest(await request.text());
   if (!parsed.ok) return json(parsed.body, parsed.status);
 
-  const limit = await rateLimit(clientKey(request.headers), parsed.calls);
+  const limit = await rateLimit(request.headers, parsed.calls);
   if (!limit.allowed) {
     const id = Array.isArray(parsed.payload) ? null : parsed.payload.id;
     return json(rpcError(id, RATE_LIMITED, "Too many requests"), 429, {

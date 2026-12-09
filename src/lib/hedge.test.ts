@@ -1,0 +1,176 @@
+import { address, getBase64Encoder, getCompiledTransactionMessageDecoder, getTransactionDecoder } from "@solana/kit";
+import { describe, expect, it } from "vitest";
+import jupBuildJson from "./__fixtures__/hedge/jupiter-build-jup-max64.json";
+import solBuildJson from "./__fixtures__/hedge/jupiter-build-sol.json";
+import lutJson from "./__fixtures__/hedge/phoenix-lut-addresses.json";
+import phoenixJson from "./__fixtures__/hedge/phoenix-hedge-ixs-sol.json";
+import blockhashSim from "./__fixtures__/hedge/simulation-blockhash-not-found.json";
+import okSim from "./__fixtures__/hedge/simulation-hedge-ok.json";
+import partialFillSim from "./__fixtures__/hedge/simulation-hedge-partial-fill.json";
+import { buildHedge, QUOTE_TTL_MS, type HedgeDeps } from "./hedge";
+import { instructionFromJson } from "./hedge-tx";
+import { sellPriceLimitUsd } from "./math";
+
+// Recorded responses (9 Dec 2026) stand in for Jupiter, Phoenix and the RPC.
+const WALLET = address("D4oyhJpW2FiGazJf1VcFmDGpB7U4XS5LFmoCuoZDyevJ");
+const TABLE = address("BnouXqk6UVhXXESoMY6UxHXrSzXYaqP7xokguFaCfJXu");
+const SOL_MINT = "So11111111111111111111111111111111111111112";
+const NOW = 1_796_820_000_000;
+
+type Calls = { jupiter: number[]; phoenix: unknown[]; simulated: number };
+
+function deps(overrides: Partial<HedgeDeps> = {}): { deps: HedgeDeps; calls: Calls } {
+  const calls: Calls = { jupiter: [], phoenix: [], simulated: 0 };
+  return {
+    calls,
+    deps: {
+      lookupTable: async () => ({ address: TABLE, addresses: lutJson.addresses.map((a) => address(a)) }),
+      traderActivated: async () => true,
+      market: async () => ({ markPriceUsd: phoenixJson.markPrice, lotDecimals: 2 }),
+      balances: async () => ({ lamports: 1_000_000_000, usdcUnits: 100_000_000n }),
+      spotDecimals: async () => 9,
+      jupiterBuild: async ({ maxAccounts }) => {
+        calls.jupiter.push(maxAccounts);
+        return solBuildJson;
+      },
+      phoenixInstructions: async (input) => {
+        calls.phoenix.push(input);
+        return phoenixJson.instructions.map(instructionFromJson);
+      },
+      missingAccounts: async () => [],
+      simulate: async () => {
+        calls.simulated++;
+        return okSim;
+      },
+      now: () => NOW,
+      ...overrides,
+    },
+  };
+}
+
+const request = { wallet: WALLET, symbol: "SOL", mint: SOL_MINT, amountUsd: 10 };
+
+describe("buildHedge", () => {
+  it("builds the hedge, simulates it and sets the compute limit from the simulation", async () => {
+    const { deps: d, calls } = deps();
+    const result = await buildHedge(request, d);
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+
+    expect(calls.jupiter).toEqual([32]);
+    expect(calls.phoenix).toEqual([
+      {
+        authority: WALLET,
+        symbol: "SOL",
+        // $10 at $60.77 in 0.01 SOL lots, sold no lower than 1% under the mark.
+        baseUnits: "0.16",
+        priceLimitUsd: sellPriceLimitUsd(phoenixJson.markPrice, 100),
+        depositUnits: 10_000_000n,
+      },
+    ]);
+    expect(result.quote).toEqual({
+      symbol: "SOL",
+      amountUsd: 10,
+      spot: { usdcIn: "10000000", tokensOut: "164612832", minTokensOut: "162966704", decimals: 9, priceImpactPct: expect.any(Number) },
+      short: { baseUnits: "0.16", markPriceUsd: phoenixJson.markPrice, priceLimitUsd: sellPriceLimitUsd(phoenixJson.markPrice, 100) },
+      usdcUnits: "20000000",
+      // 5,000 + ⌈16,247 µlamports × 362,842 CU / 10⁶⌉
+      networkFeeLamports: 10_896,
+      computeUnitLimit: 362_842,
+      bytes: expect.any(Number),
+      accounts: expect.any(Number),
+    });
+    expect(result.expiresAt).toBe(NOW + QUOTE_TTL_MS);
+
+    const tx = getTransactionDecoder().decode(getBase64Encoder().encode(result.transaction));
+    const message = getCompiledTransactionMessageDecoder().decode(tx.messageBytes);
+    if (message.version !== 0) throw new Error("expected a v0 transaction");
+    expect([...(message.instructions[0].data ?? [])]).toEqual([2, 0x5a, 0x89, 0x05, 0x00]);
+    expect(result.quote.bytes).toBeLessThanOrEqual(1_232);
+  });
+
+  it("says one-click isn't set up without FundFlow's lookup table", async () => {
+    const result = await buildHedge(request, deps({ lookupTable: async () => null }).deps);
+    expect(result).toEqual({ ok: false, kind: "unavailable", message: "One-click hedges aren't set up yet." });
+  });
+
+  it("sends a wallet Phoenix hasn't activated to Phoenix first", async () => {
+    const result = await buildHedge(request, deps({ traderActivated: async () => false }).deps);
+    expect(result).toEqual({ ok: false, kind: "notActivated", message: "Activate on Phoenix first." });
+  });
+
+  it("refuses a size under one Phoenix lot", async () => {
+    const result = await buildHedge({ ...request, amountUsd: 0.5 }, deps().deps);
+    expect(result).toEqual({
+      ok: false,
+      kind: "tooSmall",
+      message: "Phoenix's smallest SOL short is 0.01 SOL (about $0.61). Enter a larger size.",
+    });
+  });
+
+  it("reports the exact USDC shortfall: the spot buy plus the margin", async () => {
+    const result = await buildHedge(request, deps({ balances: async () => ({ lamports: 1_000_000_000, usdcUnits: 5_000_000n }) }).deps);
+    expect(result).toEqual({ ok: false, kind: "funds", message: "You need 15 more USDC." });
+  });
+
+  it("reports the exact SOL shortfall: fees, new token accounts and the wallet's minimum balance", async () => {
+    const { deps: d, calls } = deps({
+      balances: async () => ({ lamports: 1_000_000, usdcUnits: 100_000_000n }),
+      missingAccounts: async (addresses) => addresses,
+    });
+    const result = await buildHedge(request, d);
+    // 5,000 + ⌈16,247 × 1,400,000 / 10⁶⌉ = 27,746 fee at the simulation's compute limit
+    // + 2 new token accounts × 2,039,280 + 890,880 minimum balance − 1,000,000 held
+    expect(result).toEqual({ ok: false, kind: "funds", message: "You need 0.003997186 more SOL." });
+    expect(calls.simulated).toBe(0);
+  });
+
+  it("names both shortfalls at once", async () => {
+    const result = await buildHedge(request, deps({ balances: async () => ({ lamports: 0, usdcUnits: 0n }) }).deps);
+    expect(result).toEqual({ ok: false, kind: "funds", message: "You need 20 more USDC and 0.000918626 more SOL." });
+  });
+
+  it("asks Jupiter for a smaller route when the transaction is too big", async () => {
+    const builds = [jupBuildJson, solBuildJson];
+    const { deps: d, calls } = deps({
+      jupiterBuild: async ({ maxAccounts }) => {
+        calls.jupiter.push(maxAccounts);
+        return builds.shift();
+      },
+    });
+    const result = await buildHedge(request, d);
+    expect(calls.jupiter).toEqual([32, 24]);
+    expect(result.ok).toBe(true);
+  });
+
+  it("gives the plain reason when no route fits one transaction, without simulating", async () => {
+    const { deps: d, calls } = deps({
+      jupiterBuild: async ({ maxAccounts }) => {
+        calls.jupiter.push(maxAccounts);
+        return jupBuildJson;
+      },
+    });
+    const result = await buildHedge(request, d);
+    expect(calls.jupiter).toEqual([32, 24, 16]);
+    expect(calls.simulated).toBe(0);
+    expect(result).toEqual({
+      ok: false,
+      kind: "tooLarge",
+      message: "The swap route needs too many accounts for one transaction (74 of 64).",
+    });
+  });
+
+  it("stops at a failed simulation with its plain reason", async () => {
+    const result = await buildHedge(request, deps({ simulate: async () => partialFillSim }).deps);
+    expect(result).toEqual({
+      ok: false,
+      kind: "simulation",
+      message: "Phoenix can't fill the whole short within 1% of the mark price right now, so neither leg would happen.",
+    });
+  });
+
+  it("marks a quote whose blockhash is gone as expired, for an automatic re-quote", async () => {
+    const result = await buildHedge(request, deps({ simulate: async () => blockhashSim }).deps);
+    expect(result).toEqual({ ok: false, kind: "expired", message: "The quote expired." });
+  });
+});

@@ -4,6 +4,7 @@
 /** Reads for balances and history, plus sending and simulating signed transactions. */
 export const RPC_ALLOWED_METHODS: ReadonlySet<string> = new Set([
   "getBalance",
+  "getBlockHeight",
   "getTokenAccountsByOwner",
   "getLatestBlockhash",
   "getSignatureStatuses",

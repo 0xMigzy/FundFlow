@@ -10,6 +10,12 @@ Copy `.env.example` to `.env.local` and fill it in. Market data comes from the C
 
 Wallets connect through Solana's wallet adapter (Wallet Standard; Mobile Wallet Adapter on Android). The browser's Solana connection talks only to `/api/rpc`, which forwards a fixed list of JSON-RPC methods (balances, history, sending and simulating signed transactions) to `SOLANA_RPC_URL`, rate-limited per IP in Turso. The RPC URL stays on the server.
 
+### One-click Phoenix hedges
+
+Spot + perp rows get a Hedge button once `NEXT_PUBLIC_PHOENIX_LUT` is set. It builds one v0 transaction: a Jupiter swap (Swap V2 `/build`), a USDC deposit to Phoenix and a full-fill market short of the same size (Rise SDK). `POST /api/hedge` checks it (wallet activated on Phoenix, USDC and SOL, ≤ 1,232 bytes and ≤ 64 accounts, a passing simulation) before the wallet is asked to sign; the browser sends it through `/api/rpc`, and `/api/trades` saves the signature once the RPC shows a Phoenix transaction.
+
+The transaction only fits with a lookup table of Phoenix's accounts. To create it, run `npm run dev`, open `/dev/lut` (development only), connect the wallet that should own the table and sign the transactions there; then put the address it shows in `.env.local` and the Vercel project as `NEXT_PUBLIC_PHOENIX_LUT` and redeploy. When Phoenix lists new markets, build again on `/dev/lut` to add their accounts.
+
 ### Funding history
 
 Point an external cron at the snapshot route once an hour (`.github/workflows/snapshot.yml` does this):

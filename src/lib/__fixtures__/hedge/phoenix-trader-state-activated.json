@@ -1,0 +1,31 @@
+{
+ "authority": "D4oyhJpW2FiGazJf1VcFmDGpB7U4XS5LFmoCuoZDyevJ",
+ "traderPdaIndex": 0,
+ "snapshot": {
+  "capabilities": {
+   "flags": 62,
+   "state": "cold",
+   "capabilities": {
+    "placeLimitOrder": {
+     "immediate": false,
+     "viaColdActivation": true
+    },
+    "placeMarketOrder": {
+     "immediate": true
+    },
+    "riskIncreasingTrade": {
+     "immediate": true
+    },
+    "riskReducingTrade": {
+     "immediate": true
+    },
+    "depositCollateral": {
+     "immediate": true
+    },
+    "withdrawCollateral": {
+     "immediate": true
+    }
+   }
+  }
+ }
+}
