@@ -15,7 +15,9 @@ import {
   saveHedgeClose,
   saveHedgeOpen,
   saveSnapshot,
+  setRealisedFunding,
   walletsWithOpenHedges,
+  type HedgeClose,
 } from "@/lib/hedge-records";
 import { fetchJupiterPrices } from "@/lib/jupiter";
 import { getMarketData } from "@/lib/market-data";
@@ -58,7 +60,8 @@ export async function spotMintFor(symbol: string): Promise<string | null> {
 /** Open hedges paired with the wallet's Phoenix account, totals, history and the equity series. */
 export async function loadPortfolio(db: Client, wallet: Address, nowSeconds: number): Promise<PortfolioView> {
   await migrateHedges(db);
-  const records = await loadHedges(db, wallet);
+  const loaded = await loadHedges(db, wallet);
+  const records = { ...loaded, closes: await withRealisedFunding(db, loaded.closes) };
   const symbols = [...new Set(records.open.map((h) => h.symbol))];
   const [traderState, fundingEvents, lotDecimals, snapshots, cash, marketData, marks, spotPrices] = await Promise.all([
     fetchTraderState(wallet),
@@ -85,6 +88,19 @@ export async function loadPortfolio(db: Client, wallet: Address, nowSeconds: num
     snapshots,
     now: nowSeconds,
   });
+}
+
+/** Closes recorded before Phoenix indexed the closed position get its funding once it has. */
+async function withRealisedFunding(db: Client, closes: HedgeClose[]): Promise<HedgeClose[]> {
+  return Promise.all(
+    closes.map(async (close) => {
+      if (close.realisedFundingUsd !== null || !isAddress(close.wallet)) return close;
+      const funding = await fundingOfPositionClosedAt(close.wallet, close.symbol, close.closedAt).catch(() => null);
+      if (funding === null) return close;
+      await setRealisedFunding(db, close.signature, funding);
+      return { ...close, realisedFundingUsd: funding };
+    })
+  );
 }
 
 /** Hourly (cron): records the equity of every wallet with an open hedge, for the Portfolio chart. */
@@ -146,7 +162,9 @@ export async function recordHedge(db: Client, signature: string): Promise<"opene
   const open = (await loadHedges(db, wallet)).open.filter((h) => h.symbol === symbol);
   if (open.length === 0) throw new PlainError(`No open ${symbol} hedge to close in FundFlow's records.`);
   const spotUnits = open.reduce((s, h) => s + BigInt(h.spotUnits), BigInt(0)).toString();
-  const realisedFundingUsd = await fundingOfPositionClosedAt(wallet, symbol, landed.slot);
-  await saveHedgeClose(db, hedgeCloseFromTransaction({ transaction, fill, spotUnits, realisedFundingUsd, solPriceUsd }));
+  const close = hedgeCloseFromTransaction({ transaction, fill, spotUnits, realisedFundingUsd: null, solPriceUsd });
+  // Phoenix may not have marked the position closed yet; loadPortfolio fills it in later.
+  const realisedFundingUsd = await fundingOfPositionClosedAt(wallet, symbol, close.closedAt);
+  await saveHedgeClose(db, { ...close, realisedFundingUsd });
   return "closed";
 }

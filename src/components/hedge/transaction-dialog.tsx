@@ -20,6 +20,7 @@ import {
   isExpiredSendError,
   isWalletRejection,
   parseHedgeResponse,
+  parseSimulationCheck,
   solscanTransactionUrl,
   type Built,
   type HedgeFlowEvent,
@@ -143,7 +144,34 @@ function Steps<Q>({
     return () => clearTimeout(timer);
   }, [state, dispatch]);
 
-  // Sign once in the wallet, then send through /api/rpc.
+  // Last check: simulate the exact transaction (sigVerify off, its own
+  // blockhash). Only a passing simulation opens the wallet.
+  useEffect(() => {
+    if (state.step !== "checking") return;
+    const controller = new AbortController();
+    fetch("/api/hedge/simulate", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ transaction: state.build.transaction, legs: state.build.legs }),
+      signal: controller.signal,
+    })
+      .then(async (res) => {
+        const verdict = parseSimulationCheck(await res.json().catch(() => null));
+        if (!verdict) {
+          return dispatch({ type: "checkFailed", expired: false, message: `Couldn't check the transaction one last time.` });
+        }
+        dispatch(verdict.ok ? { type: "checked" } : { type: "checkFailed", expired: verdict.expired, message: verdict.message });
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) {
+          dispatch({ type: "checkFailed", expired: false, message: "Couldn't reach FundFlow to check the transaction." });
+        }
+      });
+    return () => controller.abort();
+  }, [state, dispatch]);
+
+  // Sign once in the wallet (signTransaction only), then send it ourselves
+  // through /api/rpc with preflight on.
   useEffect(() => {
     if (state.step !== "signing") return;
     let stale = false;
@@ -158,7 +186,11 @@ function Steps<Q>({
         return dispatch({ type: "sendFailed", message: `Your wallet couldn't sign: ${error instanceof Error ? error.message : "unknown error"}. Nothing was sent.` });
       }
       try {
-        const signature = await connection.sendRawTransaction(signed.serialize(), { preflightCommitment: "confirmed", maxRetries: 3 });
+        const signature = await connection.sendRawTransaction(signed.serialize(), {
+          skipPreflight: false,
+          preflightCommitment: "confirmed",
+          maxRetries: 3,
+        });
         if (!stale) dispatch({ type: "sent", signature });
       } catch (error) {
         if (stale) return;
@@ -221,6 +253,13 @@ function Steps<Q>({
               </Button>
             )}
           </Footer>
+        </>
+      );
+    case "checking":
+      return (
+        <>
+          <Status>Checking the transaction once more before your wallet opens…</Status>
+          <Footer />
         </>
       );
     case "signing":

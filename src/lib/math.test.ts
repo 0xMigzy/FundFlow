@@ -9,6 +9,8 @@ import {
   chartPaths,
   closeWithdrawUsd,
   formatDateTime,
+  loadedAccountsDataLimitFor,
+  MAX_LOADED_ACCOUNTS_DATA_BYTES,
   formatMinutes,
   formatUsdFine,
   hedgeUsdcUnits,
@@ -411,5 +413,18 @@ describe("portfolio formatting", () => {
 
   it("writes a time like the design: day, short month, year, 24-hour clock", () => {
     expect(formatDateTime(1_796_825_849, "UTC")).toBe("9 Dec 2026, 14:17");
+  });
+});
+
+describe("loadedAccountsDataLimitFor", () => {
+  it("allows 20% over the account data the simulation loaded", () => {
+    // A $10 SOL hedge loads ≈ 12.3 MB, mostly Phoenix's accounts.
+    expect(loadedAccountsDataLimitFor(12_320_121)).toBe(14_784_146);
+  });
+
+  it("caps at Solana's 64 MiB, and uses it when the RPC didn't report a size", () => {
+    expect(MAX_LOADED_ACCOUNTS_DATA_BYTES).toBe(67_108_864);
+    expect(loadedAccountsDataLimitFor(60_000_000)).toBe(67_108_864);
+    expect(loadedAccountsDataLimitFor(null)).toBe(67_108_864);
   });
 });

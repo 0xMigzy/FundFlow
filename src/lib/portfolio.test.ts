@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
+import flatState from "./__fixtures__/hedge/phoenix-trader-state-flat.json";
 import traderState from "./__fixtures__/hedge/phoenix-trader-state-hedged.json";
 import type { HedgeClose, HedgeOpen } from "./hedge-records";
-import { buildPortfolio, type PortfolioInput } from "./portfolio";
+import { buildPortfolio, phoenixShort, type PortfolioInput } from "./portfolio";
 
 // Recorded 9 Dec 2026, 14:25 UTC: the first live hedge's Phoenix trader state
 // (0.16 SOL short at $61.95, liquidation $183.27, $20.00613 portfolio value).
@@ -145,5 +146,12 @@ describe("buildPortfolio", () => {
       { takenAt: NOW - 3_600, equityUsd: 30 },
       { takenAt: NOW, equityUsd: expect.closeTo(30.01917, 5) },
     ]);
+  });
+});
+
+describe("phoenixShort", () => {
+  // Recorded 9 Dec 2026 after the hedge closed: Phoenix leaves `positions` out of a flat subaccount.
+  it("reads a flat Phoenix account as no short, not an error", () => {
+    expect(phoenixShort(flatState, "SOL", 2)).toBeNull();
   });
 });

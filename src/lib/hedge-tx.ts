@@ -11,6 +11,9 @@ import {
   createTransactionMessage,
   getBase58Decoder,
   getBase64EncodedWireTransaction,
+  getBase64Encoder,
+  getCompiledTransactionMessageDecoder,
+  getTransactionDecoder,
   getTransactionEncoder,
   pipe,
   setTransactionMessageFeePayer,
@@ -142,16 +145,21 @@ export function instructionFromJson(ix: InstructionJson): Instruction {
 // ---------------------------------------------------------------------------
 // Assembly
 
-function computeBudget(limit: number, microLamports: number): Instruction[] {
+/** SetComputeUnitLimit, SetComputeUnitPrice, SetLoadedAccountsDataSizeLimit: every resource limit explicit, so wallets can simulate exactly what runs. */
+function computeBudget(limit: number, microLamports: number, loadedAccountsDataLimit: number): Instruction[] {
   const setLimit = new Uint8Array(5);
   setLimit[0] = 2;
   new DataView(setLimit.buffer).setUint32(1, limit, true);
   const setPrice = new Uint8Array(9);
   setPrice[0] = 3;
   new DataView(setPrice.buffer).setBigUint64(1, BigInt(microLamports), true);
+  const setLoaded = new Uint8Array(5);
+  setLoaded[0] = 4;
+  new DataView(setLoaded.buffer).setUint32(1, loadedAccountsDataLimit, true);
   return [
     { programAddress: COMPUTE_BUDGET, accounts: [], data: setLimit },
     { programAddress: COMPUTE_BUDGET, accounts: [], data: setPrice },
+    { programAddress: COMPUTE_BUDGET, accounts: [], data: setLoaded },
   ];
 }
 
@@ -165,7 +173,8 @@ export type AssembledHedge =
 /**
  * Compiles compute budget + Jupiter swap + Phoenix deposit and short into one
  * unsigned v0 transaction (base64, with an empty signature for the wallet), or
- * says why Solana would refuse it: over 64 locked accounts or 1,232 bytes.
+ * says why it can't go to the wallet: over 64 locked accounts, over 1,232
+ * bytes, or a signer besides the wallet.
  */
 export function assembleHedge(input: {
   payer: Address;
@@ -174,10 +183,16 @@ export function assembleHedge(input: {
   phoenix: Instruction[];
   computeUnitLimit: number;
   computeUnitPrice: number;
+  loadedAccountsDataLimit: number;
   lookupTables: Record<Address, Address[]>;
 }): AssembledHedge {
-  const instructions = [...computeBudget(input.computeUnitLimit, input.computeUnitPrice), ...input.swap, ...input.phoenix];
+  const instructions = [
+    ...computeBudget(input.computeUnitLimit, input.computeUnitPrice, input.loadedAccountsDataLimit),
+    ...input.swap,
+    ...input.phoenix,
+  ];
   const legs: Leg[] = [
+    "compute",
     "compute",
     "compute",
     ...input.swap.map((): Leg => "spot"),
@@ -203,10 +218,22 @@ export function assembleHedge(input: {
   if (tooMany) return { ok: false, message: tooMany, accounts: accounts.size, bytes: null };
 
   const transaction = compileTransaction(message);
+  // Wallets can't simulate a transaction that waits on someone else's signature.
+  if (Object.keys(transaction.signatures).length !== 1) {
+    return { ok: false, message: "This transaction needs a signature besides your wallet's, so FundFlow won't send it.", accounts: accounts.size, bytes: null };
+  }
   const bytes = getTransactionEncoder().encode(transaction).length;
   const tooBig = sizeProblem({ bytes, accounts: accounts.size });
   if (tooBig) return { ok: false, message: tooBig, accounts: accounts.size, bytes };
   return { ok: true, transaction: getBase64EncodedWireTransaction(transaction), bytes, accounts: accounts.size, legs };
+}
+
+/** The fee payer, signer count and instruction count of a built transaction, read from its bytes. */
+export function inspectTransaction(transactionBase64: string): { payer: Address; signers: number; instructions: number } {
+  const decoded = getTransactionDecoder().decode(getBase64Encoder().encode(transactionBase64));
+  const message = getCompiledTransactionMessageDecoder().decode(decoded.messageBytes);
+  if (message.version !== 0) throw new Error("FundFlow only builds v0 transactions.");
+  return { payer: message.staticAccounts[0], signers: message.header.numSignerAccounts, instructions: message.instructions.length };
 }
 
 /** Why Solana would refuse the transaction before running it, or null. */
@@ -234,10 +261,16 @@ export function ataCreations(instructions: readonly Instruction[]): Address[] {
 // ---------------------------------------------------------------------------
 // Simulation
 
-export type SimulationResult = { err: unknown; logs: string[] | null; unitsConsumed: number | null };
+export type SimulationResult = {
+  err: unknown;
+  logs: string[] | null;
+  unitsConsumed: number | null;
+  /** Bytes of account data the transaction loaded; RPCs before Agave 2.1 don't report it. */
+  loadedAccountsDataSize?: number | null;
+};
 
 export type SimulationVerdict =
-  | { ok: true; unitsConsumed: number }
+  | { ok: true; unitsConsumed: number; loadedAccountsDataSize: number | null }
   | { ok: false; expired: boolean; message: string };
 
 // Phoenix program errors (decoded with the Rise SDK's program metadata).
@@ -270,7 +303,7 @@ const instructionErrorSchema = z.object({
 /** Plain verdict for a simulateTransaction result; `legs` from assembleHedge maps the failing instruction to a leg. */
 export function explainSimulation(result: SimulationResult, legs: readonly Leg[]): SimulationVerdict {
   const { err } = result;
-  if (err === null) return { ok: true, unitsConsumed: result.unitsConsumed ?? 0 };
+  if (err === null) return { ok: true, unitsConsumed: result.unitsConsumed ?? 0, loadedAccountsDataSize: result.loadedAccountsDataSize ?? null };
   if (err === "BlockhashNotFound") return { ok: false, expired: true, message: "The quote expired." };
   if (typeof err === "string") {
     return { ok: false, expired: false, message: TRANSACTION_ERRORS[err] ?? `Solana would refuse the transaction (${err}).` };

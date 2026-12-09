@@ -11,13 +11,16 @@ import {
   isExpiredSendError,
   isWalletRejection,
   parseHedgeResponse,
+  parseSimulationCheck,
   REVERTED_MESSAGE,
+  WALLET_NOT_OPENED,
   type HedgeFlowState,
 } from "./hedge-flow";
 
 const built: Extract<HedgeBuild, { ok: true }> = {
   ok: true,
   transaction: "AQ==",
+  legs: ["compute", "compute", "compute", "spot", "short"],
   lastValidBlockHeight: "400000000",
   expiresAt: 1_000,
   quote: {
@@ -33,6 +36,7 @@ const built: Extract<HedgeBuild, { ok: true }> = {
   },
 };
 const preview: HedgeFlowState = { step: "preview", build: built };
+const signing: HedgeFlowState = { step: "signing", build: built };
 const SIGNATURE = "5wHu1qwD7q5ifaN5nwdcDqNFo53GJqa7nLp2BeeEpcHCusb4GzARz4GjgzsEHMkBMgCJMGa6GSQ1VG96Exv8kt2W";
 
 describe("wallet and send errors", () => {
@@ -63,6 +67,22 @@ describe("parseHedgeResponse", () => {
     expect(parseHedgeResponse({ error: "Too many requests" })).toBeNull();
     expect(parseHedgeResponse({ ok: true, transaction: 1 })).toBeNull();
     expect(parseHedgeResponse({ ok: false, kind: "funds" })).toBeNull();
+  });
+});
+
+describe("parseSimulationCheck", () => {
+  it("reads /api/hedge/simulate's verdict", () => {
+    expect(parseSimulationCheck({ ok: true, unitsConsumed: 284_452, loadedAccountsDataSize: 12_320_121 })).toEqual({ ok: true });
+    expect(parseSimulationCheck({ ok: false, expired: true, message: "The quote expired." })).toEqual({
+      ok: false,
+      expired: true,
+      message: "The quote expired.",
+    });
+  });
+
+  it("refuses anything else, so the wallet stays closed", () => {
+    expect(parseSimulationCheck({ error: "Solana RPC isn't answering" })).toBeNull();
+    expect(parseSimulationCheck(null)).toBeNull();
   });
 });
 
@@ -111,19 +131,40 @@ describe("hedgeFlow", () => {
     expect(hedgeFlow({ step: "quoting" }, { type: "quoted", result: sim })).toMatchObject({ step: "blocked", kind: "simulation" });
   });
 
+  it("simulates the exact transaction once more before the wallet opens, and only a pass opens it", () => {
+    const checking = hedgeFlow(preview, { type: "sign" });
+    expect(checking).toEqual({ step: "checking", build: built });
+    expect(hedgeFlow(checking, { type: "checked" })).toEqual(signing);
+  });
+
+  it("shows why the last check failed and never opens the wallet", () => {
+    const checking = hedgeFlow(preview, { type: "sign" });
+    const message = "The spot price moved more than 1% while building. Try again.";
+    expect(hedgeFlow(checking, { type: "checkFailed", expired: false, message })).toEqual({
+      step: "blocked",
+      kind: "simulation",
+      message: `${message} ${WALLET_NOT_OPENED}`,
+    });
+  });
+
+  it("re-quotes when the last check finds the blockhash expired", () => {
+    const checking = hedgeFlow(preview, { type: "sign" });
+    expect(hedgeFlow(checking, { type: "checkFailed", expired: true, message: "The quote expired." })).toEqual({
+      step: "quoting",
+      notice: EXPIRED_NOTICE,
+    });
+  });
+
   it("goes back to the preview with 'Cancelled. Nothing was sent.' when the wallet rejects", () => {
-    const signing = hedgeFlow(preview, { type: "sign" });
-    expect(signing).toEqual({ step: "signing", build: built });
     expect(hedgeFlow(signing, { type: "rejected" })).toEqual({ step: "preview", build: built, notice: CANCELLED_MESSAGE });
   });
 
   it("re-quotes when the signed transaction's blockhash expired before it was sent", () => {
-    const signing = hedgeFlow(preview, { type: "sign" });
     expect(hedgeFlow(signing, { type: "sendExpired" })).toEqual({ step: "quoting", notice: EXPIRED_NOTICE });
   });
 
   it("finishes with the signature when the hedge lands", () => {
-    const confirming = hedgeFlow(hedgeFlow(preview, { type: "sign" }), { type: "sent", signature: SIGNATURE });
+    const confirming = hedgeFlow(signing, { type: "sent", signature: SIGNATURE });
     expect(confirming).toEqual({ step: "confirming", build: built, signature: SIGNATURE });
     expect(hedgeFlow(confirming, { type: "landed" })).toEqual({ step: "done", signature: SIGNATURE });
   });
@@ -137,5 +178,6 @@ describe("hedgeFlow", () => {
   it("ignores events that don't belong to the current step", () => {
     expect(hedgeFlow({ step: "quoting" }, { type: "landed" })).toEqual({ step: "quoting" });
     expect(hedgeFlow(preview, { type: "rejected" })).toEqual(preview);
+    expect(hedgeFlow(preview, { type: "checked" })).toEqual(preview);
   });
 });

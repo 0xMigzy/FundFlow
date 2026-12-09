@@ -265,6 +265,19 @@ export function computeUnitLimitFor(unitsConsumed: number): number {
   return Math.min(MAX_COMPUTE_UNITS, Math.ceil(unitsConsumed * 1.5));
 }
 
+/** Solana's cap on account data one transaction may load: 64 MiB. */
+export const MAX_LOADED_ACCOUNTS_DATA_BYTES = 64 * 1024 * 1024;
+
+/**
+ * Loaded-account-data limit from a simulation: what it loaded plus 20%
+ * (accounts barely change size between simulation and execution), capped at
+ * Solana's maximum; the maximum when the RPC didn't report it.
+ */
+export function loadedAccountsDataLimitFor(simulatedBytes: number | null): number {
+  if (simulatedBytes === null || simulatedBytes <= 0) return MAX_LOADED_ACCOUNTS_DATA_BYTES;
+  return Math.min(MAX_LOADED_ACCOUNTS_DATA_BYTES, Math.ceil(simulatedBytes * 1.2));
+}
+
 /** Spot tokens the short doesn't cover (positive: long exposure left; negative: over-hedged). */
 export function unhedgedUnits(spotUnits: number, shortUnits: number): number {
   return spotUnits - shortUnits;

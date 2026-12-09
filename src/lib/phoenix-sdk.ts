@@ -5,6 +5,7 @@ import { getBase58Decoder, address, type Address, type Instruction } from "@sola
 import { z } from "zod";
 
 import { isTraderActivated, PHOENIX_API_URL } from "@/lib/phoenix";
+import { findClosedPositionFunding } from "@/lib/hedge-records";
 import { PlainError } from "@/lib/solana-rpc";
 
 // Phoenix through its Rise SDK (npm @ellipsis-labs/rise 0.14.1, @solana/kit 8):
@@ -74,22 +75,13 @@ export const fetchTraderFills = (wallet: Address) => getJson(`/v1/trader/${walle
 /** Funding payments, positive when received (raw JSON). */
 export const fetchFundingHistory = (wallet: Address) => getJson(`/v1/trader/${wallet}/funding-history?limit=50`);
 
-const positionsSchema = z.object({
-  data: z.array(
-    z.object({
-      marketSymbol: z.string(),
-      status: z.string(),
-      closeKey: z.object({ slot: z.number() }).nullable(),
-      fundingPayment: z.string(),
-    })
-  ),
-});
-
-/** Funding a position settled over its life, for the position this slot closed; null when none closed then. */
-export async function fundingOfPositionClosedAt(wallet: Address, symbol: string, slot: number): Promise<number | null> {
-  const { data } = positionsSchema.parse(await getJson(`/v1/users/${wallet}/positions?traderPdaIndex=0`));
-  const closed = data.find((p) => p.status === "closed" && p.closeKey?.slot === slot && p.marketSymbol.toUpperCase() === symbol);
-  return closed ? Number(closed.fundingPayment) : null;
+/**
+ * Funding a position settled over its life, for the position closed at
+ * `closedAt` (the closing transaction's block time, which Phoenix reports as
+ * the position's closedAt); null until Phoenix has indexed the close.
+ */
+export async function fundingOfPositionClosedAt(wallet: Address, symbol: string, closedAt: number): Promise<number | null> {
+  return findClosedPositionFunding(await getJson(`/v1/users/${wallet}/positions?traderPdaIndex=0`), symbol, closedAt);
 }
 
 export async function fetchTraderActivated(wallet: Address): Promise<boolean> {

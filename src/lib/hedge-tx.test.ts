@@ -1,4 +1,12 @@
-import { address, getCompiledTransactionMessageDecoder, getTransactionDecoder, getBase64Encoder, type Address } from "@solana/kit";
+import {
+  AccountRole,
+  address,
+  getCompiledTransactionMessageDecoder,
+  getTransactionDecoder,
+  getBase64Encoder,
+  type Address,
+  type Instruction,
+} from "@solana/kit";
 import { describe, expect, it } from "vitest";
 import jupBuildJson from "./__fixtures__/hedge/jupiter-build-jup-max64.json";
 import solBuildJson from "./__fixtures__/hedge/jupiter-build-sol.json";
@@ -12,6 +20,7 @@ import {
   ataCreations,
   computeUnitPriceOf,
   explainSimulation,
+  inspectTransaction,
   instructionFromJson,
   jupiterLookupTables,
   jupiterSwapInstructions,
@@ -29,15 +38,16 @@ const OUR_TABLE = address("BnouXqk6UVhXXESoMY6UxHXrSzXYaqP7xokguFaCfJXu");
 const phoenix = phoenixJson.instructions.map(instructionFromJson);
 const ourTable = { [OUR_TABLE]: lutJson.addresses.map((a) => address(a)) } as Record<Address, Address[]>;
 
-function assemble(build: unknown, tables: Record<Address, Address[]>, computeUnitLimit = 1_400_000) {
+function assemble(build: unknown, tables: Record<Address, Address[]>, computeUnitLimit = 1_400_000, extra: Instruction[] = []) {
   const jupiter = parseJupiterBuild(build);
   return assembleHedge({
     payer: PAYER,
     blockhash: jupiter.blockhash,
     swap: jupiterSwapInstructions(jupiter),
-    phoenix,
+    phoenix: [...phoenix, ...extra],
     computeUnitLimit,
     computeUnitPrice: computeUnitPriceOf(jupiter),
+    loadedAccountsDataLimit: 14_784_146,
     lookupTables: { ...jupiterLookupTables(jupiter), ...tables },
   });
 }
@@ -70,19 +80,38 @@ describe("assembleHedge", () => {
     if (!tx.ok) return;
     expect(tx.bytes).toBeLessThanOrEqual(MAX_TRANSACTION_BYTES);
     expect(tx.accounts).toBeLessThanOrEqual(MAX_TRANSACTION_ACCOUNTS);
-    expect(tx.legs).toEqual(["compute", "compute", "spot", "spot", "spot", "short", "short", "short", "short"]);
+    expect(tx.legs).toEqual(["compute", "compute", "compute", "spot", "spot", "spot", "short", "short", "short", "short"]);
 
     const decoded = getTransactionDecoder().decode(getBase64Encoder().encode(tx.transaction));
     expect(Object.keys(decoded.signatures)).toEqual([PAYER]);
     const message = getCompiledTransactionMessageDecoder().decode(decoded.messageBytes);
     expect(message.version).toBe(0);
     if (message.version !== 0) return;
-    expect(message.instructions).toHaveLength(9);
-    // SetComputeUnitLimit(362,842), then SetComputeUnitPrice(16,247).
+    expect(message.instructions).toHaveLength(10);
+    // SetComputeUnitLimit(362,842), SetComputeUnitPrice(16,247), SetLoadedAccountsDataSizeLimit(14,784,146).
     expect([...(message.instructions[0].data ?? [])]).toEqual([2, 0x5a, 0x89, 0x05, 0x00]);
     expect(message.instructions[1].data?.[0]).toBe(3);
+    expect([...(message.instructions[2].data ?? [])]).toEqual([4, 0x92, 0x96, 0xe1, 0x00]);
     expect(message.addressTableLookups?.map((l) => l.lookupTableAddress)).toContain(OUR_TABLE);
     expect(tx.bytes).toBe(decoded.messageBytes.length + 1 + 64);
+  });
+
+  it("refuses a transaction that needs a signer besides the wallet", () => {
+    const cosigned: Instruction = {
+      programAddress: address("11111111111111111111111111111111"),
+      accounts: [{ address: address("FnEtUQVmzAWZ96CBUEeHb3QDPuTU5bMMm3j5d7oTekVB"), role: AccountRole.READONLY_SIGNER }],
+      data: new Uint8Array(),
+    };
+    expect(assemble(solBuildJson, ourTable, 362_842, [cosigned])).toMatchObject({
+      ok: false,
+      message: "This transaction needs a signature besides your wallet's, so FundFlow won't send it.",
+    });
+  });
+
+  it("reads the fee payer, the one signer and the instruction count back from the bytes", () => {
+    const tx = assemble(solBuildJson, ourTable, 362_842);
+    if (!tx.ok) throw new Error("expected a transaction");
+    expect(inspectTransaction(tx.transaction)).toEqual({ payer: PAYER, signers: 1, instructions: tx.legs.length });
   });
 
   it("needs FundFlow's table: with Jupiter's tables alone the same hedge is bigger", () => {
@@ -132,7 +161,12 @@ describe("explainSimulation", () => {
   const order = legs.ok ? legs.legs : [];
 
   it("passes a clean simulation and reports the compute it used", () => {
-    expect(explainSimulation(okSim, order)).toEqual({ ok: true, unitsConsumed: 302_368 });
+    expect(explainSimulation(okSim, order)).toEqual({ ok: true, unitsConsumed: 302_368, loadedAccountsDataSize: null });
+    expect(explainSimulation({ ...okSim, loadedAccountsDataSize: 12_320_121 }, order)).toEqual({
+      ok: true,
+      unitsConsumed: 302_368,
+      loadedAccountsDataSize: 12_320_121,
+    });
   });
 
   it("explains Phoenix not filling the whole short (0x6002)", () => {

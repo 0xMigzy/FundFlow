@@ -87,7 +87,19 @@ describe("buildHedge", () => {
     const message = getCompiledTransactionMessageDecoder().decode(tx.messageBytes);
     if (message.version !== 0) throw new Error("expected a v0 transaction");
     expect([...(message.instructions[0].data ?? [])]).toEqual([2, 0xb0, 0xeb, 0x06, 0x00]);
+    // This RPC response didn't report loaded account data: Solana's 64 MiB maximum, still explicit.
+    expect([...(message.instructions[2].data ?? [])]).toEqual([4, 0x00, 0x00, 0x00, 0x04]);
     expect(result.quote.bytes).toBeLessThanOrEqual(1_232);
+  });
+
+  it("sets the loaded-account-data limit 20% above what the simulation loaded", async () => {
+    const result = await buildHedge(request, deps({ simulate: async () => ({ ...okSim, loadedAccountsDataSize: 12_320_121 }) }).deps);
+    if (!result.ok) throw new Error(result.message);
+    const tx = getTransactionDecoder().decode(getBase64Encoder().encode(result.transaction));
+    const message = getCompiledTransactionMessageDecoder().decode(tx.messageBytes);
+    if (message.version !== 0) throw new Error("expected a v0 transaction");
+    // ⌈12,320,121 × 1.2⌉ = 14,784,146
+    expect([...(message.instructions[2].data ?? [])]).toEqual([4, 0x92, 0x96, 0xe1, 0x00]);
   });
 
   it("says one-click isn't set up without FundFlow's lookup table", async () => {

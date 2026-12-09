@@ -101,6 +101,7 @@ const traderStateSchema = z.object({
     subaccounts: z.array(
       z.object({
         subaccountIndex: z.number(),
+        // Phoenix leaves `positions` out once none is open.
         positions: z.array(
           z.object({
             symbol: z.string(),
@@ -110,7 +111,7 @@ const traderStateSchema = z.object({
             unsettledFundingQuoteLots: z.string(),
             accumulatedFundingQuoteLots: z.string(),
           })
-        ),
+        ).default([]),
         margin: z.object({
           riskState: z.string(),
           portfolioValue: ui,

@@ -428,7 +428,9 @@ export default function MethodologyPage() {
               {formatPercent(HEDGE_SLIPPAGE_BPS / 10_000, { decimals: 0 })} of its quote; otherwise the whole
               transaction fails and nothing changes. Before your wallet is asked, FundFlow checks your USDC and SOL,
               that the transaction fits Solana&apos;s limits ({formatInteger(MAX_TRANSACTION_BYTES)} bytes,{" "}
-              {formatInteger(MAX_TRANSACTION_ACCOUNTS)} accounts) and that it succeeds in a simulation.
+              {formatInteger(MAX_TRANSACTION_ACCOUNTS)} accounts) and that it succeeds in a simulation; right before
+              your wallet opens, it simulates the exact transaction once more and stops there if it would fail. Your
+              wallet is the only signer, and it only signs: FundFlow sends the transaction itself.
             </li>
           )}
           {ONE_CLICK && (

@@ -9,7 +9,7 @@ import type { Client } from "@libsql/client";
 import type { HedgeDeps } from "@/lib/hedge";
 import type { CloseDeps } from "@/lib/hedge-close";
 import { loadHedges, migrateHedges } from "@/lib/hedge-records";
-import { HEDGE_SLIPPAGE_BPS } from "@/lib/hedge-tx";
+import { HEDGE_SLIPPAGE_BPS, inspectTransaction, type SimulationResult } from "@/lib/hedge-tx";
 import { fetchJupiterBuild, JupiterBuildError } from "@/lib/jupiter";
 import { fetchTraderActivated, fetchTraderState, phoenixCloseInstructions, phoenixHedgeInstructions, phoenixMarket } from "@/lib/phoenix-sdk";
 import { tokenUnits } from "@/lib/portfolio-data";
@@ -71,8 +71,34 @@ const simulationSchema = z.object({
     err: z.unknown(),
     logs: z.array(z.string()).nullable().optional(),
     unitsConsumed: z.number().nullable().optional(),
+    loadedAccountsDataSize: z.number().nullable().optional(),
   }),
 });
+
+/**
+ * Simulates an unsigned transaction (sigVerify off). The build replaces the
+ * blockhash it just fetched; the check right before signing keeps it, so a
+ * stale quote fails as expired instead of reaching the wallet.
+ */
+export async function simulateTransaction(transaction: string, { replaceRecentBlockhash }: { replaceRecentBlockhash: boolean }): Promise<SimulationResult> {
+  const { value } = await rpcCall(
+    "simulateTransaction",
+    [transaction, { encoding: "base64", sigVerify: false, replaceRecentBlockhash, commitment: "confirmed" }],
+    simulationSchema
+  );
+  if (value.err != null) {
+    const payer = inspectTransaction(transaction).payer;
+    console.warn(
+      `Simulation failed for ${payer.slice(0, 4)}…${payer.slice(-4)}: ${JSON.stringify(value.err)}\n` + (value.logs ?? []).slice(-8).join("\n")
+    );
+  }
+  return {
+    err: value.err ?? null,
+    logs: value.logs ?? null,
+    unitsConsumed: value.unitsConsumed ?? null,
+    loadedAccountsDataSize: value.loadedAccountsDataSize ?? null,
+  };
+}
 
 /** Jupiter, Phoenix and Solana for the hedge route. Failures a person can act on come out as PlainError. */
 export function serverHedgeDeps(): HedgeDeps {
@@ -116,14 +142,7 @@ export function serverHedgeDeps(): HedgeDeps {
       );
       return addresses.filter((_, i) => value[i] === null);
     },
-    async simulate(transaction) {
-      const { value } = await rpcCall(
-        "simulateTransaction",
-        [transaction, { encoding: "base64", sigVerify: false, replaceRecentBlockhash: true, commitment: "confirmed" }],
-        simulationSchema
-      );
-      return { err: value.err ?? null, logs: value.logs ?? null, unitsConsumed: value.unitsConsumed ?? null };
-    },
+    simulate: (transaction) => simulateTransaction(transaction, { replaceRecentBlockhash: true }),
     now: () => Date.now(),
   };
 }

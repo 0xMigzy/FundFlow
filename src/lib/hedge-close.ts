@@ -7,7 +7,7 @@ import type { Address, Instruction } from "@solana/kit";
 
 import { buildAtomic, fail, QUOTE_TTL_MS, SOL_DECIMALS, unitsShort, type HedgeDeps, type HedgeFailure } from "@/lib/hedge";
 import type { HedgeOpen } from "@/lib/hedge-records";
-import { HEDGE_SLIPPAGE_BPS } from "@/lib/hedge-tx";
+import { HEDGE_SLIPPAGE_BPS, type Leg } from "@/lib/hedge-tx";
 import { buyPriceLimitUsd, closeWithdrawUsd, sumTokenUnits, usdToUnits } from "@/lib/math";
 import { USDC_MINT } from "@/lib/wallet";
 
@@ -42,7 +42,7 @@ export type CloseQuote = {
 };
 
 export type HedgeCloseBuild =
-  | { ok: true; transaction: string; lastValidBlockHeight: string; expiresAt: number; quote: CloseQuote }
+  | { ok: true; transaction: string; legs: Leg[]; lastValidBlockHeight: string; expiresAt: number; quote: CloseQuote }
   | HedgeFailure;
 
 export async function buildHedgeClose(req: { wallet: Address; symbol: string }, deps: CloseDeps): Promise<HedgeCloseBuild> {
@@ -101,6 +101,7 @@ export async function buildHedgeClose(req: { wallet: Address; symbol: string }, 
   return {
     ok: true,
     transaction: built.transaction,
+    legs: built.legs,
     lastValidBlockHeight: built.jupiter.blockhash.lastValidBlockHeight.toString(),
     expiresAt: deps.now() + QUOTE_TTL_MS,
     quote: {

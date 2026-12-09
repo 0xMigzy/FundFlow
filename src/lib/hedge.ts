@@ -18,11 +18,14 @@ import {
   parseJupiterBuild,
   type AssembledHedge,
   type JupiterBuild,
+  type Leg,
   type SimulationResult,
 } from "@/lib/hedge-tx";
 import {
   baseUnitsForUsd,
   computeUnitLimitFor,
+  loadedAccountsDataLimitFor,
+  MAX_LOADED_ACCOUNTS_DATA_BYTES,
   formatUnits,
   formatUsd,
   hedgeUsdcUnits,
@@ -88,7 +91,7 @@ export type HedgeQuote = {
 export type HedgeFailureKind = "unavailable" | "notActivated" | "tooSmall" | "funds" | "tooLarge" | "simulation" | "expired";
 
 export type HedgeBuild =
-  | { ok: true; transaction: string; lastValidBlockHeight: string; expiresAt: number; quote: HedgeQuote }
+  | { ok: true; transaction: string; legs: Leg[]; lastValidBlockHeight: string; expiresAt: number; quote: HedgeQuote }
   | HedgeFailure;
 
 export type HedgeFailure = { ok: false; kind: HedgeFailureKind; message: string };
@@ -136,6 +139,7 @@ export async function buildHedge(req: HedgeRequest, deps: HedgeDeps): Promise<He
   return {
     ok: true,
     transaction: built.transaction,
+    legs: built.legs,
     lastValidBlockHeight: jupiter.blockhash.lastValidBlockHeight.toString(),
     expiresAt: deps.now() + QUOTE_TTL_MS,
     quote: {
@@ -168,6 +172,8 @@ export type AtomicBuild = {
   ok: true;
   jupiter: JupiterBuild;
   transaction: string;
+  /** Each instruction's leg, so the check right before signing can name the failing one. */
+  legs: Leg[];
   bytes: number;
   accounts: number;
   computeUnitLimit: number;
@@ -194,7 +200,7 @@ export async function buildAtomic(input: {
   let assembled: AssembledHedge | null = null;
   for (const maxAccounts of MAX_ACCOUNTS_STEPS) {
     jupiter = parseJupiterBuild(await input.jupiterBuild(maxAccounts));
-    assembled = assemble(wallet, jupiter, phoenix, table, MAX_COMPUTE_UNITS);
+    assembled = assemble(wallet, jupiter, phoenix, table, MAX_COMPUTE_UNITS, MAX_LOADED_ACCOUNTS_DATA_BYTES);
     if (assembled.ok) break;
   }
   if (!jupiter || !assembled) return fail("tooLarge", "No swap route fits one transaction.");
@@ -214,12 +220,14 @@ export async function buildAtomic(input: {
   if (!verdict.ok) return fail(verdict.expired ? "expired" : "simulation", verdict.message);
 
   const computeUnitLimit = computeUnitLimitFor(verdict.unitsConsumed);
-  const final = assemble(wallet, jupiter, phoenix, table, computeUnitLimit);
+  const loadedAccountsDataLimit = loadedAccountsDataLimitFor(verdict.loadedAccountsDataSize);
+  const final = assemble(wallet, jupiter, phoenix, table, computeUnitLimit, loadedAccountsDataLimit);
   if (!final.ok) return fail("tooLarge", final.message);
   return {
     ok: true,
     jupiter,
     transaction: final.transaction,
+    legs: final.legs,
     bytes: final.bytes,
     accounts: final.accounts,
     computeUnitLimit,
@@ -232,7 +240,8 @@ function assemble(
   jupiter: JupiterBuild,
   phoenix: Instruction[],
   table: { address: Address; addresses: Address[] },
-  computeUnitLimit: number
+  computeUnitLimit: number,
+  loadedAccountsDataLimit: number
 ): AssembledHedge {
   return assembleHedge({
     payer,
@@ -241,6 +250,7 @@ function assemble(
     phoenix,
     computeUnitLimit,
     computeUnitPrice: computeUnitPriceOf(jupiter),
+    loadedAccountsDataLimit,
     lookupTables: { ...jupiterLookupTables(jupiter), [table.address]: table.addresses },
   });
 }

@@ -2,19 +2,22 @@
 // quote → preview → sign → send → confirm, with every way out. Pure, so each
 // step and error is testable. `Q` is the preview's quote.
 import type { HedgeFailure, HedgeFailureKind } from "@/lib/hedge";
+import type { Leg } from "@/lib/hedge-tx";
 
 export const CANCELLED_MESSAGE = "Cancelled. Nothing was sent.";
 export const REVERTED_MESSAGE = "Nothing changed: both legs were reverted.";
 export const EXPIRED_NOTICE = "The quote expired, so here's a fresh one.";
+export const WALLET_NOT_OPENED = "Your wallet wasn't opened.";
 
 /** A built, checked, unsigned transaction and what its preview shows. */
-export type Built<Q = unknown> = { ok: true; transaction: string; lastValidBlockHeight: string; expiresAt: number; quote: Q };
+export type Built<Q = unknown> = { ok: true; transaction: string; legs: Leg[]; lastValidBlockHeight: string; expiresAt: number; quote: Q };
 export type BuildResult<Q = unknown> = Built<Q> | HedgeFailure;
 
 export type HedgeFlowState<Q = unknown> =
   | { step: "quoting"; notice?: string }
   | { step: "preview"; build: Built<Q>; notice?: string }
   | { step: "blocked"; kind: HedgeFailureKind | "error"; message: string }
+  | { step: "checking"; build: Built<Q> }
   | { step: "signing"; build: Built<Q> }
   | { step: "confirming"; build: Built<Q>; signature: string }
   | { step: "done"; signature: string }
@@ -26,6 +29,8 @@ export type HedgeFlowEvent<Q = unknown> =
   | { type: "expired" }
   | { type: "requote" }
   | { type: "sign" }
+  | { type: "checked" }
+  | { type: "checkFailed"; expired: boolean; message: string }
   | { type: "rejected" }
   | { type: "sendExpired" }
   | { type: "sent"; signature: string }
@@ -47,7 +52,14 @@ export function hedgeFlow<Q>(state: HedgeFlowState<Q>, event: HedgeFlowEvent<Q>)
     case "requote":
       return state.step === "blocked" || state.step === "failed" || state.step === "preview" ? { step: "quoting" } : state;
     case "sign":
-      return state.step === "preview" ? { step: "signing", build: state.build } : state;
+      // One more simulation of the exact transaction before the wallet opens.
+      return state.step === "preview" ? { step: "checking", build: state.build } : state;
+    case "checked":
+      return state.step === "checking" ? { step: "signing", build: state.build } : state;
+    case "checkFailed":
+      if (state.step !== "checking") return state;
+      if (event.expired) return { step: "quoting", notice: EXPIRED_NOTICE };
+      return { step: "blocked", kind: "simulation", message: `${event.message} ${WALLET_NOT_OPENED}` };
     case "rejected":
       return state.step === "signing" ? { step: "preview", build: state.build, notice: CANCELLED_MESSAGE } : state;
     case "sendExpired":
@@ -69,8 +81,9 @@ const isRecord = (value: unknown): value is Record<string, unknown> => typeof va
 export function parseHedgeResponse<Q>(body: unknown): BuildResult<Q> | null {
   if (!isRecord(body)) return null;
   if (body.ok === true) {
-    const { transaction, lastValidBlockHeight, expiresAt, quote } = body;
+    const { transaction, legs, lastValidBlockHeight, expiresAt, quote } = body;
     if (typeof transaction !== "string" || typeof lastValidBlockHeight !== "string" || typeof expiresAt !== "number") return null;
+    if (!Array.isArray(legs)) return null;
     if (!isRecord(quote) || !isRecord(quote.spot) || !isRecord(quote.short)) return null;
     // Our own route built the quote; its fields are typed there.
     return body as Built<Q>;
@@ -122,3 +135,11 @@ export function confirmationOutcome(input: {
 }
 
 export const solscanTransactionUrl = (signature: string) => `https://solscan.io/tx/${signature}`;
+
+/** /api/hedge/simulate's verdict, or null for anything else. */
+export function parseSimulationCheck(body: unknown): { ok: true } | { ok: false; expired: boolean; message: string } | null {
+  if (!isRecord(body)) return null;
+  if (body.ok === true) return { ok: true };
+  if (body.ok === false && typeof body.message === "string") return { ok: false, expired: body.expired === true, message: body.message };
+  return null;
+}

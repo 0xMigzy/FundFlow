@@ -274,6 +274,40 @@ const toOpen = (r: Record<string, unknown>): HedgeOpen => ({
 });
 
 /** A wallet's hedges, oldest first: still open, closed (with their close), and the closes themselves. */
+const positionsSchema = z.object({
+  data: z.array(
+    z.object({
+      marketSymbol: z.string(),
+      status: z.string(),
+      closedAt: z.string().nullable(),
+      fundingPayment: z.string(),
+    })
+  ),
+});
+
+/**
+ * From Phoenix's /v1/users/{wallet}/positions: the funding the `symbol`
+ * position closed at `closedAt` (unix seconds, the closing transaction's
+ * block time) settled over its life; null until Phoenix has indexed the close.
+ */
+export function findClosedPositionFunding(positionsJson: unknown, symbol: string, closedAt: number): number | null {
+  const closed = positionsSchema
+    .parse(positionsJson)
+    .data.find(
+      (p) =>
+        p.status === "closed" &&
+        p.closedAt !== null &&
+        Date.parse(p.closedAt) / 1000 === closedAt &&
+        p.marketSymbol.toUpperCase() === symbol.toUpperCase()
+    );
+  return closed ? Number(closed.fundingPayment) : null;
+}
+
+/** Fills in a close's realised funding once Phoenix has indexed the closed position. */
+export async function setRealisedFunding(db: Client, signature: string, usd: number): Promise<void> {
+  await db.execute({ sql: "UPDATE hedge_closes SET realised_funding_usd = ? WHERE signature = ?", args: [usd, signature] });
+}
+
 export async function loadHedges(
   db: Client,
   wallet: string

@@ -1,9 +1,11 @@
 import { createClient, type Client } from "@libsql/client";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import positions from "./__fixtures__/hedge/phoenix-positions.json";
 import tradesHistory from "./__fixtures__/hedge/phoenix-trades-history.json";
 import closeSimulation from "./__fixtures__/hedge/simulation-close-ok.json";
 import openTx from "./__fixtures__/hedge/transaction-hedge-open-sol.json";
 import {
+  findClosedPositionFunding,
   findPhoenixFill,
   hedgeCloseFromTransaction,
   hedgeOpenFromTransaction,
@@ -13,6 +15,7 @@ import {
   saveHedgeClose,
   saveHedgeOpen,
   saveSnapshot,
+  setRealisedFunding,
   walletsWithOpenHedges,
   type HedgeClose,
   type HedgeOpen,
@@ -51,6 +54,19 @@ describe("findPhoenixFill", () => {
       feesUsd: 0.00347,
     });
     expect(findPhoenixFill(tradesHistory, "unknown")).toBeNull();
+  });
+});
+
+describe("findClosedPositionFunding", () => {
+  // Recorded 9 Dec 2026 after the hedge closed at 15:05:28 UTC (block time 1,796,828,728).
+  it("finds the funding of the position the transaction closed, by its block time", () => {
+    expect(findClosedPositionFunding(positions, "SOL", 1_796_828_728)).toBe(0.000112);
+  });
+
+  it("is null until Phoenix has indexed that close, or for another market", () => {
+    expect(findClosedPositionFunding(positions, "SOL", 1_796_828_727)).toBeNull();
+    expect(findClosedPositionFunding(positions, "ETH", 1_796_828_728)).toBeNull();
+    expect(findClosedPositionFunding({ data: [] }, "SOL", 1_796_828_728)).toBeNull();
   });
 });
 
@@ -138,6 +154,13 @@ describe("hedges table", () => {
     await saveHedgeClose(db, close);
     expect(await loadHedges(db, WALLET)).toEqual({ open: [], closed: [{ ...open, closeSignature: "CLOSE" }], closes: [close] });
     expect(await walletsWithOpenHedges(db)).toEqual([]);
+  });
+
+  it("fills in a close's funding once Phoenix has indexed it", async () => {
+    await saveHedgeOpen(db, open);
+    await saveHedgeClose(db, { ...close, realisedFundingUsd: null });
+    await setRealisedFunding(db, "CLOSE", 0.000112);
+    expect((await loadHedges(db, WALLET)).closes).toEqual([{ ...close, realisedFundingUsd: 0.000112 }]);
   });
 
   it("stores hourly equity snapshots per wallet, oldest first", async () => {
