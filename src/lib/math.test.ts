@@ -460,7 +460,7 @@ describe("perp + perp", () => {
     expect(comparablePrices(0, 1)).toBe(false);
   });
 
-  it("spots CoinGecko's rounding to 0.0001% steps", () => {
+  it("spots rates rounded to 0.0001% steps", () => {
     const rounded = [0.0012, -0.0018, 0.0011, 0.0003, 0.0004, 0.0005, 0.0013, -0.0001, 0.0002, 0.0007];
     expect(isQuantised(rounded, 0.0001)).toBe(true);
     // Full precision, as Hyperliquid reports.

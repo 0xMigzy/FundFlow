@@ -10,8 +10,8 @@ import { hourlyRateFromPercent, isQuantised } from "@/lib/math";
 import { pairCandidates, type PairAsset, type PairMarket, type PairUniverse, type PairVenue } from "@/lib/scanner-model";
 import { isSolanaVenue, VENUES, venueById, type Venue } from "@/lib/venues";
 
-/** CoinGecko's rounding step for funding rates on some venues, in percent. */
-export const COINGECKO_ROUNDING_PERCENT = 0.0001;
+/** The step some venues round their own funding rates to, in percent (Lighter, Lighter on Robinhood Chain, Extended). */
+export const FUNDING_ROUNDING_PERCENT = 0.0001;
 
 /**
  * Why a venue's markets aren't ranked: its funding interval isn't verified,
@@ -22,7 +22,7 @@ export type VenueStatus = "ranked" | "intervalUnverified" | "lowPrecision" | "no
 
 export const VENUE_STATUS_LABEL: Record<Exclude<VenueStatus, "ranked">, string> = {
   intervalUnverified: "Not ranked: interval unverified",
-  lowPrecision: "Low precision (CoinGecko rounding)",
+  lowPrecision: "Low precision (venue rounding)",
   noData: "Not ranked: no data from CoinGecko",
 };
 
@@ -46,11 +46,11 @@ export type PairData = {
 
 const isEquity = (assetType: string | null) => assetType === "stock" || assetType === "etf";
 
-/** Hourly venues whose CoinGecko rates all sit on the 0.0001% grid: no finer than ±0.44% APR. */
+/** Venues whose rates all sit on the 0.0001% grid: the venue rounds them, so an hourly rate is no finer than ±0.44% APR. */
 function roundedVenues(tickers: readonly PerpTicker[]): Set<string> {
   const byVenue = new Map<string, number[]>();
   for (const t of tickers) byVenue.set(t.venueId, [...(byVenue.get(t.venueId) ?? []), t.fundingRatePercent]);
-  return new Set([...byVenue].filter(([, rates]) => isQuantised(rates, COINGECKO_ROUNDING_PERCENT)).map(([id]) => id));
+  return new Set([...byVenue].filter(([, rates]) => isQuantised(rates, FUNDING_ROUNDING_PERCENT)).map(([id]) => id));
 }
 
 function venueStatus(venue: Venue, intervals: StoredIntervals, rounded: ReadonlySet<string>, hasData: boolean): VenueStatus {

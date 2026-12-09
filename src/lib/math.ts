@@ -149,7 +149,7 @@ export function comparablePrices(a: number, b: number): boolean {
 
 /**
  * True when every non-zero rate (in percent) is a whole multiple of `stepPercent`,
- * judged on at least `minSample` non-zero rates: how CoinGecko's rounding shows.
+ * judged on at least `minSample` non-zero rates: how a venue's rounding shows.
  */
 export function isQuantised(ratesPercent: readonly number[], stepPercent: number, minSample = 10): boolean {
   const nonZero = ratesPercent.filter((r) => r !== 0);

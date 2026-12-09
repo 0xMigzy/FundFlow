@@ -278,7 +278,7 @@ describe("perp + perp pairs", () => {
     expect(bestPairs(u, venues, (id) => id !== "phoenix")).toEqual([]);
   });
 
-  it("puts deep, precise pairs first, then thin ones, and CoinGecko-rounded ones last", () => {
+  it("puts deep, precise pairs first, then thin ones, and venue-rounded ones last", () => {
     const u = universe([
       market("phoenix", "coin:solana", 0.00001),
       market("lighter", "coin:solana", 0.001, { lowPrecision: true }),

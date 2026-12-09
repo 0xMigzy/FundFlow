@@ -191,7 +191,7 @@ export type PairMarket = {
   volume24hUsd: number;
   spreadPercent: number | null;
   priceUsd: number | null;
-  /** An hourly rate CoinGecko rounds to 0.0001%: shown, never ranked at the top. */
+  /** An hourly rate the venue rounds to 0.0001%: shown, never ranked at the top. */
   lowPrecision: boolean;
   /** This market's taker fee in bps. */
   takerFeeBps: number;
@@ -241,7 +241,7 @@ export type PairRow = {
   breakEvenDays: number | null;
   /** (short − long) ÷ long price; null when a price is missing or the legs quote different units. */
   priceDifference: number | null;
-  /** thinBook: a leg under the liquidity minimums; lowPrecision: a leg's hourly rate is CoinGecko-rounded. */
+  /** thinBook: a leg under the liquidity minimums; lowPrecision: a leg's hourly rate is rounded by its venue. */
   flags: Flag[];
   grade: PairGrade;
 };
@@ -280,7 +280,7 @@ export function pairCandidates(
   return candidates;
 }
 
-/** 0: deep books and precise rates; 1: a thin leg; 2: a CoinGecko-rounded leg (never ranked at the top). */
+/** 0: deep books and precise rates; 1: a thin leg; 2: a leg whose venue rounds its hourly rate (never ranked at the top). */
 function tier(row: Pick<PairRow, "flags">): number {
   return row.flags.includes("lowPrecision") ? 2 : row.flags.includes("thinBook") ? 1 : 0;
 }

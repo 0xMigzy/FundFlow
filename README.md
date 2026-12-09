@@ -32,7 +32,7 @@ All market data is fetched on the server with the CoinGecko Pro API (`src/lib/co
 
 | Endpoint | Used for | Screens |
 |---|---|---|
-| `/derivatives` | Funding rate, price, open interest, 24h volume and bid-ask spread of every perp on the 34 venues (Solana venues every 2 minutes, the others every 10) | Discover, Spot + perp, Perp + perp, Portfolio (next funding payment), header (venue count, data age) |
+| `/derivatives` | Funding rate of every perp on the 30 non-Solana venues (refreshed every 10 minutes), and price, open interest, 24h volume and bid-ask spread of every perp on all 34 | Discover, Spot + perp, Perp + perp, Portfolio (next funding payment), header (venue count, data age) |
 | `/derivatives` (stored hourly by the cron) | 24-hour funding changes and the "Funding flipped" flag; the other venues' hourly rates that Perp + perp grades come from | Discover, Spot + perp, Perp + perp |
 | `/derivatives/exchanges` | Venue logos (every page) | Discover, Spot + perp, Perp + perp, venue picker, Data & methodology |
 | `/coins/markets` | Coin names, logos and categories (Meme, DeFi, AI…) | Discover, Spot + perp, Perp + perp, footer (Solana logo) |
@@ -43,7 +43,9 @@ All market data is fetched on the server with the CoinGecko Pro API (`src/lib/co
 Other sources:
 - **Phoenix:** funding intervals and fees, the short side of a hedge, and the wallet's position, fills and funding history.
 - **Jupiter:** spot round-trip costs, swap instructions and token prices.
-- **The Solana venues (Phoenix, Pacifica, BULK, Backpack):** current funding at full precision, plus 7-day funding history for risk grades.
+- **The four Solana venues (Phoenix, Pacifica, BULK, Backpack):** their own APIs give the current funding of every market, refreshed every 2 minutes, and the 7-day hourly history behind risk grades; CoinGecko has no funding history.
+- **CoinGecko (Analyst API, full precision for most venues):** the funding of the other 30 venues, and every venue's markets, open interest, volume, logos and prices.
+- **Low precision:** Lighter, Lighter (Robinhood Chain) and Extended round their own hourly funding rates to 0.0001% (±0.44% APR), so their pairs are tagged "Low precision (venue rounding)" and never ranked at the top.
 - **18 venues that set funding intervals per market:** read hourly from each venue's public API. The checked interval, fee and source for every venue are in `src/lib/venues.ts` and on `/methodology`.
 
 The full table is on `/methodology`.

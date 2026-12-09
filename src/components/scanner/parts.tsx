@@ -14,7 +14,7 @@ export const FLAG_LABEL: Record<Flag, string> = {
   thinBook: "Thin book",
   fundingFlipped: "Funding flipped",
   marketClosed: "Market closed",
-  lowPrecision: "Low precision (CoinGecko rounding)",
+  lowPrecision: "Low precision (venue rounding)",
 };
 
 /** Bordered control height and look shared by the filter row (design: 36px, 44px on phones). */

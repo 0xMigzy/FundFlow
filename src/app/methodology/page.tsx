@@ -38,7 +38,7 @@ import {
 } from "@/lib/math";
 import { SPOT_PRICE_MAX_DEVIATION } from "@/lib/scanner-model";
 import { SPOT_QUOTE_MAX_AGE_SECONDS } from "@/lib/spot-quotes";
-import { COINGECKO_ROUNDING_PERCENT } from "@/lib/pair-data";
+import { FUNDING_ROUNDING_PERCENT } from "@/lib/pair-data";
 import { HOLD_DAYS, PERP_PERP_SIZE_USD, SOLANA_VENUES, SPOT_PERP_SIZE_USD, VENUES } from "@/lib/venues";
 
 export const metadata: Metadata = { title: "Data & methodology" };
@@ -164,13 +164,13 @@ const SOURCES = [
   {
     name: "CoinGecko API",
     endpoint: "/derivatives",
-    use: `Funding rates, prices, open interest, 24h volume and spread for every perp on the ${venueCount} venues`,
+    use: `Funding rates of the 30 non-Solana venues (Analyst plan, full precision for most venues), and prices, open interest, 24h volume and spread for every perp on all ${venueCount}`,
     refresh: "Every 2 minutes (Solana venues), 10 minutes (others)",
   },
   {
     name: "Solana venues' APIs",
     endpoint: "Phoenix · Pacifica · BULK · Backpack",
-    use: "The current funding rate of every market on the Solana venues, at the venue's full precision",
+    use: "The current funding rate of every market on the four Solana venues (CoinGecko supplies the other 30 venues' rates)",
     refresh: "Every 2 minutes",
   },
   {
@@ -240,7 +240,7 @@ const SOURCES = [
   {
     name: "Venue APIs",
     endpoint: "Phoenix · Pacifica · BULK · Backpack",
-    use: `Hourly funding for the last ${formatInteger(HISTORY_HOURS / 24)} days, for risk grades`,
+    use: `Hourly funding for the last ${formatInteger(HISTORY_HOURS / 24)} days, for risk grades (CoinGecko has no funding history)`,
     refresh: "Hourly",
   },
   {
@@ -374,10 +374,17 @@ export default function MethodologyPage() {
             pairs last.
           </li>
           <li>
-            <b className="font-semibold">Precision.</b> The Solana venues&apos; rates come from their own APIs. For other venues,
-            hourly markets whose CoinGecko rates are all rounded to {formatPercent(COINGECKO_ROUNDING_PERCENT / 100, { decimals: 4 })}{" "}
-            (±{formatPercent((COINGECKO_ROUNDING_PERCENT / 100 / 2) * 24 * 365, { decimals: 2 })} APR) are tagged Low precision
-            (CoinGecko rounding) and never ranked at the top.
+            <b className="font-semibold">Data.</b> The four Solana venues&apos; own APIs give their current funding, refreshed every
+            2 minutes, and their 7-day hourly history for grades; CoinGecko has no funding history. The CoinGecko API (Analyst
+            plan, full precision for most venues) gives the other 30 venues&apos; funding, and every venue&apos;s markets, open
+            interest, volume, logos and prices.
+          </li>
+          <li>
+            <b className="font-semibold">Precision.</b> Lighter, Lighter (Robinhood Chain) and Extended round their own hourly
+            funding rates to {formatPercent(FUNDING_ROUNDING_PERCENT / 100, { decimals: 4 })} (±
+            {formatPercent((FUNDING_ROUNDING_PERCENT / 100 / 2) * 24 * 365, { decimals: 2 })} APR), so their markets are tagged Low
+            precision (venue rounding) and never ranked at the top; so are other venues&apos; hourly markets with rates on that
+            grid.
           </li>
           <li>
             <b className="font-semibold">Not ranked.</b> A market whose funding interval or taker fee FundFlow can&apos;t verify is
@@ -397,7 +404,7 @@ export default function MethodologyPage() {
           Market data is from the CoinGecko API, with fees and funding history from Jupiter and the venues. Your balances
           come from your wallet&apos;s public address.
         </p>
-        <div role="region" aria-labelledby="method-sources" tabIndex={0} className="relative overflow-x-auto">
+        <div role="region" aria-label="Data sources" tabIndex={0} className="relative overflow-x-auto">
           <table className="table-cards table-cards-flat w-full min-w-[640px] border-collapse text-sm">
             <thead>
               <tr className="border-b text-left">
