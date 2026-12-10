@@ -109,6 +109,8 @@ describe("toSpotPerpPick", () => {
     expect(pick.dailyUsd).toBeCloseTo(1.44, 9);
     expect(pick.breakEvenDays).toBeCloseTo(4.3 / 1.44, 9);
     expect(pick.netApr).toBeCloseTo(0.3014, 4);
+    // Over the $2,000 tied up: ($10.08 − $4.30) ÷ $2,000 × 365 ÷ 7.
+    expect(pick.returnOnCapital).toBeCloseTo(((10.08 - 4.3) / 2000) * (365 / 7), 9);
   });
 });
 

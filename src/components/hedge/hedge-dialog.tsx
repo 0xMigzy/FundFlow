@@ -107,6 +107,15 @@ function Preview({ row, build, margin }: { row: SpotRow; build: Built<HedgeQuote
     amountUsd,
     tokenised: row.asset.kind === "rwa",
   });
+  // Standard and efficient for this amount; without an efficient option, the efficient side goes unused.
+  const sides = compareHedges({
+    amountUsd,
+    hourlyRate: row.hourlyRate,
+    feesBps: row.feesBps,
+    holdDays: HOLD_DAYS,
+    option: row.efficient ?? { discountBps: 0, stakingYield: null },
+  });
+  const roc = efficient ? sides.efficient.returnOnCapital : sides.standard.returnOnCapital;
   const warnings = [...failedChecks(checks).map((f) => f.reason), ...(row.efficient && efficient ? marginWarnings(row.efficient, amountUsd) : [])];
 
   return (
@@ -166,6 +175,10 @@ function Preview({ row, build, margin }: { row: SpotRow; build: Built<HedgeQuote
           <span className={cn("font-mono font-semibold", apr < 0 ? "text-destructive" : "text-positive")}>
             {formatPercent(apr, { signed: true })}
           </span>
+        </Row>
+        <Row term="Return on capital">
+          {roc === null ? "—" : <span className="font-mono">{formatPercent(roc, { signed: true })}</span>}
+          <Sub>{efficient ? `On ${formatUsd(sides.efficient.capitalUsd)}: the ${efficient.margin} and the top-up` : `On ${formatUsd(sides.standard.capitalUsd)}: the spot and the USDC margin`}</Sub>
         </Row>
         <Row term="Risk">
           <GradeBadge state={row} />

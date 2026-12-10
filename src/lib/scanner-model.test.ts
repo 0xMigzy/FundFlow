@@ -101,6 +101,8 @@ describe("buildSpotRows", () => {
     // $2.55 of fees ÷ $1.44 a day on $1,000.
     expect(row("JUP").breakEvenDays).toBeCloseTo(2.55 / 1.44, 9);
     expect(row("JUP").netApr).toBeCloseTo(((10.08 - 2.55) / 1000) * (365 / 7), 9);
+    // Return on capital: the same over the $2,000 the hedge ties up (spot + USDC margin).
+    expect(row("JUP").returnOnCapital).toBeCloseTo(((10.08 - 2.55) / 2000) * (365 / 7), 9);
   });
 
   it("grades a market with 7 days of history", () => {
@@ -283,6 +285,8 @@ describe("perp + perp pairs", () => {
     expect(row.spreadApr).toBeCloseTo(0.438, 10);
     expect(row.feesBps).toBe(17);
     expect(row.netApr).toBeCloseTo(((0.00005 * 24 * 7 * 10_000 - 17) / 10_000) * (365 / 7), 10);
+    // On the margin both legs tie up: $10,000 each side.
+    expect(row.returnOnCapital).toBeCloseTo(((0.00005 * 24 * 7 * 10_000 - 17) / 20_000) * (365 / 7), 10);
   });
 
   it("re-pairs within the ticked venues, always keeping a Solana leg", () => {

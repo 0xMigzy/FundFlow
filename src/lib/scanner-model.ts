@@ -22,6 +22,9 @@ import {
   fundingAprFromHourlyRate,
   fundingFlipped,
   netApr,
+  returnOnCapital,
+  standardCapitalUsd,
+  fundingOverDaysUsd,
   paidDays,
   pairFeesBps,
   priceDifference,
@@ -71,6 +74,8 @@ export type SpotRow = {
   feesBps: number;
   breakEvenDays: number | null;
   netApr: number;
+  /** Net yearly return on everything a standard hedge ties up: the spot plus the same in USDC margin. */
+  returnOnCapital: number | null;
   /** CoinGecko checks on a $1,000 hedge; the preview reruns them for the amount you enter. */
   checks: HedgeChecks;
   /** What the checks read, for that rerun; null without CoinGecko data. */
@@ -177,6 +182,13 @@ export function buildSpotRows(input: {
       feesBps,
       breakEvenDays: days,
       netApr: netApr({ amountUsd: SPOT_PERP_SIZE_USD, hourlyRate: m.hourlyRate, feesUsd, holdDays: HOLD_DAYS }),
+      returnOnCapital: returnOnCapital({
+        fundingUsd: fundingOverDaysUsd(SPOT_PERP_SIZE_USD, m.hourlyRate, HOLD_DAYS),
+        stakingUsd: 0,
+        feesUsd,
+        capitalUsd: standardCapitalUsd(SPOT_PERP_SIZE_USD),
+        holdDays: HOLD_DAYS,
+      }),
       checks,
       checkInputs: inputs,
       status: graded.grade === null ? "building" : "graded",
@@ -272,6 +284,8 @@ export type PairRow = {
   spreadApr: number;
   /** Spread APR after both venues' taker fees to open and close, over a HOLD_DAYS hold. */
   netApr: number;
+  /** Net yearly return on the margin both legs tie up (the size on each side). */
+  returnOnCapital: number | null;
   feesBps: number;
   sizeUsd: number;
   dailyUsd: number;
@@ -355,6 +369,13 @@ function toRow(universe: PairUniverse, venues: Record<string, PairVenue>, c: Pai
     long: leg(l, lv),
     spreadApr: spread,
     netApr: netApr({ amountUsd: PERP_PERP_SIZE_USD, hourlyRate: spreadHourly, feesUsd, holdDays: HOLD_DAYS }),
+    returnOnCapital: returnOnCapital({
+      fundingUsd: fundingOverDaysUsd(PERP_PERP_SIZE_USD, spreadHourly, HOLD_DAYS),
+      stakingUsd: 0,
+      feesUsd,
+      capitalUsd: 2 * PERP_PERP_SIZE_USD,
+      holdDays: HOLD_DAYS,
+    }),
     feesBps,
     sizeUsd: PERP_PERP_SIZE_USD,
     dailyUsd: daily,

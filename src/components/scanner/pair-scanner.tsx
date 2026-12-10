@@ -3,6 +3,7 @@
 import { useEffect, useId, useMemo, useState } from "react";
 import { cn } from "cn";
 
+import { ReturnOnCapital } from "@/components/return-on-capital";
 import { GradeBadge } from "@/components/grade-badge";
 import { PAIR_COPY } from "@/components/scanner/copy";
 import {
@@ -216,6 +217,7 @@ export function PairScanner({ data }: { data: PairData }) {
                       <span className={cn("font-mono font-semibold", r.netApr < 0 ? "text-destructive" : "text-positive")}>
                         {formatPercent(r.netApr, { signed: true })}
                       </span>
+                      <ReturnOnCapital value={r.returnOnCapital} />
                     </td>
                     <td data-label="You earn" className={cn(TD, "text-right whitespace-nowrap")}>
                       <span className="font-mono font-semibold text-positive">≈ {formatUsd(r.dailyUsd)}</span>

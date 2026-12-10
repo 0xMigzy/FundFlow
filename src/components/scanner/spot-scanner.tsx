@@ -4,6 +4,7 @@ import { useId, useMemo, useState } from "react";
 import { cn } from "cn";
 
 import { GradeBadge } from "@/components/grade-badge";
+import { ReturnOnCapital } from "@/components/return-on-capital";
 import { HedgeButton, ONE_CLICK_READY } from "@/components/hedge/hedge-button";
 import { HedgeDialog } from "@/components/hedge/hedge-dialog";
 import { usePhoenixActivation } from "@/components/hedge/use-phoenix-activation";
@@ -178,6 +179,7 @@ export function SpotScanner({ rows, fetchedAt }: { rows: SpotRow[]; fetchedAt: n
                       <span className={cn("font-mono font-semibold", r.netApr < 0 ? "text-destructive" : "text-positive")}>
                         {formatPercent(r.netApr, { signed: true })}
                       </span>
+                      <ReturnOnCapital value={r.returnOnCapital} />
                     </td>
                     <td data-label="Funding APR" className={cn(TD, "text-right")}>
                       <span className="font-mono">{formatPercent(r.apr, { signed: true })}</span>

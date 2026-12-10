@@ -16,6 +16,7 @@ import {
   STEADY_MIN_POSITIVE_SHARE,
 } from "@/lib/grades";
 import { BENCHMARK_MIN_VENUES } from "@/lib/benchmark";
+import { EFFICIENT_HEDGE_ENABLED } from "@/lib/efficient-hedge-config";
 import {
   LASTING_BAND,
   MAX_BASIS_DAYS,
@@ -40,12 +41,19 @@ import {
   fundingOverDaysUsd,
   hourlyRateFromPercent,
   netApr,
+  efficientCapitalUsd,
+  haircutTopUpUsd,
+  lstShortBaseUnits,
+  pegGap,
+  returnOnCapital,
+  stakingYield,
+  standardCapitalUsd,
   pairFeesBps,
   priceDifference,
   spreadApr,
   spreadPerDayUsd,
 } from "@/lib/math";
-import { SPOT_PRICE_MAX_DEVIATION } from "@/lib/scanner-model";
+import { CHECK_SPREAD_APR_ABOVE, SPOT_PRICE_MAX_DEVIATION } from "@/lib/scanner-model";
 import { SPOT_QUOTE_MAX_AGE_SECONDS } from "@/lib/spot-quotes";
 import { FUNDING_ROUNDING_PERCENT } from "@/lib/pair-data";
 import { HOLD_DAYS, PERP_PERP_SIZE_USD, SOLANA_VENUES, SPOT_PERP_SIZE_USD, VENUES } from "@/lib/venues";
@@ -120,6 +128,33 @@ function workedExamples() {
       plain: `What you keep over a ${hold}-day hold, as a yearly figure.`,
       example: `(${formatUsd(week)} − ${formatUsd(fees)}) ÷ ${formatUsd(amount)} × 365 ÷ ${hold} ≈ ${formatPercent(
         netApr({ amountUsd: amount, hourlyRate, feesUsd: fees, holdDays: HOLD_DAYS })
+      )}`,
+    },
+    {
+      term: "Return on capital",
+      formula: `(${hold} days of funding + staking − fees) ÷ capital × 365 ÷ ${hold}`,
+      plain:
+        "Net APR divides by the hedge size; this divides by everything the hedge ties up: the spot plus the same in USDC margin for a standard hedge, the spot plus the haircut top-up for an efficient one, and the size on each leg for Perp + perp.",
+      example: `(${formatUsd(week)} − ${formatUsd(fees)}) ÷ ${formatUsd(standardCapitalUsd(amount))} × 365 ÷ ${hold} ≈ ${formatPercent(
+        returnOnCapital({ fundingUsd: week, stakingUsd: 0, feesUsd: fees, capitalUsd: standardCapitalUsd(amount), holdDays: HOLD_DAYS }) ?? 0
+      )} (standard)`,
+    },
+    {
+      term: "Efficient hedge",
+      formula: "top-up = spot × haircut · short = LST × stake-pool rate, to the nearest lot",
+      plain:
+        "The margin token covers the short at Phoenix's haircut and USDC covers the rest. The short matches the SOL the LST is worth, so the hedge stays neutral as staking accrues.",
+      example: `${formatUsd(amount)} of JitoSOL at a 20% haircut: ${formatUsd(haircutTopUpUsd(amount, 2_000))} top-up, ${formatUsd(
+        efficientCapitalUsd(amount, 2_000)
+      )} of capital; 12.7218 JitoSOL × 1.315969 = ${lstShortBaseUnits(12.7218, 1.315969, 2)} SOL short`,
+    },
+    {
+      term: "Staking yield and peg",
+      formula: "(LST/SOL now ÷ 30 days ago − 1) × 365 ÷ 30 · peg gap = LST ÷ (SOL × rate) − 1",
+      plain: "Both from CoinGecko prices: what the LST's price ratio to SOL grew by over 30 days, and how far its market price sits from what the stake pool says it's worth.",
+      example: `1.3100 → 1.3159 ≈ ${formatPercent(stakingYield(1.3159, 1.31, 30) ?? 0)} a year; $78.63 ÷ ($59.81 × 1.315969) − 1 ≈ ${formatPercent(
+        pegGap(78.63, 59.81, 1.315969),
+        { signed: true, decimals: 2 }
       )}`,
     },
     {
@@ -277,6 +312,24 @@ const SOURCES = [
     refresh: "Every 10 minutes",
   },
   {
+    name: "Phoenix API",
+    endpoint: "/v1/collateral/assets",
+    use: "Efficient hedges: each margin token's haircut, per-trader and global caps, oracle and whether it's active",
+    refresh: "Live, when you open a hedge",
+  },
+  {
+    name: "Solana RPC",
+    endpoint: "Jito stake pool account",
+    use: "JitoSOL's exchange rate to SOL: the efficient hedge's short size and the peg it's checked against",
+    refresh: "Live, when you open a hedge",
+  },
+  {
+    name: "CoinGecko API",
+    endpoint: "/coins/{id}/market_chart",
+    use: "30 days of JitoSOL and SOL prices: JitoSOL's staking yield",
+    refresh: "Every 10 minutes",
+  },
+  {
     name: "Solana RPC",
     endpoint: "getBalance · getTokenAccountsByOwner",
     use: "Your wallet's SOL and USDC balances, once connected (FundFlow only reads your public address)",
@@ -357,7 +410,18 @@ export default function MethodologyPage() {
             <p className="text-sm text-muted-foreground">
               Buy a coin&apos;s Solana token on Jupiter and short the same amount as a perpetual on Phoenix. While
               shorts are paid, you collect funding every hour. Hedges are ranked by net APR after fees for a{" "}
-              {formatInteger(HOLD_DAYS)} day hold.
+              {formatInteger(HOLD_DAYS)} day hold, with return on capital next to it.
+            </p>
+            <p className="text-sm text-muted-foreground">
+              <b className="font-semibold text-foreground">Standard hedge</b> (any coin): USDC is the margin for the short,
+              so it ties up about twice the hedge size. <b className="font-semibold text-foreground">Efficient hedge</b>{" "}
+              (SOL, with JitoSOL first): the JitoSOL you buy goes straight to Phoenix as the margin, plus a USDC top-up
+              for Phoenix&apos;s haircut on it, so it ties up the spot plus the top-up and earns staking. Its haircut, caps,
+              oracle and whether it&apos;s active are read live from Phoenix&apos;s collateral registry; the short is the
+              JitoSOL × its stake pool&apos;s exchange rate, to the nearest lot. If JitoSOL&apos;s price feed on Phoenix goes
+              stale, Phoenix counts it as 0 margin until pricing resumes, so only the top-up backs the short; the preview
+              shows that liquidation price.
+              {!EFFICIENT_HEDGE_ENABLED && " Efficient hedges are still being tested and aren't switched on yet."}
             </p>
           </div>
           <div className="flex flex-col gap-1.5 rounded-[10px] border px-4 py-3.5">
@@ -413,18 +477,20 @@ export default function MethodologyPage() {
         <ul className="mb-4 flex list-disc flex-col gap-1.5 pl-5 text-sm">
           <li>
             <b className="font-semibold">Pair rule.</b> Every pair has at least one leg on a Solana venue; the other leg can be
-            on any venue, another Solana venue included. Pairs without a Solana leg are never shown.
+            on any venue, another Solana venue included. Pairs without a Solana leg are never shown, and two markets pair
+            only when CoinGecko gives them the same coin id, or the same RWA id for stocks.
           </li>
           <li>
             <b className="font-semibold">Ranking.</b> Each coin shows its best pair among the venues you tick. Pairs between deep
             books with precise rates come first, then by net APR after both venues&apos; taker fees; thin books next; low-precision
-            pairs last.
+            pairs last. A spread over {formatPercent(CHECK_SPREAD_APR_ABOVE, { decimals: 0 })} APR shows &ldquo;Check before
+            trading&rdquo;: more often a data or contract mismatch than a trade.
           </li>
           <li>
-            <b className="font-semibold">Data.</b> The four Solana venues&apos; own APIs give their current funding, refreshed every
-            2 minutes, and their 7-day hourly history for grades; CoinGecko has no funding history. The CoinGecko API (Analyst
-            plan, full precision for most venues) gives the other 30 venues&apos; funding, and every venue&apos;s markets, open
-            interest, volume, logos and prices.
+            <b className="font-semibold">Data.</b> The four Solana venues use their own APIs for 7-day hourly history (CoinGecko
+            has no funding history) and a 2-minute refresh. The CoinGecko API (Analyst plan, full precision for most venues)
+            supplies the other 30 venues&apos; funding, plus every venue&apos;s markets, open interest, volume, logos and
+            prices, and the on-chain liquidity and peg data behind the hedge checks.
           </li>
           <li>
             <b className="font-semibold">Precision.</b> Lighter, Lighter (Robinhood Chain) and Extended round their own hourly
@@ -584,7 +650,10 @@ export default function MethodologyPage() {
               Phoenix short with the spot it bought, read from the transaction that opened it, and shows the funding
               earned, fees, net PnL, net delta and margin health; equity is recorded every hour. Close hedge sells the
               spot on Jupiter, buys the short back reduce-only and withdraws its margin in one transaction, with the same
-              checks as opening.
+              checks as opening. An efficient hedge&apos;s close also withdraws the JitoSOL from Phoenix before selling it,
+              and Portfolio shows its staking earned apart from funding. FundFlow withdraws with Phoenix&apos;s plain
+              withdrawal instructions, so neither close pays the 0.50 USDC fee Phoenix&apos;s own app charges for immediate
+              withdrawals.
             </li>
           )}
           <li>

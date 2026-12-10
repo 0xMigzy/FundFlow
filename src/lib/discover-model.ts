@@ -13,6 +13,8 @@ import {
   hourlyRateFromPercent,
   mean,
   netApr,
+  returnOnCapital,
+  standardCapitalUsd,
   netExposureUsd,
   shareOfMax,
 } from "@/lib/math";
@@ -132,6 +134,8 @@ export type SpotPerpPick = {
   feesUsd: number;
   breakEvenDays: number | null;
   netApr: number;
+  /** Net yearly return on the spot plus the same in USDC margin. */
+  returnOnCapital: number | null;
 };
 
 /** A spot + perp hedge on $1,000 given its total costs in bps (see scanner-model's feesBps). */
@@ -146,6 +150,13 @@ export function toSpotPerpPick(market: Market, feesBps: number): SpotPerpPick {
     feesUsd,
     breakEvenDays: breakEvenDays(feesUsd, dailyUsd),
     netApr: netApr({ amountUsd, hourlyRate: market.hourlyRate, feesUsd, holdDays: HOLD_DAYS }),
+    returnOnCapital: returnOnCapital({
+      fundingUsd: fundingOverDaysUsd(amountUsd, market.hourlyRate, HOLD_DAYS),
+      stakingUsd: 0,
+      feesUsd,
+      capitalUsd: standardCapitalUsd(amountUsd),
+      holdDays: HOLD_DAYS,
+    }),
   };
 }
 

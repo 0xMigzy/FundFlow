@@ -124,19 +124,19 @@ const STEPS = [
   {
     icon: Search,
     title: "Find",
-    text: "Compare funding rates across exchanges and discover the best opportunities.",
+    text: "See which venue pays the most to short a coin, after fees.",
     figure: RatesFigure,
   },
   {
     icon: ArrowRightLeft,
     title: "Hedge",
-    text: "Open opposing positions to reduce price exposure and capture funding payments.",
+    text: "Buy the coin and short it in one transaction. Price moves cancel out.",
     figure: HedgeFigure,
   },
   {
     icon: ChartLine,
     title: "Track",
-    text: "Monitor funding income, net returns and position health from your portfolio.",
+    text: "Watch funding arrive every hour, and close both legs in one click.",
     figure: WeekFigure,
   },
 ];

@@ -6,11 +6,22 @@ Find Solana funding-rate hedges, then open and close them in one wallet signatur
 
 ## What it does
 
-Perpetual futures pay funding every hour. When a perp trades above spot, shorts get paid. A hedge holds a short and an equal long, so price moves cancel out and the funding is what's left. FundFlow finds these hedges across Solana and shows what they earn after fees.
+Perpetual futures pay funding every hour. When a perp trades above spot, shorts get paid. A hedge holds a short and an equal long, so price moves cancel out and the funding is what's left. FundFlow finds these hedges, checks them against CoinGecko data, and opens and closes them in one transaction.
 
-- **Spot + perp (Phoenix + Jupiter).** Buy a coin's Solana token on Jupiter and short the same dollar amount on Phoenix. Markets are ranked by net APR after fees over a 7-day hold, with a risk grade. The Hedge button builds one transaction that does three things: swaps USDC for the token on Jupiter, deposits margin on Phoenix and opens the short. It lands whole or not at all. **Portfolio** shows each open hedge: funding earned, fees, net PnL, net delta, margin health and when fees are paid back. Close hedge unwinds both legs in one transaction too. History lists opens, closes and funding payments with Solscan links.
-- **Perp + perp scanner (34 venues, one leg always on Solana).** The four Solana venues (Phoenix, Pacifica, BULK, Backpack) are paired with each other and with 15 CEXs and 15 perp DEXs. For each coin, the screen shows the best pair: short where funding is highest, long where it is lowest. It lists the spread and net APR after both venues' taker fees, the price difference between the two perps, and a risk grade. A venue picker (Solana, CEX, Perp DEX) chooses which venues to pair. This screen only shows opportunities; you place the trades on the venues.
-- **Discover.** The day's biggest funding moves and the venues covered.
+- **Spot + perp (Phoenix + Jupiter).** Buy a coin's Solana token on Jupiter and short the same dollar amount on Phoenix. Markets are ranked by net APR after fees over a 7-day hold, with return on capital and a risk grade. Two hedge types:
+  - **Standard hedge** (any coin): one transaction swaps USDC for the token on Jupiter, deposits USDC margin on Phoenix and opens the short. It ties up about twice the hedge size.
+  - **Efficient hedge** (behind `NEXT_PUBLIC_EFFICIENT_HEDGE`, JitoSOL first): the JitoSOL you buy goes straight to Phoenix as margin for a SOL short, plus a USDC top-up for Phoenix's haircut. It ties up the spot plus the top-up (1.2× at JitoSOL's 20% haircut) and earns staking. Haircut, caps, oracle and active status are read live from Phoenix's collateral registry; the short is the JitoSOL × its stake pool's exchange rate. It is off in production until a real mainnet test passes.
+  - Both land whole or not at all, and both are simulated before your wallet opens. **Portfolio** shows each open hedge (funding earned, staking earned for efficient hedges, fees, net PnL, net delta, margin health) and closes it in one transaction. History lists opens, closes and funding payments with Solscan links.
+- **CoinGecko checks on every Spot + perp hedge**, in the preview and the grade, each tagged "via CoinGecko":
+  - **Will it last:** Phoenix funding against the market median of the ranked non-Solana venues for the same coin (each venue's interval normalised, at least 3 venues). Within ±50%: "Market-wide · likely to last"; above 2×: "Phoenix only · may fade fast".
+  - **Exit liquidity:** reserves of the spot token's top Solana pools (`/onchain/networks/solana/tokens/{mint}/pools`). Thin under $250k, or when the hedge is over 1% of it.
+  - **Entry basis:** Phoenix's mark against CoinGecko's spot price, as "Entry basis ±X% ≈ N days of funding"; flagged when the short starts below spot by more than 2 days of funding.
+  - **Stock peg** (stocks and ETFs): the xStocks token against CoinGecko's price of the stock (its RWA price, every tokenised version together); flagged over 1%.
+  - **Efficient hedges add** the margin token's peg to its underlying (JitoSOL against SOL × the stake pool's rate; flagged over 0.5%), its 30-day staking yield (from its price ratio to SOL) and its exit liquidity.
+
+  Grades explain themselves in plain words ("B: funding paid 6 of 7 days, exit liquidity $2.1M, peg gap 0.3%"). A failed check warns you before you sign; it never blocks.
+- **Perp + perp scanner (34 venues, one leg always on Solana).** The four Solana venues (Phoenix, Pacifica, BULK, Backpack) are paired with each other and with 15 CEXs and 15 perp DEXs. Two markets pair only when CoinGecko gives them the same coin id (or RWA id for stocks); a ticker match alone is never enough. For each coin, the screen shows the best pair with its spread, net APR and return on capital after both venues' taker fees, the price difference and a risk grade; pairs over 100% spread APR show "Check before trading". A venue picker (Solana, CEX, Perp DEX) chooses which venues to pair. You place these trades on the venues.
+- **Discover.** The top Spot + perp, Perp + perp and TradFi picks, where funding is highest by type of coin, and the day's biggest moves.
 - **Data & methodology** (`/methodology`). Every source, formula and threshold, with worked examples.
 
 ## Proof: a real hedge on mainnet
@@ -22,7 +33,7 @@ Opened and closed from the live site with one wallet signature each:
 | Open, 9 Dec 2026 14:17 UTC | [2mcGkoXr…cayz3525U](https://solscan.io/tx/2mcGkoXrABhMEgTu6qCvJ8gdam49hXA3XqVHYCTsXsK6ekc7qU51fbGKtTjQeL6WhKCUgH2Ef29QY2ccayz3525U) | Bought 0.1615 SOL on Jupiter for 10 USDC, deposited 10 USDC on Phoenix and shorted 0.16 SOL at $61.95 |
 | Close, 9 Dec 2026 15:05 UTC | [2kFuvtva…Uadqrxzga1R](https://solscan.io/tx/2kFuvtvaZxYpyQZ5bYRnLpcgtbTepKwcFiUaWXaFPw4Cb86QfE9Tp6KvCXd8BxFHc35M1AiSSdJeNUadqrxzga1R) | Sold the SOL for 10.15 USDC, bought the short back at $62.90 (reduce-only) and withdrew 9.75 USDC from Phoenix; the position had earned $0.000112 of funding |
 
-Each transaction has the wallet as its only signer. If any instruction fails, none of them take effect.
+Each transaction has the wallet as its only signer. If any instruction fails, none of them take effect. These are standard hedges; the efficient hedge waits for its own $10 mainnet test before it is switched on.
 
 ## CoinGecko endpoints and where they show
 
@@ -36,13 +47,17 @@ All market data is fetched on the server with the CoinGecko Pro API (`src/lib/co
 | `/coins/markets` | Coin names, logos and categories (Meme, DeFi, AI…) | Discover, Spot + perp, Perp + perp, footer (Solana logo) |
 | `/rwas/markets` | Names and logos of tokenised stocks and ETFs | Spot + perp, Perp + perp |
 | `/coins/list?include_platform=true` | Each coin's Solana mint, which is the token Spot + perp buys on Jupiter | Spot + perp, Portfolio (which token a recorded hedge holds) |
-| `/simple/price` | SOL and USDC prices, to value the connected wallet | Header wallet button |
+| `/simple/price` | SOL and USDC prices, to value the connected wallet; spot token prices for the entry-basis and peg checks | Header wallet button, Spot + perp checks |
+| `/onchain/networks/solana/tokens/{mint}/pools` | Reserves of each spot token's (and margin token's) top Solana pools: exit liquidity | Spot + perp checks |
+| `/rwas/markets` (price) | Each stock's RWA price, for the xStocks peg check | Spot + perp checks |
+| `/coins/{id}/market_chart` | 30 days of daily prices: an LST's staking yield from its price ratio to SOL | Efficient hedge preview |
 
 Other sources:
 - **Phoenix:** funding intervals and fees, the short side of a hedge, and the wallet's position, fills and funding history.
 - **Jupiter:** spot round-trip costs, swap instructions and token prices.
-- **The four Solana venues (Phoenix, Pacifica, BULK, Backpack):** their own APIs give the current funding of every market, refreshed every 2 minutes, and the 7-day hourly history behind risk grades; CoinGecko has no funding history.
-- **CoinGecko (Analyst API, full precision for most venues):** the funding of the other 30 venues, and every venue's markets, open interest, volume, logos and prices.
+- **The four Solana venues (Phoenix, Pacifica, BULK, Backpack):** their own APIs give the 7-day hourly history behind risk grades and the current funding, refreshed every 2 minutes; CoinGecko has no funding history.
+- **CoinGecko (Analyst API, full precision for most venues):** the other 30 venues' funding, plus every venue's markets, open interest, volume, logos and prices, on-chain liquidity and peg data. The check inputs are cached 10 minutes.
+- **Phoenix collateral registry** (`/v1/collateral/assets`) and the **Jito stake pool** account: margin haircut, caps, oracle, active status and JitoSOL's exchange rate, read live for efficient hedges.
 - **Low precision:** Lighter, Lighter (Robinhood Chain) and Extended round their own hourly funding rates to 0.0001% (±0.44% APR), so their pairs are tagged "Low precision (venue rounding)" and never ranked at the top.
 - **18 venues that set funding intervals per market:** read hourly from each venue's public API. The checked interval, fee and source for every venue are in `src/lib/venues.ts` and on `/methodology`.
 
@@ -60,6 +75,11 @@ Every number on screen comes from one file, [`src/lib/math.ts`](src/lib/math.ts)
 | Fees (Spot + perp) | Phoenix taker fee × 2 + Phoenix bid-ask spread + what a $1,000 Jupiter buy-and-sell round trip loses |
 | Break-even | fees ÷ earnings per day |
 | Net APR | (7 days of earnings − fees) ÷ amount × 365 ÷ 7 |
+| Return on capital | (7 days of funding + staking − fees) ÷ capital × 365 ÷ 7; capital is spot + USDC margin (standard), spot + haircut top-up (efficient), or the size on each leg (Perp + perp) |
+| Market median | median funding APR of the ranked non-Solana venues for the coin, one market per venue (its deepest) |
+| Entry basis in days | \|mark − spot\| ÷ spot ÷ (hourly rate × 24) |
+| Peg gap | token price ÷ (underlying price × exchange rate) − 1 |
+| Efficient hedge | top-up = spot × haircut; short = LST amount × stake-pool rate, to the nearest lot; staking yield = (LST/SOL now ÷ 30 days ago − 1) × 365 ÷ 30 |
 | Spread (Perp + perp) | short venue APR − long venue APR |
 | Net APR (Perp + perp) | (7 days of spread − both legs' taker fees to open and close) ÷ size × 365 ÷ 7 |
 | Net PnL (Portfolio) | spot value − spot cost + short PnL + funding − fees |
@@ -70,18 +90,18 @@ A one-click hedge also uses `math.ts` to size itself:
 - **Price limits:** 1% from the mark on the short, 1% slippage on the swap.
 - **Compute and network fee:** the transaction's compute limit is what the simulation used × 1.5, and the network fee is worked out from that limit.
 
-The whole test suite (`npm run test`, 21 files) also covers grading, the transaction builder, the hedge flow, recording and Portfolio, against recorded API and RPC responses in [`src/lib/__fixtures__`](src/lib/__fixtures__).
+The whole test suite (`npm run test`, 34 files) also covers the CoinGecko checks, the efficient hedge, grading, the transaction builder, the hedge flow, recording and Portfolio, against recorded API and RPC responses in [`src/lib/__fixtures__`](src/lib/__fixtures__).
 
 ## Risk grades
 
-Each opportunity gets four checks ([`src/lib/grades.ts`](src/lib/grades.ts), tested in `grades.test.ts`):
+Each hedge gets four checks ([`src/lib/grades.ts`](src/lib/grades.ts), tested in `grades.test.ts`), and Spot + perp hedges get the four CoinGecko checks above ([`src/lib/hedge-checks.ts`](src/lib/hedge-checks.ts)):
 
 1. **Steady funding:** over the last 7 days, shorts were paid in at least 90% of hours, and the APR's standard deviation was under 20 percentage points.
 2. **Liquidity:** at least $100K open interest and $100K of 24h volume, and a bid-ask spread under 0.10% where CoinGecko reports one.
 3. **Quick break-even:** fees are earned back within 5 days.
 4. **No warning flags:** not a tokenised stock or ETF while the US market is closed.
 
-**A** passes all four, **B** fails one, **C** fails two or more. A market without 7 days of history shows "Building history" instead of a grade.
+**A** passes every check, **B** fails one, **C** fails two or more. A market without 7 days of history shows "Building history" instead of a grade.
 
 ## Architecture
 
@@ -108,6 +128,7 @@ flowchart LR
 - **Turso (libSQL).** Holds:
   - funding snapshots and 7-day funding history
   - per-market funding intervals (and MEXC and Phoenix per-market fees) for 18 venues
+  - each recorded hedge's margin (USDC or the margin token) and, for efficient hedges, the stake-pool rate at open
   - the last 168 hourly rates of every other venue's market that can pair with a Solana venue
   - Jupiter spot quotes
   - recorded hedges, closes and hourly portfolio equity
@@ -144,6 +165,7 @@ Environment variables (names from `.env.example`):
 | `TURSO_DATABASE_URL`, `TURSO_AUTH_TOKEN` | Turso database |
 | `CRON_SECRET` | Bearer token for `/api/cron/snapshot` |
 | `NEXT_PUBLIC_PHOENIX_LUT` | Address of FundFlow's Phoenix lookup table; the Hedge button only appears once it is set |
+| `NEXT_PUBLIC_EFFICIENT_HEDGE` | `1` shows and builds efficient hedges (JitoSOL margin); leave unset in production until the mainnet test passes |
 | `PHOENIX_API_URL`, `PHOENIX_ENABLED` | Listed in `.env.example`, not read by the code yet |
 
 To fill a local database, call the cron route a few times. Risk grades need 7 days of history, so a fresh database shows "Building history" at first.

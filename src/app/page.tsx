@@ -14,8 +14,7 @@ export default function DiscoverPage() {
       <div className="flex flex-col gap-1.5">
         <PageHeading id="discover-title">Discover</PageHeading>
         <p className="max-w-[880px] text-pretty text-muted-foreground">
-          <b className="font-semibold text-foreground">Find, open and track funding trades on Solana.</b> You approve
-          every trade.
+          <b className="font-semibold text-foreground">Get paid funding on Solana, without betting on price.</b>
         </p>
         <Suspense fallback={<VenueChipsSkeleton />}>
           <VenueChips />

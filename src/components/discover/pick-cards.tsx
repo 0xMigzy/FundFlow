@@ -96,7 +96,9 @@ export function PickCards({
           logo={spotPerp.market.asset.image}
           title={`${spotPerp.market.asset.symbol} · ${spotPerp.market.venue.name}`}
           big={formatPercent(spotPerp.netApr, { signed: true })}
-          bigCaption={`net APR · ≈ ${formatUsd(spotPerp.dailyUsd)} a day on ${formatUsd(spotPerp.amountUsd)}`}
+          bigCaption={`net APR · ≈ ${formatUsd(spotPerp.dailyUsd)} a day on ${formatUsd(spotPerp.amountUsd)}${
+            spotPerp.returnOnCapital === null ? "" : ` · return on capital ${formatPercent(spotPerp.returnOnCapital, { signed: true })}`
+          }`}
           line={`Buy ${spotPerp.market.asset.symbol} on Jupiter, short it on ${spotPerp.market.venue.name}.${
             spotPerp.breakEvenDays === null ? "" : ` Fees are paid back in ${formatDays(spotPerp.breakEvenDays)}.`
           }`}
@@ -123,7 +125,9 @@ export function PickCards({
           title={`${perpPerp.asset.symbol} · ${perpPerp.short.venue.name} vs ${perpPerp.long.venue.name}`}
           big={formatPercent(perpPerp.spreadApr, { signed: true })}
           bigCaption={`spread APR · ≈ ${formatUsd(perpPerp.dailyUsd)} a day on ${formatUsd(perpPerp.sizeUsd)} each side`}
-          line={`Short on ${perpPerp.short.venue.name}, long on ${perpPerp.long.venue.name}. You place both trades yourself.`}
+          line={`Short on ${perpPerp.short.venue.name}, long on ${perpPerp.long.venue.name}. Net APR ${formatPercent(perpPerp.netApr, { signed: true })}${
+            perpPerp.returnOnCapital === null ? "" : `, return on capital ${formatPercent(perpPerp.returnOnCapital, { signed: true })}`
+          }. You place both trades yourself.`}
           href="/perp-perp"
           action="Open in Perp + perp"
         />
@@ -146,7 +150,9 @@ export function PickCards({
           logo={tradfi.asset.image}
           title={`${tradfi.asset.symbol} · ${tradfi.venue.name}`}
           big={formatPercent(tradfi.netApr, { signed: true })}
-          bigCaption={`net APR · ≈ ${formatUsd(dailyFundingUsd(SPOT_PERP_SIZE_USD, tradfi.hourlyRate))} a day on ${formatUsd(SPOT_PERP_SIZE_USD)}`}
+          bigCaption={`net APR · ≈ ${formatUsd(dailyFundingUsd(SPOT_PERP_SIZE_USD, tradfi.hourlyRate))} a day on ${formatUsd(SPOT_PERP_SIZE_USD)}${
+            tradfi.returnOnCapital === null ? "" : ` · return on capital ${formatPercent(tradfi.returnOnCapital, { signed: true })}`
+          }`}
           line={`${tradfi.asset.name}, hedged with its tokenised version on Jupiter.${
             tradfi.flags.includes("marketClosed") ? " The US market is closed, so prices can jump at the open." : ""
           }`}
