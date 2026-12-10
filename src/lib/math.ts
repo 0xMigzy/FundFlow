@@ -707,3 +707,22 @@ export function scaledUiAmount(
 export function heldUiAmount(rawUnits: bigint, uiPerUnit: number): number {
   return Number(rawUnits) * uiPerUnit;
 }
+
+/**
+ * Net APR split into what pays it: funding after fees on the hedge size, and
+ * staking on the margin token's value (0 without staking). The parts add up to
+ * netAprWithStaking, the row's Net APR; return on capital is that same total
+ * divided by the capital per $1 hedged, so staking is counted once.
+ */
+export function netAprParts(input: { amountUsd: number; hourlyRate: number; stakingYield: number | null; feesUsd: number; holdDays: number }): {
+  funding: number;
+  staking: number;
+  total: number;
+} {
+  const funding = netApr(input);
+  const staking =
+    input.stakingYield === null
+      ? 0
+      : (stakingOverDaysUsd(input.amountUsd, input.stakingYield, input.holdDays) / input.amountUsd) * (DAYS_PER_YEAR / input.holdDays);
+  return { funding, staking, total: funding + staking };
+}

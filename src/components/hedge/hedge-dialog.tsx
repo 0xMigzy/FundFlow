@@ -17,7 +17,7 @@ import { HEDGE_KIND_LABEL, type MarginOption } from "@/lib/hedge-row";
 import {
   bpsOfUsd,
   breakEvenDays,
-  dailyFundingUsd,
+  dailyEarnedUsd,
   efficientCapitalUsd,
   formatBps,
   formatCompactUsd,
@@ -29,7 +29,7 @@ import {
   formatUsd,
   formatUsdFine,
   hedgeFeesBps,
-  netApr,
+  netAprParts,
   priceDifference,
   standardCapitalUsd,
   sumTokenUnits,
@@ -358,9 +358,13 @@ function Preview({ row, build, est, hold }: { row: SpotRow; build: Built<HedgeQu
   const spotSymbol = hold ? hold.symbol : (option?.margin ?? row.asset.symbol);
   const tokens = hold ? sumTokenUnits([hold.units], hold.decimals) : sumTokenUnits([quote.spot.tokensOut], quote.spot.decimals);
   const minTokens = hold ? null : sumTokenUnits([quote.spot.minTokensOut], quote.spot.decimals);
-  const dailyUsd = dailyFundingUsd(amountUsd, row.hourlyRate);
+  // Staking on a staked margin token counts here exactly as on the row: once, in Net APR and in what you earn.
+  const stakingYield = option?.stakingYield ?? null;
+  const dailyUsd = dailyEarnedUsd(amountUsd, row.hourlyRate, stakingYield ?? 0);
   const days = est.feesUsd === null ? null : breakEvenDays(est.feesUsd, dailyUsd);
-  const apr = est.feesUsd === null ? null : netApr({ amountUsd, hourlyRate: row.hourlyRate, feesUsd: est.feesUsd, holdDays: HOLD_DAYS });
+  const parts =
+    est.feesUsd === null ? null : netAprParts({ amountUsd, hourlyRate: row.hourlyRate, stakingYield, feesUsd: est.feesUsd, holdDays: HOLD_DAYS });
+  const apr = parts?.total ?? null;
   const shortUnits = Number(quote.short.baseUnits);
   const shortUsd = valueUsd(shortUnits, quote.short.markPriceUsd);
   // Phoenix trades in whole lots: what the rounded short leaves of the spot (in the perp's units: LST × exchange rate).
@@ -435,13 +439,24 @@ function Preview({ row, build, est, hold }: { row: SpotRow; build: Built<HedgeQu
         <Row term="You spend">
           {formatUnits(BigInt(quote.usdcUnits), USDC_DECIMALS)} USDC + {formatUnits(BigInt(quote.networkFeeLamports), SOL_DECIMALS)} SOL network fee
         </Row>
-        <Row term="You earn">≈ {formatUsdFine(dailyUsd)} a day while funding stays at {formatPercent(row.apr, { signed: true })}</Row>
+        <Row term="You earn">
+          ≈ {formatUsdFine(dailyUsd)} a day while funding stays at {formatPercent(row.apr, { signed: true })}
+          {stakingYield !== null && <> and staking at {formatPercent(stakingYield)}</>}
+        </Row>
         <Row term="Fees paid back in">{days === null ? (est.feesUsd === null ? "—" : "Never at today's rate") : formatDecimalDays(days)}</Row>
         <Row term={`Net APR (${formatInteger(HOLD_DAYS)}d)`}>
           {apr === null ? (
             "—"
           ) : (
-            <span className={cn("font-mono font-semibold", apr < 0 ? "text-destructive" : "text-positive")}>{formatPercent(apr, { signed: true })}</span>
+            <>
+              <span className={cn("font-mono font-semibold", apr < 0 ? "text-destructive" : "text-positive")}>{formatPercent(apr, { signed: true })}</span>
+              {parts && stakingYield !== null && (
+                <Sub>
+                  funding <span className="font-mono">{formatPercent(parts.funding)}</span> + staking{" "}
+                  <span className="font-mono">{formatPercent(parts.staking)}</span>
+                </Sub>
+              )}
+            </>
           )}
         </Row>
       </dl>

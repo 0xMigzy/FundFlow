@@ -699,3 +699,58 @@ describe("heldUiAmount", () => {
 });
 
 import { heldUiAmount } from "@/lib/math";
+
+import registryJson from "./__fixtures__/phoenix-collateral-assets.json";
+import { parseCollateralAssets } from "./phoenix-collateral";
+import { netAprParts } from "@/lib/math";
+
+describe("netAprParts for each Phoenix margin token", () => {
+  // Haircuts come from the recorded Phoenix registry; only the LSTs earn staking.
+  const STAKING: Record<string, number | null> = { JitoSOL: 0.05, hSOL: 0.04, SOL: null, cbBTC: null, wETH: null, wHYPE: null };
+  const assets = parseCollateralAssets(registryJson).filter((a) => a.symbol in STAKING);
+  const amountUsd = 1_000;
+  const hourlyRate = 0.108 / 8_760;
+  const holdDays = 7;
+  const feesUsd = bpsOfUsd(amountUsd, 20);
+
+  it("has every margin token in the registry", () => {
+    expect(assets.map((a) => a.symbol).sort()).toEqual(Object.keys(STAKING).sort());
+  });
+
+  it.each(Object.keys(STAKING))("%s: funding + staking is the Net APR, and return on capital is it ÷ capital per dollar hedged", (symbol) => {
+    const { discountBps } = assets.find((a) => a.symbol === symbol)!;
+    const stakingYield = STAKING[symbol];
+    const parts = netAprParts({ amountUsd, hourlyRate, stakingYield, feesUsd, holdDays });
+
+    expect(parts.funding).toBeCloseTo(netApr({ amountUsd, hourlyRate, feesUsd, holdDays }), 12);
+    expect(parts.staking).toBeCloseTo(stakingYield ?? 0, 12);
+    expect(parts.total).toBeCloseTo(parts.funding + parts.staking, 12);
+    expect(parts.total).toBeCloseTo(netAprWithStaking({ amountUsd, hourlyRate, stakingYield: stakingYield ?? 0, feesUsd, holdDays }), 12);
+
+    const capitalUsd = efficientCapitalUsd(amountUsd, discountBps);
+    const roc = returnOnCapital({
+      fundingUsd: fundingOverDaysUsd(amountUsd, hourlyRate, holdDays),
+      stakingUsd: stakingYield === null ? 0 : stakingOverDaysUsd(amountUsd, stakingYield, holdDays),
+      feesUsd,
+      capitalUsd,
+      holdDays,
+    });
+    expect(roc).toBeCloseTo(parts.total / (capitalUsd / amountUsd), 12);
+  });
+
+  it("hSOL: a 5.8% Net APR with 4.0% staking is 1.8% from funding and 4.8% on 1.2× capital, not 8.2%", () => {
+    const funding7d = fundingOverDaysUsd(amountUsd, 0.11 / 8_760, holdDays);
+    const fees = funding7d - (0.018 * amountUsd * holdDays) / 365;
+    const parts = netAprParts({ amountUsd, hourlyRate: 0.11 / 8_760, stakingYield: 0.04, feesUsd: fees, holdDays });
+    expect(parts.funding).toBeCloseTo(0.018, 12);
+    expect(parts.total).toBeCloseTo(0.058, 12);
+    const roc = returnOnCapital({
+      fundingUsd: funding7d,
+      stakingUsd: stakingOverDaysUsd(amountUsd, 0.04, holdDays),
+      feesUsd: fees,
+      capitalUsd: efficientCapitalUsd(amountUsd, 2_000),
+      holdDays,
+    });
+    expect(roc).toBeCloseTo(0.058 / 1.2, 12);
+  });
+});

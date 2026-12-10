@@ -27,7 +27,7 @@ import { Segmented } from "@/components/scanner/segmented";
 import { useWatchlist } from "@/components/scanner/use-watchlist";
 import { hedgeChecks } from "@/lib/hedge-checks";
 import { HEDGE_KIND_LABEL } from "@/lib/hedge-row";
-import { formatInteger, formatPercent, formatUsd } from "@/lib/math";
+import { bpsOfUsd, formatInteger, formatPercent, formatUsd, netAprParts } from "@/lib/math";
 import { filterRows, type MarketType, type SpotRow } from "@/lib/scanner-model";
 import { HOLD_DAYS, SPOT_PERP_SIZE_USD } from "@/lib/venues";
 
@@ -45,6 +45,34 @@ const MODES = [
 
 const MAX_AMOUNT_USD = 10_000_000;
 const NET_APR_LABEL = `Net APR (${formatInteger(HOLD_DAYS)}d)`;
+
+/**
+ * The small line under return on capital: Net APR, and on staked rows what it
+ * is made of (funding after fees + staking), so staking is visibly counted once.
+ */
+function NetAprLine({ row }: { row: SpotRow }) {
+  const parts =
+    row.stakingYield === null
+      ? null
+      : netAprParts({
+          amountUsd: SPOT_PERP_SIZE_USD,
+          hourlyRate: row.hourlyRate,
+          stakingYield: row.stakingYield,
+          feesUsd: bpsOfUsd(SPOT_PERP_SIZE_USD, row.feesBps),
+          holdDays: HOLD_DAYS,
+        });
+  return (
+    <span className="block text-xs text-muted-foreground">
+      {NET_APR_LABEL} <span className="font-mono">{formatPercent(parts?.total ?? row.netApr, { signed: true })}</span>
+      {parts && (
+        <span className="block whitespace-nowrap">
+          funding <span className="font-mono">{formatPercent(parts.funding)}</span> + staking{" "}
+          <span className="font-mono">{formatPercent(parts.staking)}</span>
+        </span>
+      )}
+    </span>
+  );
+}
 
 /** "1,000" → 1000; null unless a positive amount up to $10M. */
 function parseAmount(text: string): number | null {
@@ -248,9 +276,7 @@ export function SpotScanner({ rows, efficientRows, fetchedAt }: { rows: SpotRow[
                             {formatPercent(r.returnOnCapital, { signed: true })}
                           </span>
                         )}
-                        <span className="block text-xs text-muted-foreground">
-                          {NET_APR_LABEL} <span className="font-mono">{formatPercent(r.netApr, { signed: true })}</span>
-                        </span>
+                        <NetAprLine row={r} />
                       </td>
                       <td data-label="Capital per $1,000" className={cn(TD, "text-right font-mono")}>
                         {formatUsd(r.capitalPer1000Usd)}
