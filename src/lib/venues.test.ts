@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { historySymbol, isSolanaVenue, marketUrl, SOLANA_VENUE_IDS, SOLANA_VENUES, SPOT_PERP_VENUE_ID, VENUES, venueById } from "./venues";
 
 describe("venues", () => {
-  it("has three Solana venues, one leg of every pair", () => {
+  it("has three Solana venues", () => {
     expect(SOLANA_VENUES.map((v) => v.name)).toEqual(["Phoenix", "BULK", "Backpack"]);
     expect(SOLANA_VENUE_IDS).toEqual(["phoenix", "bulk", "backpack-futures"]);
     expect(isSolanaVenue("backpack-futures")).toBe(true);

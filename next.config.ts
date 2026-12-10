@@ -6,10 +6,13 @@ const nextConfig: NextConfig = {
   // Renamed pages and pages cut from the app, permanently (308) to their new home.
   redirects() {
     return [
-      { source: "/spot-perp", destination: "/hedges", permanent: true },
-      { source: "/perp-perp", destination: "/advanced", permanent: true },
-      { source: "/alerts", destination: "/hedges", permanent: true },
-      { source: "/venues", destination: "/hedges", permanent: true },
+      { source: "/hedges", destination: "/earn", permanent: true },
+      { source: "/spot-perp", destination: "/earn", permanent: true },
+      { source: "/discover", destination: "/", permanent: true },
+      { source: "/advanced", destination: "/scan", permanent: true },
+      { source: "/perp-perp", destination: "/scan", permanent: true },
+      { source: "/alerts", destination: "/scan", permanent: true },
+      { source: "/venues", destination: "/scan", permanent: true },
     ];
   },
   partialPrefetching: true,

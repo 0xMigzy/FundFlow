@@ -160,17 +160,6 @@ export async function latestHours(db: Client): Promise<Record<string, number>> {
   return Object.fromEntries(rows.rows.map((r) => [historyKey(String(r.venue_id), String(r.symbol)), Number(r.hour)]));
 }
 
-/** The 168 hours ending at `currentHour`, oldest first; hours without a point are null. */
-export function weekSlots(points: readonly HistoryPoint[], currentHour: number): (number | null)[] {
-  const start = currentHour - (HISTORY_HOURS - 1) * HOUR;
-  const slots: (number | null)[] = Array(HISTORY_HOURS).fill(null);
-  for (const p of points) {
-    const i = (p.hour - start) / HOUR;
-    if (Number.isInteger(i) && i >= 0 && i < HISTORY_HOURS) slots[i] = p.ratePerHour;
-  }
-  return slots;
-}
-
 async function loadPoints(db: Client, currentHour: number): Promise<Map<string, HistoryPoint[]>> {
   const rows = await db.execute({
     sql: "SELECT venue_id, symbol, hour, rate_per_hour FROM funding_history WHERE hour > ? ORDER BY hour",
@@ -184,12 +173,6 @@ async function loadPoints(db: Client, currentHour: number): Promise<Map<string, 
     points.set(key, list);
   }
   return points;
-}
-
-/** Every stored Solana market's last 168 hours, hour by hour (see weekSlots), keyed by historyKey; for pair grades. */
-export async function loadHistorySlots(db: Client, currentHour: number): Promise<Record<string, (number | null)[]>> {
-  const points = await loadPoints(db, currentHour);
-  return Object.fromEntries([...points].map(([key, list]) => [key, weekSlots(list, currentHour)]));
 }
 
 /** Every stored market's last 7 days (see weekFrom), keyed by historyKey; null while still building. */

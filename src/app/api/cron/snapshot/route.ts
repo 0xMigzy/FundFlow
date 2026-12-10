@@ -18,8 +18,8 @@ import { fetchSolanaFunding, withVenueFunding } from "@/lib/solana-funding";
 // so two runs racing in the same hour still store each hour once.
 // Reads every per-market funding interval (18 venues), stores every Solana
 // venue perp's rate (from the venues' own APIs), tops up their 7 days of
-// funding history, records this hour's rate of every other venue's market that
-// can pair with them, then (after responding) records the equity of wallets
+// funding history, records this hour's rate of every other venue's market on
+// a coin Phoenix lists, then (after responding) records the equity of wallets
 // with open hedges and quotes a batch of Phoenix markets' spot legs on Jupiter.
 // Runs in fra1 (vercel.json): Binance and Bybit refuse US requests.
 export const maxDuration = 300;

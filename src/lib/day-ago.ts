@@ -1,5 +1,5 @@
-// What each market paid about a day ago, for Biggest moves and the Funding
-// flipped flag. The Solana venues' own funding history (stored hour by hour
+// What each market paid about a day ago, for the Funding flipped flag. The
+// Solana venues' own funding history (stored hour by hour
 // from Phoenix, BULK and Backpack) comes first: it has every hour whether or
 // not FundFlow's snapshot ran. A market without it falls back to the stored
 // snapshot nearest 24 hours ago, but only one 20–28 hours old, and says how

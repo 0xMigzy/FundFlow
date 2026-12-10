@@ -1,5 +1,5 @@
 // Current funding on the three Solana venues, from each venue's own API (one
-// call per venue for every market), so their leg of a pair uses the venue's
+// call per venue for every market), so their markets use the venue's
 // full-precision rate. Checked 9 Dec 2026 against CoinGecko for three markets
 // each: same rate, same unit.
 import { z } from "zod";

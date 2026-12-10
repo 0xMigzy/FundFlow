@@ -1,7 +1,7 @@
 "use client";
 
 import { useSyncExternalStore } from "react";
-import { ChevronDown, Star, TriangleAlert } from "lucide-react";
+import { Star, TriangleAlert } from "lucide-react";
 import { cn } from "cn";
 
 import { RemoteLogo } from "@/components/remote-logo";
@@ -14,8 +14,6 @@ export const FLAG_LABEL: Record<Flag, string> = {
   thinBook: "Thin book",
   fundingFlipped: "Funding flipped",
   marketClosed: "Market closed",
-  lowPrecision: "Low precision (venue rounding)",
-  checkBeforeTrading: "Check before trading",
 };
 
 /** Bordered control height and look shared by the filter row (design: 36px, 44px on phones). */
@@ -62,35 +60,6 @@ export function SearchField({
   );
 }
 
-/** "Venues 33 of 33": opens and closes the venue picker. */
-export function VenueButton({
-  panelId,
-  open,
-  onToggle,
-  shown,
-  total,
-}: {
-  panelId: string;
-  open: boolean;
-  onToggle: () => void;
-  shown: number;
-  total: number;
-}) {
-  return (
-    <button
-      type="button"
-      aria-expanded={open}
-      aria-controls={panelId}
-      onClick={onToggle}
-      className={cn(FIELD, "inline-flex items-center gap-1.5 px-3 text-sm font-medium")}
-    >
-      <span className="font-normal text-muted-foreground">Venues</span>
-      {shown} of {total}
-      <ChevronDown aria-hidden="true" className="size-3.5" />
-    </button>
-  );
-}
-
 export function WatchlistToggle({ on, count, onChange }: { on: boolean; count: number; onChange: (on: boolean) => void }) {
   return (
     <button
@@ -126,60 +95,15 @@ export function StarButton({ starred, symbol, onToggle }: { starred: boolean; sy
   );
 }
 
-/** A compact margin picker: the design's field look on a native select (keyboard, screen reader and phone pickers for free). */
-export function MarginSelect({
-  id,
-  value,
-  options,
-  onChange,
-  disabled,
-  className,
-}: {
-  id: string;
-  value: string;
-  options: readonly { value: string; label: string }[];
-  onChange: (value: string) => void;
-  disabled?: boolean;
-  className?: string;
-}) {
-  return (
-    <div className={cn("flex items-center gap-2 text-[13px] text-muted-foreground", className)}>
-      <label htmlFor={id}>Margin</label>
-      <div className="relative max-w-[300px] min-w-0 flex-1 max-sm:max-w-none">
-        <select
-          id={id}
-          value={value}
-          disabled={disabled}
-          onChange={(e) => onChange(e.target.value)}
-          className={cn(
-            FIELD,
-            "h-9 w-full min-w-0 appearance-none truncate pr-8 pl-2.5 text-[13px] text-foreground outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 disabled:opacity-60 max-sm:h-11"
-          )}
-        >
-          {options.map((o) => (
-            <option key={o.value} value={o.value}>
-              {o.label}
-            </option>
-          ))}
-        </select>
-        <ChevronDown aria-hidden="true" className="pointer-events-none absolute top-1/2 right-2.5 size-4 -translate-y-1/2" />
-      </div>
-    </div>
-  );
-}
-
 export function CoinCell({
   image,
   symbol,
-  margin,
   flags,
   starred,
   onStar,
 }: {
   image: string;
   symbol: string;
-  /** "USDC" or the margin token, shown as "margin: JitoSOL" under the symbol. */
-  margin?: string;
   flags?: readonly Flag[];
   starred: boolean;
   onStar: () => void;
@@ -190,7 +114,6 @@ export function CoinCell({
       <RemoteLogo src={image} size={24} />
       <div>
         <div className="font-semibold">{symbol}</div>
-        {margin && <div className="text-xs whitespace-nowrap text-muted-foreground">margin: {margin}</div>}
         {flags?.map((f) => (
           <div key={f} className="mt-0.5 flex items-center gap-1 text-xs whitespace-nowrap text-warning">
             <TriangleAlert aria-hidden="true" className="size-3" strokeWidth={2.5} />
@@ -201,45 +124,6 @@ export function CoinCell({
           </div>
         ))}
       </div>
-    </div>
-  );
-}
-
-export function VenueCell({
-  name,
-  logo,
-  children,
-  stacked = false,
-}: {
-  name: string;
-  logo: string | null;
-  children?: React.ReactNode;
-  /** Put `children` under the name instead of after it. */
-  stacked?: boolean;
-}) {
-  return (
-    <div className="flex items-center gap-2">
-      {logo ? (
-        <RemoteLogo src={logo} size={24} />
-      ) : (
-        <span
-          aria-hidden="true"
-          className="inline-flex size-6 shrink-0 items-center justify-center rounded-full border bg-muted text-xs font-semibold"
-        >
-          {name[0]}
-        </span>
-      )}
-      {stacked ? (
-        <div className="leading-tight">
-          <div>{name}</div>
-          {children}
-        </div>
-      ) : (
-        <>
-          <span>{name}</span>
-          {children}
-        </>
-      )}
     </div>
   );
 }

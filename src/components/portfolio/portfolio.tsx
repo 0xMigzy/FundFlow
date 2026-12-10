@@ -11,12 +11,9 @@ import { PageHeading } from "@/components/page-heading";
 import { RiskLine } from "@/components/risk-line";
 import { CloseDialog } from "@/components/portfolio/close-dialog";
 import { Segmented } from "@/components/scanner/segmented";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
-import { MAX_MARGIN_PEG_GAP } from "@/lib/efficient-option";
 import { solscanTransactionUrl } from "@/lib/hedge-flow";
-import { HEDGE_KIND_LABEL } from "@/lib/hedge-row";
 import {
   chartSegments,
   formatDateTime,
@@ -136,20 +133,18 @@ function PortfolioBody({ view, onClose }: { view: PortfolioView; onClose: (symbo
           value={formatUsdFine(view.fundingEarnedUsd, { signed: true })}
           className={view.fundingEarnedUsd > 0 ? "text-positive" : view.fundingEarnedUsd < 0 ? "text-destructive" : undefined}
         />
-        <Stat
-          label="Staking earned"
-          value={view.stakingEarnedUsd === null ? <Missing reason="The stake pool isn't answering right now" /> : formatUsdFine(view.stakingEarnedUsd, { signed: true })}
-          className={view.stakingEarnedUsd !== null && view.stakingEarnedUsd > 0 ? "text-positive" : undefined}
-        />
       </dl>
+      <p className="-mt-1 text-[13px] text-muted-foreground">
+        Totals cover open hedges. Funding from closed hedges is listed in History.
+      </p>
       <RiskLine />
 
       <h2 className="mt-2 text-lg font-semibold">Open hedges</h2>
       {view.cards.length === 0 ? (
         <p className={cn(CARD, "p-6 text-muted-foreground")}>
           No open hedges. Open one from{" "}
-          <Link href="/hedges" className="inline-flex min-h-11 items-center font-medium text-foreground underline underline-offset-4">
-            Hedges
+          <Link href="/earn" className="inline-flex min-h-11 items-center font-medium text-foreground underline underline-offset-4">
+            Earn
           </Link>
           .
         </p>
@@ -253,34 +248,16 @@ const riskLabel = (state: string) => {
   return words.charAt(0).toUpperCase() + words.slice(1);
 };
 
-const ORIGIN_LABEL: Record<Exclude<HedgeCard["origin"], "bought">, string> = { held: "Held", both: "Held + bought" };
-
 function HedgeCardView({ card, onClose }: { card: HedgeCard; onClose: () => void }) {
   const { symbol, short } = card;
-  // With a margin token, the spot leg is that token, held on Phoenix as margin for the short.
-  const marginToken = card.margin !== "usdc";
-  const spotToken = marginToken ? card.margin : symbol;
   const healthy = short?.riskState === "healthy";
   const tokens = (n: number) => formatTokenAmount(n, TOKEN_DECIMALS_SHOWN);
-  const spotTerm = marginToken
-    ? `${card.margin} · Phoenix margin${card.origin === "held" ? ", from your wallet" : ""}`
-    : card.origin === "held"
-      ? "Spot · in your wallet"
-      : "Spot · Jupiter";
   return (
     <article aria-label={`${symbol} hedge on Phoenix`} className={cn(CARD, "flex flex-wrap items-center gap-4 p-4")}>
       <div className="flex-[1_1_240px]">
-        <div className="flex flex-wrap items-center gap-2">
-          <h3 className="text-base font-semibold">{symbol} hedge · Phoenix</h3>
-          <Badge variant="secondary">{HEDGE_KIND_LABEL[card.kind]}</Badge>
-          {card.origin !== "bought" && (
-            <Badge variant="outline" className="border">
-              {ORIGIN_LABEL[card.origin]}
-            </Badge>
-          )}
-        </div>
+        <h3 className="text-base font-semibold">{symbol} hedge · Phoenix</h3>
         <p className="mt-0.5 text-[13px] text-muted-foreground">
-          {tokens(card.spot.units)} {marginToken ? `${card.margin} on Phoenix` : `${symbol} spot`} +{" "}
+          {tokens(card.spot.units)} {symbol} spot +{" "}
           {short ? `${tokens(short.size)} ${symbol}-PERP short` : "no Phoenix short"} · opened {formatDateTime(card.openedAt)}
         </p>
       </div>
@@ -319,10 +296,9 @@ function HedgeCardView({ card, onClose }: { card: HedgeCard; onClose: () => void
       </Button>
 
       <dl className="grid w-full gap-x-4 gap-y-3 border-t pt-3 sm:grid-cols-2">
-        <Detail term={spotTerm} tone={card.spot.pnlUsd === null ? undefined : card.spot.pnlUsd >= 0 ? "positive" : "negative"}>
-          {tokens(card.spot.units)} {spotToken} · {formatUsd(card.spot.costUsd)} → {card.spot.valueUsd === null ? "—" : formatUsdFine(card.spot.valueUsd)}
+        <Detail term="Spot · Jupiter" tone={card.spot.pnlUsd === null ? undefined : card.spot.pnlUsd >= 0 ? "positive" : "negative"}>
+          {tokens(card.spot.units)} {symbol} · {formatUsd(card.spot.costUsd)} → {card.spot.valueUsd === null ? "—" : formatUsdFine(card.spot.valueUsd)}
           {card.spot.pnlUsd !== null && ` · ${formatUsdFine(card.spot.pnlUsd, { signed: true })}`}
-          {card.origin !== "bought" && <Note>Held tokens count at their value when hedged.</Note>}
         </Detail>
         <Detail term="Short · Phoenix" tone={short?.pnlUsd == null ? undefined : short.pnlUsd >= 0 ? "positive" : "negative"}>
           {short ? (
@@ -340,15 +316,7 @@ function HedgeCardView({ card, onClose }: { card: HedgeCard; onClose: () => void
         <Detail term="Funding earned" tone={short && short.fundingUsd > 0 ? "positive" : undefined}>
           {short ? formatUsdFine(short.fundingUsd, { signed: true }) : "—"}
         </Detail>
-        {card.kind === "staked" && (
-          <Detail term="Staking earned" tone={card.stakingUsd !== null && card.stakingUsd > 0 ? "positive" : undefined}>
-            {card.stakingUsd === null ? <Missing reason="The stake pool isn't answering right now" /> : formatUsdFine(card.stakingUsd, { signed: true })}
-          </Detail>
-        )}
-        <Detail term="Fees paid">
-          {formatUsdFine(-card.feesUsd)}
-          <Note>Phoenix withdrawal fee: $0 · not charged (FundFlow uses Phoenix&apos;s fee-free withdrawal)</Note>
-        </Detail>
+        <Detail term="Fees paid">{formatUsdFine(-card.feesUsd)}</Detail>
         <Detail term="Net PnL" tone={card.netPnlUsd === null ? undefined : card.netPnlUsd >= 0 ? "positive" : "negative"}>
           {card.netPnlUsd === null ? "—" : formatUsdFine(card.netPnlUsd, { signed: true })}
         </Detail>
@@ -361,7 +329,6 @@ function HedgeCardView({ card, onClose }: { card: HedgeCard; onClose: () => void
           {card.breakEvenDays === null ? "Not at today's rate" : card.breakEvenDays === 0 ? "Paid back" : formatDecimalDays(card.breakEvenDays)}
         </Detail>
         <Detail term="Liquidation price">{short?.liquidationUsd == null ? "—" : formatUsd(short.liquidationUsd)}</Detail>
-        {marginToken && card.margin !== symbol && <PegDetail card={card} />}
       </dl>
 
       <div className="flex w-full flex-wrap gap-x-4 border-t pt-2">
@@ -383,37 +350,7 @@ function HedgeCardView({ card, onClose }: { card: HedgeCard; onClose: () => void
   );
 }
 
-/** The margin token's CoinGecko price against its underlying (× the stake-pool rate for staked tokens). */
-function PegDetail({ card }: { card: HedgeCard }) {
-  const { peg, margin, symbol } = card;
-  if (!peg) {
-    return (
-      <Detail term={`${margin} peg`}>
-        <Missing reason="CoinGecko has no price for it right now" />
-      </Detail>
-    );
-  }
-  const rate = peg.exchangeRate === 1 ? "" : ` × ${formatTokenAmount(peg.exchangeRate, TOKEN_DECIMALS_SHOWN)}`;
-  return (
-    <Detail term={`${margin} peg`} tone={peg.flagged ? "warning" : undefined}>
-      <span className="inline-flex items-center gap-1.5">
-        {peg.flagged && <TriangleAlert aria-hidden="true" className="size-3.5" />}
-        {formatPercent(peg.gap, { signed: true, decimals: 2 })} {peg.flagged ? "off its peg" : "from its peg"}
-      </span>
-      <Note>
-        {formatUsd(peg.tokenUsd)} vs {symbol} {formatUsd(peg.underlyingUsd)}
-        {rate}
-        {peg.flagged && ` · over the ${formatPercent(MAX_MARGIN_PEG_GAP, { decimals: 1 })} limit`} · via CoinGecko
-      </Note>
-    </Detail>
-  );
-}
-
-function Note({ children }: { children: React.ReactNode }) {
-  return <span className="mt-0.5 block font-sans text-xs text-muted-foreground">{children}</span>;
-}
-
-function Detail({ term, tone, children }: { term: string; tone?: "positive" | "negative" | "warning"; children: React.ReactNode }) {
+function Detail({ term, tone, children }: { term: string; tone?: "positive" | "negative"; children: React.ReactNode }) {
   return (
     <div>
       <dt className="text-[13px] text-muted-foreground">{term}</dt>
@@ -421,8 +358,7 @@ function Detail({ term, tone, children }: { term: string; tone?: "positive" | "n
         className={cn(
           "font-mono text-sm",
           tone === "positive" && "text-positive",
-          tone === "negative" && "text-destructive",
-          tone === "warning" && "text-warning"
+          tone === "negative" && "text-destructive"
         )}
       >
         {children}
@@ -438,11 +374,11 @@ function detail(row: HistoryRow): string {
   const tokens = (n: number) => formatTokenAmount(n, TOKEN_DECIMALS_SHOWN);
   if (row.kind === "funding") return `${row.symbol}-PERP ${row.side} on Phoenix`;
   if (row.kind === "opened") {
-    const spot = row.origin === "held" ? `Hedged ${tokens(row.spotUnits)} ${row.spotToken} you held` : `Bought ${tokens(row.spotUnits)} ${row.spotToken} on Jupiter`;
+    const spot = `Bought ${tokens(row.spotUnits)} ${row.symbol} on Jupiter`;
     return `${spot}, shorted ${tokens(row.shortSize)} ${row.symbol}-PERP on Phoenix at ${formatUsd(row.priceUsd)} · fees ${formatUsdFine(row.feesUsd)}`;
   }
   const funding = row.fundingUsd === null ? "" : ` · funding ${formatUsdFine(row.fundingUsd, { signed: true })}`;
-  return `Sold ${tokens(row.spotUnits)} ${row.spotToken} on Jupiter, bought back ${tokens(row.shortSize)} ${row.symbol}-PERP at ${formatUsd(row.priceUsd)}${funding} · fees ${formatUsdFine(row.feesUsd)}`;
+  return `Sold ${tokens(row.spotUnits)} ${row.symbol} on Jupiter, bought back ${tokens(row.shortSize)} ${row.symbol}-PERP at ${formatUsd(row.priceUsd)}${funding} · fees ${formatUsdFine(row.feesUsd)}`;
 }
 
 function History({ rows }: { rows: HistoryRow[] }) {
@@ -543,7 +479,7 @@ function PortfolioSkeleton() {
       </span>
       <Skeleton className="h-[290px] rounded-[14px]" />
       <div className="grid grid-cols-[repeat(auto-fit,minmax(180px,1fr))] gap-3">
-        {[0, 1, 2, 3].map((i) => (
+        {[0, 1, 2].map((i) => (
           <Skeleton key={i} className="h-[84px] rounded-[14px]" />
         ))}
       </div>

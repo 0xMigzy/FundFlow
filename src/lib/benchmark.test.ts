@@ -45,4 +45,28 @@ describe("marketMedians", () => {
     const three = [...two.slice(0, 2), at("hyperliquid", "coin:solana", -0.00002)];
     expect(marketMedians(three, venues)["coin:solana"]).toEqual({ medianApr: expect.closeTo(0.0876, 12), venues: 3 });
   });
+
+  it("treats an exact 0 as no reading, so venues that don't publish funding can't pull the median to 0", () => {
+    // SOL on 10 Dec 2026, simplified: rates split between payers and receivers, with dYdX and Bitfinex reporting 0.
+    const sol = (venue: string, hourlyRate: number) => at(venue, "coin:solana", hourlyRate);
+    const split = [
+      sol("bybit", -0.00001),
+      sol("hyperliquid", -0.00001),
+      sol("dydx", 0),
+      sol("bitfinex", 0),
+      sol("binance_futures", 0.00001),
+      sol("aster", 0.00001),
+    ];
+    const allVenues = [...venues, { id: "dydx", type: "dex", status: "ranked" }, { id: "bitfinex", type: "cex", status: "ranked" }];
+    const medians = marketMedians(split, allVenues);
+    expect(medians["coin:solana"].venues).toBe(4);
+    expect(medians["coin:solana"].medianApr).toBeCloseTo(0, 12); // (−8.76% + 8.76%) ÷ 2 from real readings only
+    // One more real payer moves the median off zero; the zeros never count.
+    const more = marketMedians([...split, sol("okex_swap", 0.000002)], [...allVenues, { id: "okex_swap", type: "cex", status: "ranked" }]);
+    expect(more["coin:solana"]).toEqual({ medianApr: 0.000002 * 8_760, venues: 5 });
+    // A venue whose deepest market reads 0 still counts at its next market with a reading.
+    const deeper = marketMedians([...split, at("dydx", "coin:solana", 0.00002, { openInterestUsd: 10 })], allVenues);
+    expect(deeper["coin:solana"].venues).toBe(5);
+  });
 });
+

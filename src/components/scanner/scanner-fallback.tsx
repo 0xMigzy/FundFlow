@@ -1,4 +1,4 @@
-import { MarketDataUnavailable } from "@/components/earn/market-data-unavailable";
+import { MarketDataUnavailable } from "@/components/overview/market-data-unavailable";
 import type { ScannerCopy } from "@/components/scanner/copy";
 import { ScannerSkeleton } from "@/components/scanner/parts";
 import { ScannerHeading } from "@/components/scanner/scanner-heading";

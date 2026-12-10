@@ -13,7 +13,6 @@ import {
   parsePhoenixRates,
   saveHistory,
   weekFrom,
-  weekSlots,
 } from "./history";
 
 const HOUR = 3600;
@@ -134,22 +133,5 @@ describe("Backpack funding history", () => {
       { hour: Date.parse("2026-12-09T15:00:00Z") / 1000, ratePerHour: -0.000009833 },
       { hour: Date.parse("2026-12-09T14:00:00Z") / 1000, ratePerHour: -0.000019524 },
     ]);
-  });
-});
-
-describe("weekSlots", () => {
-  it("places each hour in the 168-hour window ending now, oldest first, gaps null", () => {
-    const now = 1_796_828_400;
-    const slots = weekSlots(
-      [
-        { hour: now, ratePerHour: 3 },
-        { hour: now - 2 * 3600, ratePerHour: 1 },
-        { hour: now - 200 * 3600, ratePerHour: 9 },
-      ],
-      now
-    );
-    expect(slots).toHaveLength(168);
-    expect(slots.slice(-3)).toEqual([1, null, 3]);
-    expect(slots.filter((s) => s !== null)).toEqual([1, 3]);
   });
 });

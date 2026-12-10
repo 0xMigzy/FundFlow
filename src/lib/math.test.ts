@@ -1,24 +1,13 @@
 import { describe, expect, it } from "vitest";
 import {
   hedgedCapitalUsd,
+  hedgeReturn,
   returnOnCapitalSoFar,
-  maintenanceMarginFraction,
-  stakingEarnedUsd,
-  takerFeeUsd,
-  capHeadroom,
-  efficientCapitalUsd,
-  haircutTopUpUsd,
-  lstShortBaseUnits,
-  pegGap,
   returnOnCapital,
-  stakingOverDaysUsd,
-  stakingYield,
   standardCapitalUsd,
-  usdcOnlyLiquidationPriceUsd,
   basisFundingDays,
   fundingRatio,
   shareOf,
-  aprChangePoints,
   baseUnitsForUsd,
   computeUnitLimitFor,
   formatUnits,
@@ -42,11 +31,8 @@ import {
   sellPriceLimitUsd,
   shortfallUnits,
   usdToUnits,
-  alignedSpreads,
   bpsOfUsd,
-  comparablePrices,
   isQuantised,
-  pairFeesBps,
   breakEvenDays,
   dailyFundingUsd,
   formatAge,
@@ -56,7 +42,6 @@ import {
   formatDecimalDays,
   formatInteger,
   formatPercent,
-  formatPoints,
   formatTokenAmount,
   formatTokenAmountShort,
   lamportsToSol,
@@ -81,8 +66,6 @@ import {
   secondsSince,
   shareOfMax,
   spotPerpFeesUsd,
-  spreadApr,
-  spreadPerDayUsd,
   usdAsBps,
 } from "./math";
 
@@ -90,55 +73,25 @@ import {
 // $1,000 per side, funding 0.0060% an hour.
 const HOURLY = 0.00006;
 
-describe("efficient hedge", () => {
-  it("tops up the haircut in USDC and ties up less capital than a standard hedge", () => {
-    // $1,000 of JitoSOL at a 20% haircut: $200 top-up, $1,200 of capital against $2,000.
-    expect(haircutTopUpUsd(1_000, 2_000)).toBe(200);
-    expect(efficientCapitalUsd(1_000, 2_000)).toBe(1_200);
+describe("capital and return", () => {
+  it("ties up the spot plus the same amount of USDC margin", () => {
     expect(standardCapitalUsd(1_000)).toBe(2_000);
   });
 
-  it("shorts the LST's SOL value, to the nearest lot", () => {
-    // Step A's $10 run: 0.127218 JitoSOL × 1.315969 = 0.16741 SOL → 0.17 (0.16 would leave 4.4% unhedged).
-    expect(lstShortBaseUnits(0.127218, 1.315969, 2)).toBe("0.17");
-    // $1,000: 12.7218 × 1.315969 = 16.7415 → 16.74.
-    expect(lstShortBaseUnits(12.7218, 1.315969, 2)).toBe("16.74");
-    expect(lstShortBaseUnits(5, 1, 0)).toBe("5");
+  it("returns funding after fees on everything the hedge ties up", () => {
+    // $1,000 hedge, 7 days: $10.08 funding, $4.30 fees, $2,000 of capital.
+    expect(returnOnCapital({ fundingUsd: 10.08, feesUsd: 4.3, capitalUsd: 2_000, holdDays: 7 })).toBeCloseTo(((10.08 - 4.3) / 2_000) * (365 / 7), 12);
+    expect(returnOnCapital({ fundingUsd: 1, feesUsd: 0, capitalUsd: 0, holdDays: 7 })).toBeNull();
   });
 
-  it("annualises staking from the LST's price ratio to SOL 30 days apart", () => {
-    // 1.3100 → 1.3159 in 30 days: 0.4504% a month ≈ 5.48% a year.
-    expect(stakingYield(1.3159, 1.31, 30)).toBeCloseTo((1.3159 / 1.31 - 1) * (365 / 30), 12);
-    expect(stakingYield(1.3159, 0, 30)).toBeNull();
-    // 5.48% a year on $1,000 for 7 days ≈ $1.05.
-    expect(stakingOverDaysUsd(1_000, 0.0548, 7)).toBeCloseTo((1_000 * 0.0548 * 7) / 365, 12);
-  });
-
-  it("measures a margin token's peg to its underlying", () => {
-    // JitoSOL $78.63 against SOL $59.81 × 1.315969 = $78.71: −0.10%.
-    expect(pegGap(78.63, 59.81, 1.315969)).toBeCloseTo(78.63 / (59.81 * 1.315969) - 1, 12);
-    // cbBTC $90,300 against BTC $90,000: +0.33%.
-    expect(pegGap(90_300, 90_000)).toBeCloseTo(0.003333, 6);
-  });
-
-  it("returns funding and staking after fees on everything the hedge ties up", () => {
-    // $1,000 hedge, 7 days: $10.08 funding, $1.05 staking, $4.30 fees.
-    const efficient = returnOnCapital({ fundingUsd: 10.08, stakingUsd: 1.05, feesUsd: 4.3, capitalUsd: 1_200, holdDays: 7 });
-    expect(efficient).toBeCloseTo(((10.08 + 1.05 - 4.3) / 1_200) * (365 / 7), 12);
-    const standard = returnOnCapital({ fundingUsd: 10.08, stakingUsd: 0, feesUsd: 4.3, capitalUsd: 2_000, holdDays: 7 });
-    expect(standard).toBeCloseTo(((10.08 - 4.3) / 2_000) * (365 / 7), 12);
-    expect(returnOnCapital({ fundingUsd: 1, stakingUsd: 0, feesUsd: 0, capitalUsd: 0, holdDays: 7 })).toBeNull();
-  });
-
-  it("measures cap headroom, never below zero", () => {
-    expect(capHeadroom(BigInt(650), BigInt(409))).toBe(BigInt(241));
-    expect(capHeadroom(BigInt(650), BigInt(700))).toBe(BigInt(0));
-  });
-
-  it("prices liquidation on the USDC top-up alone when the LST's oracle is stale", () => {
-    // Step A's $1,000 case: $199.65 after the fee, 16.74 SOL short at $59.80, 2% maintenance → $70.32.
-    expect(usdcOnlyLiquidationPriceUsd({ collateralUsd: 199.65, shortUnits: 16.74, entryPriceUsd: 59.8, maintenanceFraction: 0.02 })).toBeCloseTo(70.32, 2);
-    expect(usdcOnlyLiquidationPriceUsd({ collateralUsd: 1, shortUnits: 0, entryPriceUsd: 59.8, maintenanceFraction: 0.02 })).toBeNull();
+  it("hedgeReturn: net APR on the size, return on capital on twice the size", () => {
+    const amountUsd = 1_000;
+    const hourlyRate = 0.108 / 8_760;
+    const feesUsd = bpsOfUsd(amountUsd, 20);
+    const r = hedgeReturn({ amountUsd, hourlyRate, feesUsd, capitalUsd: standardCapitalUsd(amountUsd), holdDays: 7 });
+    expect(r.fundingUsd).toBeCloseTo(fundingOverDaysUsd(amountUsd, hourlyRate, 7), 12);
+    expect(r.netApr).toBeCloseTo(netApr({ amountUsd, hourlyRate, feesUsd, holdDays: 7 }), 12);
+    expect(r.returnOnCapital).toBeCloseTo(r.netApr / 2, 12);
   });
 });
 
@@ -189,15 +142,6 @@ describe("rates", () => {
     expect(fundingAprFromHourlyRate(0)).toBe(0);
   });
 
-  it("computes the perp + perp spread (design: 43.8% − 9.2% = 34.6%)", () => {
-    expect(spreadApr(0.438, 0.092)).toBeCloseTo(0.346, 12);
-  });
-
-  it("measures APR changes in percentage points", () => {
-    expect(aprChangePoints(0.58, 0.22)).toBeCloseTo(36, 10);
-    expect(aprChangePoints(0.31, 0.52)).toBeCloseTo(-21, 10);
-  });
-
   it("detects a funding flip only when the sign changes", () => {
     expect(fundingFlipped(-0.05, 0.1)).toBe(true);
     expect(fundingFlipped(0.05, -0.1)).toBe(true);
@@ -228,10 +172,6 @@ describe("money", () => {
   it("computes funding per day (design: $1,000 × 0.0060% × 24 ≈ $1.44)", () => {
     expect(dailyFundingUsd(1000, HOURLY)).toBeCloseTo(1.44, 12);
     expect(fundingOverDaysUsd(1000, HOURLY, 7)).toBeCloseTo(10.08, 12);
-  });
-
-  it("computes spread per day (design: $10,000 × 34.6% ÷ 365 ≈ $9.48)", () => {
-    expect(spreadPerDayUsd(10_000, 0.346)).toBeCloseTo(9.4795, 4);
   });
 
   it("converts between basis points and dollars (design: 43 bps on $1,000 = $4.30)", () => {
@@ -326,12 +266,9 @@ describe("formatting", () => {
     expect(formatUsd(0.001, { signed: true })).toBe("+$0.00");
   });
 
-  it("formats integers, points, days and ages", () => {
+  it("formats integers, days and ages", () => {
     expect(formatInteger(14)).toBe("14");
     expect(formatInteger(1234.4)).toBe("1,234");
-    expect(formatPoints(36.4)).toBe("36 points");
-    expect(formatPoints(-21)).toBe("21 points");
-    expect(formatPoints(1)).toBe("1 point");
     expect(formatDays(2.986)).toBe("3 days");
     expect(formatDays(1.2)).toBe("1 day");
     expect(formatDays(0.4)).toBe("under a day");
@@ -559,31 +496,13 @@ describe("loadedAccountsDataLimitFor", () => {
   });
 });
 
-describe("perp + perp", () => {
+describe("funding intervals and venue rounding", () => {
   it("normalises each leg to its own funding interval before comparing", () => {
     // Binance 0.01% per 8h and Hyperliquid 0.00125% per 1h are the same hourly rate.
     expect(hourlyRateFromPercent(0.01, 8)).toBeCloseTo(0.0000125, 12);
     expect(hourlyRateFromPercent(0.00125, 1)).toBeCloseTo(0.0000125, 12);
     // 0.02% per 4h (some Bybit markets) is twice that.
     expect(hourlyRateFromPercent(0.02, 4)).toBeCloseTo(0.00005, 12);
-  });
-
-  it("charges each leg's taker fee to open and to close", () => {
-    // Phoenix 3.5 bps short, Binance 5 bps long: 2 × (3.5 + 5) = 17 bps.
-    expect(pairFeesBps(3.5, 5)).toBe(17);
-  });
-
-  it("nets the fees out of a 7-day hold on the size per side", () => {
-    // 0.001% an hour spread on $10,000: $2.40 a day, $16.80 a week; 17 bps = $17 of fees.
-    const apr = netApr({ amountUsd: 10_000, hourlyRate: 0.00001, feesUsd: bpsOfUsd(10_000, pairFeesBps(3.5, 5)), holdDays: 7 });
-    expect(apr).toBeCloseTo(((16.8 - 17) / 10_000) * (365 / 7), 10);
-  });
-
-  it("only compares prices quoted in the same unit", () => {
-    expect(comparablePrices(0.0101, 0.01)).toBe(true);
-    // kPEPE (per 1,000) against PEPE.
-    expect(comparablePrices(0.0101, 0.0000101)).toBe(false);
-    expect(comparablePrices(0, 1)).toBe(false);
   });
 
   it("spots rates rounded to 0.0001% steps", () => {
@@ -594,249 +513,28 @@ describe("perp + perp", () => {
     // Too few non-zero rates to tell.
     expect(isQuantised([0.0012, 0, 0], 0.0001)).toBe(false);
   });
-
-  it("aligns two legs' hours and skips hours either leg is missing", () => {
-    expect(alignedSpreads([0.0002, null, 0.0003, 0.0001], [0.0001, 0.0001, null, 0.0002])).toEqual([0.0002 - 0.0001, 0.0001 - 0.0002]);
-  });
-});
-
-describe("efficient hedge, building and following it", () => {
-  // Phoenix SOL on 10 Dec 2026: 25× up to 32,164,684 lots, then 1×; maintenance is half of initial margin.
-  const tiers = [
-    { maxLeverage: 25, maxSizeBaseLots: 32_164_684 },
-    { maxLeverage: 1, maxSizeBaseLots: 32_164_685 },
-  ];
-
-  it("takes the maintenance margin from the position's leverage tier", () => {
-    expect(maintenanceMarginFraction(tiers, 17, 5000)).toBeCloseTo(0.02, 12);
-    expect(maintenanceMarginFraction(tiers, 32_164_685, 5000)).toBeCloseTo(0.5, 12);
-    expect(maintenanceMarginFraction(tiers, 40_000_000, 5000)).toBeNull();
-  });
-
-  it("prices a taker fill's fee", () => {
-    // 0.17 SOL at $60 and 0.035%
-    expect(takerFeeUsd(0.17, 60, 0.00035)).toBeCloseTo(0.00357, 12);
-  });
-
-  it("values staking as the rate's rise on the tokens held, in the underlying's dollars", () => {
-    // 0.127 JitoSOL from 1.3159 to 1.3165 SOL each, SOL at $60
-    expect(stakingEarnedUsd(0.127, 1.3165, 1.3159, 60)).toBeCloseTo(0.004572, 9);
-    expect(stakingEarnedUsd(0.127, 1.3159, 1.3159, 60)).toBe(0);
-  });
 });
 
 describe("portfolio totals", () => {
   it("adds up the capital open hedges tie up: spot cost plus USDC margin", () => {
-    // A $10 standard hedge ($10 spot + $10 margin) and a $10 JitoSOL hedge with a $2 top-up
-    expect(hedgedCapitalUsd([{ spotCostUsd: 10, marginUsd: 10 }, { spotCostUsd: 10, marginUsd: 2 }])).toBe(32);
+    // Two $10 hedges: $10 spot + $10 margin each.
+    expect(hedgedCapitalUsd([{ spotCostUsd: 10, marginUsd: 10 }, { spotCostUsd: 10, marginUsd: 10 }])).toBe(40);
     expect(hedgedCapitalUsd([])).toBe(0);
   });
 
   it("annualises return on capital only after a full day", () => {
-    const held = { fundingUsd: 0.5, stakingUsd: 0.1, feesUsd: 0.2, capitalUsd: 32 };
+    const held = { fundingUsd: 0.6, feesUsd: 0.2, capitalUsd: 32 };
     expect(returnOnCapitalSoFar({ ...held, holdDays: 0.5 })).toBeNull();
     expect(returnOnCapitalSoFar({ ...held, holdDays: 2 })).toBeCloseTo((0.4 / 32) * (365 / 2), 12);
     expect(returnOnCapitalSoFar({ ...held, capitalUsd: 0, holdDays: 2 })).toBeNull();
   });
 });
 
-describe("hedgeFeesBps", () => {
-  it("adds the spot leg's round trip to the perp's costs", () => {
-    // Phoenix 2 × 3.5 bps + 2 bps spread, JitoSOL round trip 6 bps
-    expect(hedgeFeesBps(9, 6)).toBe(15);
-    // Holding the spot already: no Jupiter round trip
-    expect(hedgeFeesBps(9, 0)).toBe(9);
-  });
-});
+import { usdcMarginUsd } from "@/lib/math";
 
-import { hedgeFeesBps } from "@/lib/math";
-
-describe("hedging tokens you already hold", () => {
-  it("ties up the holding plus the haircut top-up, or the holding's value in USDC", () => {
-    // $1,000 of JitoSOL at a 20% haircut
-    expect(heldHedgeCapitalUsd(1_000, 2_000)).toBeCloseTo(1_200, 9);
-    expect(heldHedgeUsdcUsd(1_000, 2_000)).toBeCloseTo(200, 9);
-    // $1,000 of NVDAx with USDC margin
-    expect(heldHedgeCapitalUsd(1_000, null)).toBe(1_000);
-    expect(heldHedgeUsdcUsd(1_000, null)).toBe(1_000);
-  });
-
-  it("adds staking, takes fees once and divides by the capital, yearly", () => {
-    // $1,000 JitoSOL, 0.001%/h funding, 7% staking, 9 bps fees, 20% haircut, 7 days:
-    // funding 1.68, staking 1.3425, fees 0.9 → 2.1225 on 1,200 × 365/7
-    const roc = heldHedgeReturnOnCapital({ holdingUsd: 1_000, hourlyRate: 0.00001, stakingYield: 0.07, feesBps: 9, discountBps: 2_000, holdDays: 7 });
-    expect(roc).toBeCloseTo((((1.68 + (1_000 * 0.07 * 7) / 365 - 0.9) / 1_200) * 365) / 7, 9);
-    // USDC margin, no staking: capital is the holding's value
-    const usdc = heldHedgeReturnOnCapital({ holdingUsd: 1_000, hourlyRate: 0.00001, stakingYield: null, feesBps: 9, discountBps: null, holdDays: 7 });
-    expect(usdc).toBeCloseTo((((1.68 - 0.9) / 1_000) * 365) / 7, 9);
-    expect(heldHedgeReturnOnCapital({ holdingUsd: 0, hourlyRate: 0.00001, stakingYield: null, feesBps: 9, discountBps: null, holdDays: 7 })).toBeNull();
-  });
-});
-
-import { heldHedgeCapitalUsd, heldHedgeReturnOnCapital, heldHedgeUsdcUsd } from "@/lib/math";
-
-import { dailyEarnedUsd, netAprWithStaking, roundTripCostBps } from "./math";
-
-describe("hedges with a margin token", () => {
-  it("prices a $1,000 Jupiter round trip in bps", () => {
-    // $1,000 of JitoSOL bought and sold straight back returns $998.85.
-    expect(roundTripCostBps(1_000, 998.85)).toBeCloseTo(11.5, 9);
-  });
-
-  it("earns funding plus staking each day", () => {
-    // $1,000 at 0.001%/h ($0.24 a day) and 7.3% staking ($0.20 a day).
-    expect(dailyEarnedUsd(1_000, 0.00001, 0.073)).toBeCloseTo(0.44, 12);
-    expect(dailyEarnedUsd(1_000, 0.00001, 0)).toBeCloseTo(0.24, 12);
-  });
-
-  it("adds staking to net APR over the hold", () => {
-    // 7 days: $1.68 funding + $1.40 staking − $4.30 fees = −$1.22 on $1,000.
-    expect(netAprWithStaking({ amountUsd: 1_000, hourlyRate: 0.00001, stakingYield: 0.073, feesUsd: 4.3, holdDays: 7 })).toBeCloseTo((-1.22 / 1_000) * (365 / 7), 12);
-  });
-});
-
-describe("scaledUiAmount", () => {
-  // NVDAx on 10 Dec 2026: raw 4,776,563,832,578 at 8 decimals is 47,900.34 shares at 1.00282
-  const scale = { multiplier: 1.001701196801074, newMultiplier: 1.0028200945446666, newMultiplierEffectiveAt: 1_796_175_000 };
-
-  it("applies the newer multiplier once it is in effect", () => {
-    expect(scaledUiAmount("4776563832578", 8, scale, 1_796_175_000)).toBeCloseTo(47_900.34194184, 6);
-  });
-
-  it("keeps the current multiplier before then", () => {
-    expect(scaledUiAmount("4776563832578", 8, scale, 1_796_174_999)).toBeCloseTo(47_765.63832578 * 1.001701196801074, 6);
-  });
-});
-
-import { scaledUiAmount } from "@/lib/math";
-
-describe("heldUiAmount", () => {
-  it("scales part of a balance by the balance's own UI per raw unit (NVDAx: 1.00282 shares per 10⁸ units)", () => {
-    expect(heldUiAmount(3_840_243n, 1.0028200945446666 / 1e8)).toBeCloseTo(0.0385107, 7);
-    expect(heldUiAmount(30_000_000n, 1e-9)).toBeCloseTo(0.03, 12);
-  });
-});
-
-import { heldUiAmount } from "@/lib/math";
-
-import registryJson from "./__fixtures__/phoenix-collateral-assets.json";
-import { parseCollateralAssets } from "./phoenix-collateral";
-import { hedgeReturn, netAprParts } from "@/lib/math";
-
-describe("hedgeReturn for each margin (USDC and every Phoenix margin token)", () => {
-  // Haircuts come from the recorded Phoenix registry; only the LSTs earn staking; USDC margin ties up 2×.
-  const STAKING: Record<string, number | null> = { JitoSOL: 0.05, hSOL: 0.04, SOL: null, cbBTC: null, wETH: null, wHYPE: null };
-  const assets = parseCollateralAssets(registryJson).filter((a) => a.symbol in STAKING);
-  const amountUsd = 1_000;
-  const hourlyRate = 0.108 / 8_760;
-  const holdDays = 7;
-  const feesUsd = bpsOfUsd(amountUsd, 20);
-  const MARGINS = ["USDC", ...Object.keys(STAKING)];
-  const setup = (margin: string) =>
-    margin === "USDC"
-      ? { stakingYield: null, capitalUsd: standardCapitalUsd(amountUsd) }
-      : { stakingYield: STAKING[margin], capitalUsd: efficientCapitalUsd(amountUsd, assets.find((a) => a.symbol === margin)!.discountBps) };
-
-  it("has every margin token in the registry", () => {
-    expect(assets.map((a) => a.symbol).sort()).toEqual(Object.keys(STAKING).sort());
-  });
-
-  it.each(MARGINS)("%s: return on capital = (funding after fees + staking) ÷ capital per dollar hedged", (margin) => {
-    const { stakingYield, capitalUsd } = setup(margin);
-    const r = hedgeReturn({ amountUsd, hourlyRate, stakingYield, feesUsd, capitalUsd, holdDays });
-
-    expect(r.funding).toBeCloseTo(netApr({ amountUsd, hourlyRate, feesUsd, holdDays }), 12);
-    expect(r.staking).toBeCloseTo(stakingYield ?? 0, 12);
-    expect(r.netApr).toBeCloseTo(r.funding + r.staking, 12);
-    expect(r.netApr).toBeCloseTo(netAprWithStaking({ amountUsd, hourlyRate, stakingYield: stakingYield ?? 0, feesUsd, holdDays }), 12);
-    expect(r.netApr).toBeCloseTo(netAprParts({ amountUsd, hourlyRate, stakingYield, feesUsd, holdDays }).total, 12);
-    expect(r.returnOnCapital).toBeCloseTo((r.funding + r.staking) / (capitalUsd / amountUsd), 12);
-    expect(r.returnOnCapital).toBeCloseTo(
-      returnOnCapital({
-        fundingUsd: fundingOverDaysUsd(amountUsd, hourlyRate, holdDays),
-        stakingUsd: stakingYield === null ? 0 : stakingOverDaysUsd(amountUsd, stakingYield, holdDays),
-        feesUsd,
-        capitalUsd,
-        holdDays,
-      })!,
-      12
-    );
-  });
-
-  it("hSOL: 1.8% funding after fees + 4.0% staking on 1.2× capital is (1.8 + 4.0) ÷ 1.2 ≈ 4.8%", () => {
-    const hourly = 0.11 / 8_760;
-    const fees = fundingOverDaysUsd(amountUsd, hourly, holdDays) - (0.018 * amountUsd * holdDays) / 365;
-    const r = hedgeReturn({ amountUsd, hourlyRate: hourly, stakingYield: 0.04, feesUsd: fees, capitalUsd: efficientCapitalUsd(amountUsd, 2_000), holdDays });
-    expect(r.funding).toBeCloseTo(0.018, 12);
-    expect(r.staking).toBeCloseTo(0.04, 12);
-    expect(r.returnOnCapital).toBeCloseTo((0.018 + 0.04) / 1.2, 12);
-  });
-
-  it("held tokens: heldHedgeReturnOnCapital is hedgeReturn on the holding with its capital", () => {
-    expect(heldHedgeReturnOnCapital({ holdingUsd: amountUsd, hourlyRate, stakingYield: 0.05, feesBps: 20, discountBps: 2_000, holdDays })).toBeCloseTo(
-      hedgeReturn({ amountUsd, hourlyRate, stakingYield: 0.05, feesUsd, capitalUsd: heldHedgeCapitalUsd(amountUsd, 2_000), holdDays }).returnOnCapital!,
-      12
-    );
-  });
-});
-
-import { recommendedMinimumUsd, networkFeesUsd } from "@/lib/math";
-
-describe("recommendedMinimumUsd", () => {
-  const base = { windowDays: 30, maxFeeShare: 0.25 };
-  // 0.01% an hour ≈ 87.6% APR: 7.2% of the size over 30 days.
-  const hourlyRate = 0.0001;
-
-  it("USDC margin: fixed ÷ (25% × 30 days of funding − fee rate)", () => {
-    const m = recommendedMinimumUsd({ ...base, feesBps: 40, fixedFeesUsd: 0.5, hourlyRate, stakingYield: null })!;
-    expect(m).toBeCloseTo(0.5 / (0.25 * 0.072 - 0.004), 9);
-    // At that size the fees are exactly a quarter of the earnings.
-    expect(bpsOfUsd(m, 40) + 0.5).toBeCloseTo(0.25 * fundingOverDaysUsd(m, hourlyRate, 30), 9);
-  });
-
-  it("staked margin: staking counts toward the earnings and lowers the minimum", () => {
-    const withStaking = recommendedMinimumUsd({ ...base, feesBps: 40, fixedFeesUsd: 0.5, hourlyRate, stakingYield: 0.073 })!;
-    expect(withStaking).toBeCloseTo(0.5 / (0.25 * (0.072 + (0.073 * 30) / 365) - 0.004), 9);
-    expect(withStaking).toBeLessThan(recommendedMinimumUsd({ ...base, feesBps: 40, fixedFeesUsd: 0.5, hourlyRate, stakingYield: null })!);
-  });
-
-  it("efficient margin (no staking): same as funding alone with its own fee rate", () => {
-    expect(recommendedMinimumUsd({ ...base, feesBps: 25, fixedFeesUsd: 0.2, hourlyRate, stakingYield: null })).toBeCloseTo(0.2 / (0.018 - 0.0025), 9);
-  });
-
-  it("null when proportional fees eat a quarter of the earnings at any size", () => {
-    expect(recommendedMinimumUsd({ ...base, feesBps: 200, fixedFeesUsd: 0.5, hourlyRate, stakingYield: null })).toBeNull();
-    expect(recommendedMinimumUsd({ ...base, feesBps: 10, fixedFeesUsd: 0.5, hourlyRate: -0.0001, stakingYield: null })).toBeNull();
-  });
-
-  it("no fixed fees: any size works", () => {
-    expect(recommendedMinimumUsd({ ...base, feesBps: 10, fixedFeesUsd: 0, hourlyRate, stakingYield: null })).toBe(0);
-  });
-});
-
-describe("networkFeesUsd", () => {
-  it("lamports → SOL × transactions × SOL price", () => {
-    expect(networkFeesUsd(105_000, 2, 200)).toBeCloseTo(0.000105 * 2 * 200, 12);
-  });
-});
-
-import { startingHedgeSizeUsd } from "@/lib/math";
-
-describe("startingHedgeSizeUsd", () => {
-  it("rounds the recommended minimum up to a whole $10", () => {
-    expect(startingHedgeSizeUsd(231.4, 1_000)).toBe(240);
-    expect(startingHedgeSizeUsd(0.5, 1_000)).toBe(10);
-  });
-
-  it("keeps a minimum that is already a whole $10", () => {
-    expect(startingHedgeSizeUsd(250, 1_000)).toBe(250);
-  });
-
-  it("never opens below $10", () => {
-    expect(startingHedgeSizeUsd(0, 1_000)).toBe(10);
-  });
-
-  it("falls back without a recommended minimum", () => {
-    expect(startingHedgeSizeUsd(null, 1_000)).toBe(1_000);
+describe("usdcMarginUsd", () => {
+  it("is the hedge size, so the spot plus the margin is the 2× capital", () => {
+    expect(usdcMarginUsd(1_000)).toBe(1_000);
+    expect(usdcMarginUsd(12.5) + 12.5).toBe(standardCapitalUsd(12.5));
   });
 });

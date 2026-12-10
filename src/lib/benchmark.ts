@@ -1,9 +1,13 @@
 // The market median behind "Will it last": what the ranked non-Solana venues
-// pay shorts on the same coin right now, from CoinGecko. It reuses Perp +
-// perp's markets, whose rates are already hourly with each market's own
-// interval and matched on CoinGecko ids. Each venue counts once (its deepest
+// pay shorts on the same coin right now, from CoinGecko. It reads the other
+// venues' markets (src/lib/other-venues.ts), whose rates are already hourly
+// with each market's own interval and matched on CoinGecko ids. Each venue counts once (its deepest
 // market), low-precision venues and markets are left out, and the median
-// needs at least BENCHMARK_MIN_VENUES venues. Pure.
+// needs at least BENCHMARK_MIN_VENUES venues. A rate of exactly 0 is no
+// reading: CoinGecko reports 0 for venues that don't publish funding (37 of
+// dYdX's 41 markets and 33 of Bitfinex's 57 on 10 Dec 2026, against none on
+// Hyperliquid, Kraken or WhiteBIT), and two such zeros in the middle of SOL's
+// split rates made its median read 0.0%. Pure.
 import { fundingAprFromHourlyRate, median } from "@/lib/math";
 
 /** Fewer venues than this and there is no median. */
@@ -20,7 +24,7 @@ export function marketMedians(markets: readonly MedianMarket[], venues: readonly
   const ranked = new Set(venues.filter((v) => v.type !== "solana" && v.status === "ranked").map((v) => v.id));
   const deepest = new Map<string, Map<string, MedianMarket>>();
   for (const m of markets) {
-    if (!ranked.has(m.venue) || m.lowPrecision) continue;
+    if (!ranked.has(m.venue) || m.lowPrecision || m.hourlyRate === 0) continue;
     const byVenue = deepest.get(m.asset) ?? new Map<string, MedianMarket>();
     const current = byVenue.get(m.venue);
     if (!current || m.openInterestUsd > current.openInterestUsd) byVenue.set(m.venue, m);

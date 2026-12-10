@@ -275,20 +275,6 @@ export async function getRwaPrices(ids: readonly string[]): Promise<Record<strin
   return Object.fromEntries(rows.flatMap((r) => (r.tokenized_market_data?.current_price ? [[r.id, r.tokenized_market_data.current_price]] : [])));
 }
 
-const chartSchema = z.object({ prices: z.array(z.tuple([z.number(), z.number()])) });
-
-/** Daily USD prices of a coin over the last `days` (/coins/{id}/market_chart), oldest first: [unix ms, price]. */
-export async function getPriceHistory(coinId: string, days: number): Promise<[number, number][]> {
-  "use cache";
-  cacheLife({ stale: 300, revalidate: 600, expire: 3600 });
-  const { prices } = await get(
-    `/coins/${encodeURIComponent(coinId)}/market_chart`,
-    { vs_currency: "usd", days: String(days), interval: "daily" },
-    chartSchema
-  );
-  return prices;
-}
-
 // ---------------------------------------------------------------------------
 // Prices
 

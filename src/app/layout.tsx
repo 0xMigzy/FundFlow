@@ -27,11 +27,11 @@ const jetbrainsMono = JetBrains_Mono({
 
 export const metadata: Metadata = {
   title: {
-    default: "FundFlow · Earn on SOL without betting on price",
+    default: "FundFlow · Passive income on Solana, without betting on price",
     template: "%s · FundFlow",
   },
   description:
-    "Earn on SOL without betting on price. Find, open and track price-neutral yield from funding and staking. CoinGecko checks every opportunity.",
+    "Passive income on Solana, without betting on price. Buy a coin on Jupiter and short it on Phoenix in one transaction, and collect the funding. CoinGecko checks every opportunity.",
 };
 
 export const viewport: Viewport = {

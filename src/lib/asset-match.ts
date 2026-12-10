@@ -1,4 +1,4 @@
-// Which asset a perp trades. Two markets pair only when CoinGecko gives them
+// Which asset a perp trades. Two markets count as the same asset only when CoinGecko gives them
 // the same id: the same rwa_id for stocks, ETFs and commodities (Backpack
 // META.US_USDC_PERP and Kraken PF_METAXUSD are both "meta-platforms"), else
 // the same coin_id. A ticker without either is never matched on its symbol:

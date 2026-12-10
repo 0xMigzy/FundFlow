@@ -1,5 +1,5 @@
 // Funding-rate history in Turso. The external cron calls /api/cron/snapshot,
-// which stores one snapshot per hour; Discover compares now with a day ago.
+// which stores one snapshot per hour; "Funding flipped" compares now with a day ago.
 import type { Client } from "@libsql/client";
 
 import { hourlyRateFromPercent } from "@/lib/math";

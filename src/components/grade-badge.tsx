@@ -34,7 +34,7 @@ export function GradeBadge({
   tone = "grade",
 }: {
   state: GradeState;
-  /** "positive" draws an A like the Discover card's "Low risk" tag. */
+  /** "positive" draws an A like the Overview pick card's "Low risk" tag. */
   tone?: "grade" | "positive";
 }) {
   const reasons = explain(state);

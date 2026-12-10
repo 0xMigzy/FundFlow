@@ -508,7 +508,6 @@ export function marketUrl(venueId: VenueId, coingeckoSymbol: string): string {
   return venue.tradeUrl(coingeckoSymbol);
 }
 
-// Hedge sizes and hold used for the estimates (design methodology).
+// Hedge size and hold used for the estimates (design methodology).
 export const SPOT_PERP_SIZE_USD = 1_000;
-export const PERP_PERP_SIZE_USD = 10_000;
 export const HOLD_DAYS = 7;

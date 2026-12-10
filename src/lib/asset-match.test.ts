@@ -17,7 +17,7 @@ describe("assetKeyFor", () => {
 
   it("matches Backpack's and Kraken's META only through the shared rwa_id", () => {
     expect(assetKeyFor(krakenMeta)).toBe(assetKeyFor(backpackMeta));
-    // Without the id, Kraken's METAX is just a ticker: no asset, so no pair.
+    // Without the id, Kraken's METAX is just a ticker: no asset, so no match.
     expect(assetKeyFor({ ...krakenMeta, rwaId: null })).toBeNull();
   });
 
