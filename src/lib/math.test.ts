@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
+  basisFundingDays,
+  fundingRatio,
+  shareOf,
   aprChangePoints,
   baseUnitsForUsd,
   computeUnitLimitFor,
@@ -50,6 +53,8 @@ import {
   fundingOverDaysUsd,
   hourlyRateFromPercent,
   mean,
+  median,
+  paidDays,
   positiveShare,
   standardDeviation,
   netApr,
@@ -68,6 +73,41 @@ import {
 // The worked examples on the design's methodology page: JUP hedge on Phoenix,
 // $1,000 per side, funding 0.0060% an hour.
 const HOURLY = 0.00006;
+
+describe("CoinGecko checks", () => {
+  it("takes the middle value, or the mean of the two middle ones", () => {
+    expect(median([0.3, -0.1, 0.2])).toBe(0.2);
+    expect(median([0.4, 0.1, 0.3, 0.2])).toBeCloseTo(0.25, 12);
+    expect(median([])).toBeNull();
+  });
+
+  it("compares Phoenix with the market median as a multiple, only when the median pays shorts", () => {
+    expect(fundingRatio(0.3, 0.1)).toBeCloseTo(3, 12);
+    expect(fundingRatio(0.3, 0)).toBeNull();
+    expect(fundingRatio(0.3, -0.05)).toBeNull();
+  });
+
+  it("prices an entry basis in days of funding", () => {
+    // 0.5% basis, 0.001% an hour = 0.024% a day → 20.8 days.
+    expect(basisFundingDays(-0.005, 0.00001)).toBeCloseTo(0.005 / 0.00024, 9);
+    expect(basisFundingDays(0.005, 0.00001)).toBeCloseTo(0.005 / 0.00024, 9);
+    expect(basisFundingDays(0.005, 0)).toBeNull();
+  });
+
+  it("takes a share of a whole, only when there is one", () => {
+    expect(shareOf(1_000, 200_000)).toBeCloseTo(0.005, 12);
+    expect(shareOf(1_000, 0)).toBeNull();
+  });
+
+  it("counts the days funding paid shorts", () => {
+    const day = (rate: number) => Array.from({ length: 24 }, () => rate);
+    // Six paying days and one where shorts paid; the last day is missing 5 hours but still counts.
+    const week = [...day(0.00001), ...day(0.00001), ...day(-0.00002), ...day(0.00001), ...day(0.00001), ...day(0.00001), ...day(0.00001).slice(5)];
+    expect(paidDays(week)).toEqual({ paid: 6, days: 7 });
+    // A day whose losing hours outweigh its paying ones didn't pay.
+    expect(paidDays([...Array.from({ length: 23 }, () => 0.00001), -0.001])).toEqual({ paid: 0, days: 1 });
+  });
+});
 
 describe("rates", () => {
   it("converts CoinGecko percent-per-interval funding to a fraction per hour", () => {

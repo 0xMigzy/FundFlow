@@ -5,7 +5,7 @@ import bulk from "./__fixtures__/venues/bulk-stats.json";
 import pacifica from "./__fixtures__/venues/pacifica-prices.json";
 import phoenix from "./__fixtures__/venues/phoenix-stats.json";
 import type { IntervalTicker } from "./funding-intervals";
-import { liveRateKey, parseBackpackMarkPrices, parseBulkStats, parsePacificaPrices, parsePhoenixStats, withVenueFunding } from "./solana-funding";
+import { liveRateKey, parseBackpackMarkPrices, parseBulkStats, parsePacificaPrices, parsePhoenixMarks, parsePhoenixStats, withVenueFunding } from "./solana-funding";
 
 // Each venue's own all-markets endpoint, recorded 9 Dec 2026 and trimmed.
 describe("Solana venues' own funding rates, as a fraction per hour", () => {
@@ -13,6 +13,12 @@ describe("Solana venues' own funding rates, as a fraction per hour", () => {
     const rates = parsePhoenixStats(phoenix);
     expect(rates.BTC).toBeCloseTo(0.0000124515051998, 15);
     expect(rates.KBONK).toBeCloseTo(-0.000117873959231, 15);
+  });
+
+  it("reads Phoenix's mark prices for the entry-basis check", () => {
+    const marks = parsePhoenixMarks(phoenix);
+    expect(marks.SOL).toBe(62.33);
+    expect(marks.KBONK).toBe(0.001935);
   });
 
   it("reads Pacifica's, BULK's and Backpack's fractions per hour", () => {

@@ -11,6 +11,7 @@ import {
   type PairGrade,
   type PairHistory,
 } from "@/lib/grades";
+import { checkFacts, failedChecks, hedgeChecks, NO_CHECK_INPUTS, type CheckInputs, type HedgeChecks } from "@/lib/hedge-checks";
 import { isUsStockMarketOpen } from "@/lib/market-hours";
 import {
   bpsOfUsd,
@@ -20,6 +21,7 @@ import {
   fundingAprFromHourlyRate,
   fundingFlipped,
   netApr,
+  paidDays,
   pairFeesBps,
   priceDifference,
   spotPerpFeesBps,
@@ -68,12 +70,19 @@ export type SpotRow = {
   feesBps: number;
   breakEvenDays: number | null;
   netApr: number;
+  /** CoinGecko checks on a $1,000 hedge; the preview reruns them for the amount you enter. */
+  checks: HedgeChecks;
+  /** What the checks read, for that rerun; null without CoinGecko data. */
+  checkInputs: CheckInputs | null;
   /** graded, or building while the market has under 7 days of history. */
   status: "graded" | "building";
   grade: Grade | null;
   failed: FailedCheck[];
+  /** The grade in plain words: "B: funding paid 6 of 7 days, exit liquidity $2.1M, peg gap 0.3%". */
+  summary: string;
   flags: Flag[];
 };
+
 
 const pickAsset = ({ key, kind, symbol, name, image }: ScannerAsset): ScannerAsset => ({ key, kind, symbol, name, image });
 const pickVenue = (m: { venue: ScannerVenue }): ScannerVenue => ({ id: m.venue.id, name: m.venue.name });
@@ -107,6 +116,8 @@ export function buildSpotRows(input: {
   now: Date;
   /** Hourly funding rate per history key from the snapshot nearest 24 hours ago. */
   dayAgoRates?: Record<string, number>;
+  /** CoinGecko check inputs per asset key (see src/lib/hedge-checks.ts). */
+  checkInputs?: Record<string, CheckInputs>;
 }): SpotRow[] {
   const usOpen = isUsStockMarketOpen(input.now);
   const nowSeconds = input.now.getTime() / 1000;
@@ -131,8 +142,18 @@ export function buildSpotRows(input: {
     });
     const feesUsd = bpsOfUsd(SPOT_PERP_SIZE_USD, feesBps);
     const days = breakEvenDays(feesUsd, dailyFundingUsd(SPOT_PERP_SIZE_USD, m.hourlyRate));
+    const inputs = input.checkInputs?.[m.asset.key] ?? null;
+    const checks = hedgeChecks({
+      ...(inputs ?? NO_CHECK_INPUTS),
+      apr: m.apr,
+      hourlyRate: m.hourlyRate,
+      amountUsd: SPOT_PERP_SIZE_USD,
+      tokenised: m.asset.kind === "rwa",
+    });
+    const history = input.weeks[key] ?? null;
     const graded = gradeMarket({
-      history: input.weeks[key] ?? null,
+      coingeckoFailed: failedChecks(checks),
+      history,
       openInterestUsd: m.openInterestUsd,
       volume24hUsd: m.volume24hUsd,
       spreadPercent: m.spreadPercent,
@@ -153,13 +174,22 @@ export function buildSpotRows(input: {
       feesBps,
       breakEvenDays: days,
       netApr: netApr({ amountUsd: SPOT_PERP_SIZE_USD, hourlyRate: m.hourlyRate, feesUsd, holdDays: HOLD_DAYS }),
+      checks,
+      checkInputs: inputs,
       status: graded.grade === null ? "building" : "graded",
       grade: graded.grade,
       failed: graded.failed,
+      summary: gradeSummary(graded.grade, checkFacts(checks, history ? paidDays(history) : null)),
       flags,
     });
   }
   return rows.sort((a, b) => b.netApr - a.netApr || b.apr - a.apr);
+}
+
+/** "B: funding paid 6 of 7 days, exit liquidity $2.1M" or "Building history: exit liquidity $2.1M". */
+export function gradeSummary(grade: Grade | null, facts: readonly string[]): string {
+  const head = grade ?? "Building history";
+  return facts.length ? `${head}: ${facts.join(", ")}` : head;
 }
 
 /**

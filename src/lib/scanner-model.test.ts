@@ -127,6 +127,23 @@ describe("buildSpotRows", () => {
     expect(flipped.find((r) => r.symbol === "JUP")!.flags).toEqual(["fundingFlipped"]);
   });
 
+  it("grades with the CoinGecko checks and explains the grade in plain words", () => {
+    const checked = buildSpotRows({
+      ...input,
+      checkInputs: {
+        // JUP pays 52.56% against a 10% median (Phoenix only) with $3.1M of exit liquidity.
+        "coin:jup": { median: { medianApr: 0.1, venues: 7 }, liquidityUsd: 3_100_000, markUsd: 0.2002, spotUsd: 0.2, rwaUsd: null },
+      },
+    });
+    const jup = checked.find((r) => r.symbol === "JUP")!;
+    expect(jup.checks.lasting?.verdict).toBe("phoenixOnly");
+    expect(jup.grade).toBe("B");
+    expect(jup.failed.map((f) => f.check)).toEqual(["lasting"]);
+    expect(jup.summary).toBe("B: funding paid 7 of 7 days, Phoenix only, exit liquidity $3.1M, entry basis +0.10%");
+    // Without CoinGecko data the checks are left out, not failed.
+    expect(row("JUP")).toMatchObject({ grade: "A", summary: "A: funding paid 7 of 7 days" });
+  });
+
   it("links Phoenix's market page", () => {
     expect(row("JUP").marketUrl).toBe("https://www.phoenix.trade/JUP");
   });

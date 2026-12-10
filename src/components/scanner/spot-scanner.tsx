@@ -8,6 +8,7 @@ import { HedgeButton, ONE_CLICK_READY } from "@/components/hedge/hedge-button";
 import { HedgeDialog } from "@/components/hedge/hedge-dialog";
 import { usePhoenixActivation } from "@/components/hedge/use-phoenix-activation";
 import { SPOT_COPY } from "@/components/scanner/copy";
+import { LastingTag } from "@/components/scanner/lasting-tag";
 import {
   CoinCell,
   DataDelayed,
@@ -179,6 +180,11 @@ export function SpotScanner({ rows, fetchedAt }: { rows: SpotRow[]; fetchedAt: n
                     </td>
                     <td data-label="Funding APR" className={cn(TD, "text-right")}>
                       <span className="font-mono">{formatPercent(r.apr, { signed: true })}</span>
+                      {r.checks.lasting && (
+                        <div className="mt-0.5 text-right max-sm:text-left">
+                          <LastingTag lasting={r.checks.lasting} />
+                        </div>
+                      )}
                     </td>
                     <td data-label="Fees paid back in" className={cn(TD, "text-right")}>
                       {r.breakEvenDays === null ? "Never" : formatDecimalDays(r.breakEvenDays)}

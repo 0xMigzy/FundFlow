@@ -15,6 +15,15 @@ import {
   STEADY_MAX_APR_STDDEV,
   STEADY_MIN_POSITIVE_SHARE,
 } from "@/lib/grades";
+import { BENCHMARK_MIN_VENUES } from "@/lib/benchmark";
+import {
+  LASTING_BAND,
+  MAX_BASIS_DAYS,
+  MAX_EXIT_LIQUIDITY_SHARE,
+  MAX_PEG_GAP,
+  MIN_EXIT_LIQUIDITY_USD,
+  PHOENIX_ONLY_RATIO,
+} from "@/lib/hedge-checks";
 import { HISTORY_HOURS, HISTORY_MIN_HOURS } from "@/lib/history";
 import { HEDGE_SLIPPAGE_BPS, MAX_TRANSACTION_ACCOUNTS, MAX_TRANSACTION_BYTES } from "@/lib/hedge-tx";
 import {
@@ -250,6 +259,24 @@ const SOURCES = [
     refresh: "Every 2 minutes",
   },
   {
+    name: "CoinGecko API",
+    endpoint: "/onchain/networks/solana/tokens/{mint}/pools",
+    use: "Each spot token's top Solana pools: their reserves are the hedge's exit liquidity",
+    refresh: "Every 10 minutes",
+  },
+  {
+    name: "CoinGecko API",
+    endpoint: "/simple/price · /rwas/markets",
+    use: "Spot token prices for the entry basis, and each stock's RWA price for the xStocks peg",
+    refresh: "Every 10 minutes",
+  },
+  {
+    name: "Phoenix API",
+    endpoint: "/v1/markets/stats/latest",
+    use: "Each Phoenix market's mark price, for the entry basis",
+    refresh: "Every 10 minutes",
+  },
+  {
     name: "Solana RPC",
     endpoint: "getBalance · getTokenAccountsByOwner",
     use: "Your wallet's SOL and USDC balances, once connected (FundFlow only reads your public address)",
@@ -280,8 +307,28 @@ const CHECKS = [
   },
 ];
 
+/** Spot + perp hedges get four more checks from CoinGecko, cached 10 minutes (src/lib/hedge-checks.ts). */
+const COINGECKO_CHECKS = [
+  {
+    name: "Will it last",
+    text: `Phoenix's funding against the market median for the same coin: the ranked non-Solana venues' rates, each turned into an hourly rate with its own market's interval, one market per venue, at least ${formatInteger(BENCHMARK_MIN_VENUES)} venues. Within ±${formatPercent(LASTING_BAND, { decimals: 0 })} of the median reads "Market-wide · likely to last"; above ${formatInteger(PHOENIX_ONLY_RATIO)}× reads "Phoenix only · may fade fast" and fails the check.`,
+  },
+  {
+    name: "Exit liquidity",
+    text: `the reserves of the spot token's top Solana pools (CoinGecko onchain pools). Thin if under ${formatCompactUsd(MIN_EXIT_LIQUIDITY_USD)}, or if the hedge is over ${formatPercent(MAX_EXIT_LIQUIDITY_SHARE, { decimals: 0 })} of them.`,
+  },
+  {
+    name: "Entry basis",
+    text: `Phoenix's mark price against CoinGecko's price of the spot token, shown in days of funding. A short that starts below spot gives the gap back as prices converge; that fails the check when it's worth over ${formatDays(MAX_BASIS_DAYS)} of funding.`,
+  },
+  {
+    name: "Stock peg",
+    text: `stocks and ETFs only: the xStocks token against CoinGecko's price of the stock (its RWA price, which is every tokenised version together; CoinGecko has no exchange price for the stock itself). Fails over ${formatPercent(MAX_PEG_GAP, { decimals: 0 })} apart.`,
+  },
+];
+
 const GRADES = [
-  { grade: "A", rule: "passes all four", className: "bg-grade-a-bg text-grade-a" },
+  { grade: "A", rule: "passes every check", className: "bg-grade-a-bg text-grade-a" },
   { grade: "B", rule: "one issue", className: "bg-grade-b-bg text-grade-b" },
   { grade: "C", rule: "two or more", className: "bg-grade-c-bg text-grade-c" },
 ] as const;
@@ -466,9 +513,21 @@ export default function MethodologyPage() {
         <h2 id="method-grades" className={H2}>
           Risk grades
         </h2>
-        <p className={LEAD}>Every hedge gets four checks. The grade is how many it passes.</p>
+        <p className={LEAD}>
+          Every hedge gets four checks; Spot + perp hedges get four more from CoinGecko. The grade counts the failures, and
+          its tooltip says it in plain words, e.g. &ldquo;B: funding paid 6 of 7 days, exit liquidity $2.1M, peg gap
+          0.3%&rdquo;. A failed check warns you before you sign; it never blocks a hedge.
+        </p>
         <ul className="mb-4 flex list-disc flex-col gap-1.5 pl-5">
           {CHECKS.map((c) => (
+            <li key={c.name}>
+              <b className="font-semibold">{c.name}:</b> {c.text}
+            </li>
+          ))}
+        </ul>
+        <p className="mb-2 text-sm font-semibold">Spot + perp, via CoinGecko</p>
+        <ul className="mb-4 flex list-disc flex-col gap-1.5 pl-5">
+          {COINGECKO_CHECKS.map((c) => (
             <li key={c.name}>
               <b className="font-semibold">{c.name}:</b> {c.text}
             </li>

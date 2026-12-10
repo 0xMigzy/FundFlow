@@ -141,7 +141,7 @@ export function PickCards({
           tag={
             tradfi.flags.includes("marketClosed")
               ? { text: "Market closed", variant: "warning" }
-              : { grade: { grade: tradfi.grade, status: tradfi.status, failed: tradfi.failed } }
+              : { grade: { grade: tradfi.grade, status: tradfi.status, failed: tradfi.failed, summary: tradfi.summary } }
           }
           logo={tradfi.asset.image}
           title={`${tradfi.asset.symbol} · ${tradfi.venue.name}`}

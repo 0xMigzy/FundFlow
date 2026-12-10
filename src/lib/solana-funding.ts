@@ -21,6 +21,19 @@ export function parsePhoenixStats(json: unknown): LiveRates {
   return upper(markets.map((m) => [m.symbol, m.current_funding_rate / 100]));
 }
 
+/** Phoenix's mark price per upper-case symbol, from the same stats response. */
+export function parsePhoenixMarks(json: unknown): Record<string, number> {
+  const { markets } = z.object({ markets: z.array(z.object({ symbol: z.string(), mark_price: num })) }).parse(json);
+  return upper(markets.map((m) => [m.symbol, m.mark_price]));
+}
+
+/** Phoenix's mark prices, for the entry-basis check; refreshed every 10 minutes by the caller's cache. */
+export async function fetchPhoenixMarks(): Promise<Record<string, number>> {
+  const res = await fetch(SOURCES.phoenix!.url, { signal: AbortSignal.timeout(8_000) });
+  if (!res.ok) throw new Error(`Phoenix stats returned ${res.status}`);
+  return parsePhoenixMarks(await res.json());
+}
+
 // Pacifica: GET https://api.pacifica.fi/api/v1/info/prices, funding as a fraction per hour; keyed by base (BTC).
 export function parsePacificaPrices(json: unknown): LiveRates {
   const { data } = z.object({ data: z.array(z.object({ symbol: z.string(), funding: num })) }).parse(json);

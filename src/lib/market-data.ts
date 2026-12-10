@@ -2,8 +2,12 @@ import "server-only";
 
 import { cacheLife } from "next/cache";
 
+import { marketMedians } from "@/lib/benchmark";
 import {
   getCategoryCoins,
+  getCheckPrices,
+  getExitLiquidityUsd,
+  getRwaPrices,
   getCoins,
   getExchangeLogos,
   getOtherPerpTickers,
@@ -18,7 +22,8 @@ import { loadFundingIntervals, NO_INTERVALS, withFundingIntervals, type Interval
 import { loadFundingWeeks } from "@/lib/funding-weeks";
 import { loadHistorySlots, loadWeeks } from "@/lib/history";
 import { buildPairData, type PairData } from "@/lib/pair-data";
-import { fetchSolanaFunding, withVenueFunding } from "@/lib/solana-funding";
+import type { CheckInputs } from "@/lib/hedge-checks";
+import { fetchPhoenixMarks, fetchSolanaFunding, withVenueFunding } from "@/lib/solana-funding";
 import { snapshotNear } from "@/lib/snapshot-store";
 import { buildSpotRows, xstockCoinId, type SpotRow } from "@/lib/scanner-model";
 import { loadSpotQuotes, type SpotQuote } from "@/lib/spot-quotes";
@@ -44,6 +49,8 @@ export type MarketData = {
   logos: Record<string, string>;
   /** Solana token Jupiter swaps for the spot leg, per asset key. */
   spotMints: Record<string, string>;
+  /** CoinGecko coin id of that token (the coin, or a stock's xStocks token), per asset key. */
+  spotCoinIds: Record<string, string>;
 };
 
 /** Joins CoinGecko tickers, coins, RWAs (with their xStocks token), mints and venue logos. */
@@ -64,11 +71,15 @@ export async function buildMarketData(tickers: readonly IntervalTicker[], fetche
   // Only the venues FundFlow scans: CoinGecko returns every derivatives exchange's logo.
   const venueLogos = Object.fromEntries(SOLANA_VENUE_IDS.flatMap((id) => (logos[id] ? [[id, logos[id]]] : [])));
   const spotMints: Record<string, string> = {};
+  const spotCoinIds: Record<string, string> = {};
   for (const m of markets) {
     const coinId = m.asset.kind === "coin" ? m.asset.id : xstockCoinId(m.asset.symbol, xstocks);
-    if (coinId && mints[coinId]) spotMints[m.asset.key] = mints[coinId];
+    if (coinId && mints[coinId]) {
+      spotMints[m.asset.key] = mints[coinId];
+      spotCoinIds[m.asset.key] = coinId;
+    }
   }
-  return { fetchedAt, markets, logos: venueLogos, spotMints };
+  return { fetchedAt, markets, logos: venueLogos, spotMints, spotCoinIds };
 }
 
 /**
@@ -148,14 +159,59 @@ function missingTable<T>(empty: T) {
 
 export type SpotData = { fetchedAt: number; rows: SpotRow[]; logos: Record<string, string> };
 
-/** Spot + perp rows: Phoenix markets whose spot token passed the Jupiter checks, with fees and grades. */
+/** Phoenix's mark prices for the entry-basis check, refreshed every 10 minutes. */
+async function getPhoenixMarks(): Promise<Record<string, number>> {
+  "use cache";
+  cacheLife({ stale: 300, revalidate: 600, expire: 3600 });
+  return fetchPhoenixMarks();
+}
+
+const orEmpty = <T,>(what: string, empty: T) => (error: unknown): T => {
+  console.error(`${what} unavailable:`, error instanceof Error ? error.message : error);
+  return empty;
+};
+
+/** The CoinGecko checks' inputs for these assets (each cached 10 minutes); a source that fails leaves its check out. */
+async function loadCheckInputs(
+  rows: readonly SpotRow[],
+  data: MarketData,
+  pairs: PairData | null
+): Promise<Record<string, CheckInputs>> {
+  const keys = rows.map((r) => r.asset.key);
+  const coinIds = [...new Set(keys.flatMap((k) => (data.spotCoinIds[k] ? [data.spotCoinIds[k]] : [])))];
+  const rwaIds = keys.filter((k) => k.startsWith("rwa:")).map((k) => k.slice("rwa:".length));
+  const [marks, prices, rwaPrices, liquidity] = await Promise.all([
+    getPhoenixMarks().catch(orEmpty("Phoenix marks", {} as Record<string, number>)),
+    getCheckPrices(coinIds).catch(orEmpty("CoinGecko spot prices", {} as Record<string, number>)),
+    getRwaPrices(rwaIds).catch(orEmpty("CoinGecko RWA prices", {} as Record<string, number>)),
+    Promise.all(
+      keys.map((k) => (data.spotMints[k] ? getExitLiquidityUsd(data.spotMints[k]).catch(orEmpty(`Exit liquidity for ${k}`, null)) : null))
+    ),
+  ]);
+  const medians = pairs ? marketMedians(pairs.universe.markets, pairs.venues) : {};
+  return Object.fromEntries(
+    rows.map((r, i) => {
+      const coinId = data.spotCoinIds[r.asset.key];
+      return [
+        r.asset.key,
+        {
+          median: medians[r.asset.key] ?? null,
+          liquidityUsd: liquidity[i],
+          markUsd: marks[r.symbol.toUpperCase()] ?? null,
+          spotUsd: coinId ? (prices[coinId] ?? null) : null,
+          rwaUsd: r.asset.kind === "rwa" ? (rwaPrices[r.asset.key.slice("rwa:".length)] ?? null) : null,
+        },
+      ];
+    })
+  );
+}
+
+/** Spot + perp rows: Phoenix markets whose spot token passed the Jupiter checks, with fees, CoinGecko checks and grades. */
 export async function getSpotRows(): Promise<SpotData> {
   "use cache";
   cacheLife({ stale: 60, revalidate: 120, expire: 3600 });
-  const [data, stored] = await Promise.all([getMarketData(), getStored()]);
-  return {
-    fetchedAt: data.fetchedAt,
-    rows: buildSpotRows({ markets: data.markets, spotMints: data.spotMints, ...stored, now: new Date() }),
-    logos: data.logos,
-  };
+  const [data, stored, pairs] = await Promise.all([getMarketData(), getStored(), getPairData().catch(orEmpty("Market median", null))]);
+  const input = { markets: data.markets, spotMints: data.spotMints, ...stored, now: new Date() };
+  const checkInputs = await loadCheckInputs(buildSpotRows(input), data, pairs);
+  return { fetchedAt: data.fetchedAt, rows: buildSpotRows({ ...input, checkInputs }), logos: data.logos };
 }

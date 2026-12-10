@@ -238,6 +238,44 @@ export async function getCoinImageUrl(coinId: string): Promise<string | null> {
 }
 
 // ---------------------------------------------------------------------------
+// Hedge checks (src/lib/hedge-checks.ts), each refreshed every 10 minutes
+
+const poolsSchema = z.object({ data: z.array(z.object({ attributes: z.object({ reserve_in_usd: z.string().nullable() }) })) });
+
+/** Sum of reserve_in_usd across a Solana token's top pools (/onchain/networks/solana/tokens/{mint}/pools, first page). */
+export async function getExitLiquidityUsd(mint: string): Promise<number> {
+  "use cache";
+  cacheLife({ stale: 300, revalidate: 600, expire: 3600 });
+  const { data } = await get(`/onchain/networks/solana/tokens/${encodeURIComponent(mint)}/pools`, {}, poolsSchema);
+  return data.reduce((sum, p) => sum + (Number(p.attributes.reserve_in_usd) || 0), 0);
+}
+
+/** USD price per coin id for the entry-basis and peg checks (missing ids left out). */
+export async function getCheckPrices(ids: readonly string[]): Promise<Record<string, number>> {
+  "use cache";
+  cacheLife({ stale: 300, revalidate: 600, expire: 3600 });
+  if (ids.length === 0) return {};
+  const rows = await get("/simple/price", { ids: [...ids].sort().join(","), vs_currencies: "usd" }, simplePriceSchema);
+  return Object.fromEntries(Object.entries(rows).flatMap(([id, p]) => (p.usd === undefined ? [] : [[id, p.usd]])));
+}
+
+const rwaPriceSchema = z.array(
+  z.object({ id: z.string(), tokenized_market_data: z.object({ current_price: z.number().nullable() }).nullable().optional() })
+);
+
+/**
+ * CoinGecko's price per RWA id: its tokenized market (every tokenised version
+ * together); CoinGecko reports no exchange price for the stock itself.
+ */
+export async function getRwaPrices(ids: readonly string[]): Promise<Record<string, number>> {
+  "use cache";
+  cacheLife({ stale: 300, revalidate: 600, expire: 3600 });
+  if (ids.length === 0) return {};
+  const rows = await get("/rwas/markets", { ids: [...ids].sort().join(","), per_page: String(PAGE_SIZE) }, rwaPriceSchema);
+  return Object.fromEntries(rows.flatMap((r) => (r.tokenized_market_data?.current_price ? [[r.id, r.tokenized_market_data.current_price]] : [])));
+}
+
+// ---------------------------------------------------------------------------
 // Prices
 
 const simplePriceSchema = z.record(z.string(), z.object({ usd: z.number().optional() }));

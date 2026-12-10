@@ -12,15 +12,19 @@ export type GradeState = {
   failed: FailedCheck[];
   /** Shown first, e.g. "Grade from 2 days of data."; while building, replaces the 7-day explanation. */
   note?: string | null;
+  /** The grade in plain words, shown first: "B: funding paid 6 of 7 days, exit liquidity $2.1M". */
+  summary?: string | null;
 };
 
 const VARIANT = { A: "grade-a", B: "grade-b", C: "grade-c" } as const;
 
-function explain({ grade, status, failed, note }: GradeState): string[] {
+function explain({ grade, status, failed, note, summary }: GradeState): string[] {
   const lines = failed.map((f) => f.reason);
-  const first = note ? [note] : [];
-  if (status === "building") return [note ?? "Grades need 7 days of hourly funding history; FundFlow is still collecting it.", ...lines];
-  if (grade === "A") return [...first, "Passes all four checks."];
+  const first = [...(summary ? [summary] : []), ...(note ? [note] : [])];
+  if (status === "building") {
+    return [...(summary ? [summary] : []), note ?? "Grades need 7 days of hourly funding history; FundFlow is still collecting it.", ...lines];
+  }
+  if (grade === "A") return [...first, "Passes every check."];
   return [...first, ...lines];
 }
 

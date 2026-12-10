@@ -40,6 +40,43 @@ export function mean(values: readonly number[]): number | null {
   return values.reduce((sum, v) => sum + v, 0) / values.length;
 }
 
+/** Middle value (the mean of the two middle ones for an even count); null for an empty list. */
+export function median(values: readonly number[]): number | null {
+  if (values.length === 0) return null;
+  const sorted = [...values].sort((a, b) => a - b);
+  const mid = sorted.length >> 1;
+  return sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+}
+
+/** How many times the market median Phoenix pays (Phoenix APR ÷ median APR); null unless the median pays shorts. */
+export function fundingRatio(apr: number, medianApr: number): number | null {
+  return medianApr > 0 ? apr / medianApr : null;
+}
+
+/** Days of funding an entry basis is worth: |basis| ÷ (hourly rate × 24); null while funding doesn't pay. */
+export function basisFundingDays(basis: number, hourlyRate: number): number | null {
+  return hourlyRate > 0 ? Math.abs(basis) / (hourlyRate * HOURS_PER_DAY) : null;
+}
+
+/** `part` as a share of `whole` (0.01 = 1%); null without a positive whole. */
+export function shareOf(part: number, whole: number): number | null {
+  return whole > 0 ? part / whole : null;
+}
+
+/**
+ * Days (24-hour blocks, oldest first; the last may be shorter when a few hours
+ * are missing) whose funding summed above zero: "funding paid 6 of 7 days".
+ */
+export function paidDays(hourlyRates: readonly number[]): { paid: number; days: number } {
+  const days = Math.ceil(hourlyRates.length / HOURS_PER_DAY);
+  let paid = 0;
+  for (let d = 0; d < days; d++) {
+    const sum = hourlyRates.slice(d * HOURS_PER_DAY, (d + 1) * HOURS_PER_DAY).reduce((s, r) => s + r, 0);
+    if (sum > 0) paid++;
+  }
+  return { paid, days };
+}
+
 /** Share of values above zero (0…1); null for an empty list. */
 export function positiveShare(values: readonly number[]): number | null {
   if (values.length === 0) return null;

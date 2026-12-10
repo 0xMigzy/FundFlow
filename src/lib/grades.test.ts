@@ -25,6 +25,12 @@ const good: GradeInput = {
 const failedChecks = (input: GradeInput) => gradeMarket(input).failed.map((f) => f.check);
 
 describe("gradeMarket", () => {
+  it("counts failed CoinGecko checks like the others", () => {
+    const thin = { check: "exitLiquidity" as const, reason: "Thin exit liquidity." };
+    expect(gradeMarket({ ...good, coingeckoFailed: [thin] })).toEqual({ grade: "B", failed: [thin] });
+    expect(gradeMarket({ ...good, coingeckoFailed: [thin, { check: "peg", reason: "Peg gap." }] }).grade).toBe("C");
+  });
+
   it("gives A (Low risk) when all four checks pass", () => {
     expect(gradeMarket(good)).toEqual({ grade: "A", failed: [] });
   });

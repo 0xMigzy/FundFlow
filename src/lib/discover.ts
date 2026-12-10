@@ -34,7 +34,7 @@ const COIN_CATEGORIES = [
   { name: "Layer 2", id: "layer-2" },
 ];
 
-export type SpotPickGrade = { grade: Grade | null; status: "graded" | "building"; failed: FailedCheck[] };
+export type SpotPickGrade = { grade: Grade | null; status: "graded" | "building"; failed: FailedCheck[]; summary: string };
 
 export type DiscoverData = {
   fetchedAt: number;
@@ -88,7 +88,7 @@ export async function getDiscoverData(): Promise<DiscoverData> {
     markets,
     venues: summarizeVenues(markets, logos),
     spotPerp,
-    spotPerpGrade: row && spotPerp ? { grade: row.grade, status: row.status, failed: row.failed } : null,
+    spotPerpGrade: row && spotPerp ? { grade: row.grade, status: row.status, failed: row.failed, summary: row.summary } : null,
     spotRowsEmpty: spot.rows.length === 0,
     perpPerp: pairs ? topPair(bestPairs(pairs.universe, Object.fromEntries(pairs.venues.map((v) => [v.id, v])), () => true)) : null,
     tradfi: topSpotRow(spot.rows, "rwa"),

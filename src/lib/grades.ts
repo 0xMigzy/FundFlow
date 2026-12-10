@@ -26,7 +26,8 @@ export const LIQUIDITY_MAX_SPREAD_PERCENT = 0.1;
 export const BREAK_EVEN_MAX_DAYS = 5;
 
 export type Grade = "A" | "B" | "C";
-export type GradeCheck = "steady" | "liquidity" | "breakEven" | "flags";
+/** The four market checks, then the CoinGecko checks (src/lib/hedge-checks.ts) on Spot + perp hedges. */
+export type GradeCheck = "steady" | "liquidity" | "breakEven" | "flags" | "lasting" | "exitLiquidity" | "basis" | "peg";
 export type FailedCheck = { check: GradeCheck; reason: string };
 
 export const GRADE_LABEL: Record<Grade, string> = { A: "Low risk", B: "Medium risk", C: "Higher risk" };
@@ -41,6 +42,8 @@ export type GradeInput = {
   breakEvenDays: number | null;
   /** True or false for stocks and ETFs; null where market hours don't apply. */
   marketClosed: boolean | null;
+  /** Failed CoinGecko checks, counted like the others. */
+  coingeckoFailed?: readonly FailedCheck[];
 };
 
 /** Grade is null while history is still building; failed lists every check that failed so far. */
@@ -99,6 +102,7 @@ export function gradeMarket(input: GradeInput): GradeResult {
     liquidity(input),
     breakEven(input.breakEvenDays),
     flags(input),
+    ...(input.coingeckoFailed ?? []),
   ].filter((f): f is FailedCheck => f !== null);
   if (!input.history) return { grade: null, failed };
   return { grade: failed.length === 0 ? "A" : failed.length === 1 ? "B" : "C", failed };
