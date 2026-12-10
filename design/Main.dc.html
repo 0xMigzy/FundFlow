@@ -199,7 +199,7 @@ body{margin:0}
 <figcaption style="display: flex; justify-content: space-between; align-items: baseline; gap: 8px; margin-bottom: 10px; font-size: 12px"><span style="font-weight: 600; color: var(--foreground)">JUP funding APR</span><span style="color: var(--muted-foreground)">Illustrative</span></figcaption>
 <div style="display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 8px 10px; font-size: 13px">
 <span style="display: flex; align-items: center; gap: 6px; font-weight: 600"><img src="/_blob/cf2662280ef19dc6dbd82cdbfd8c17b2" alt="" width="16" height="16" style="width: 16px; height: 16px; border-radius: 50%">Phoenix</span><span aria-hidden="true" style="height: 6px; border-radius: 999px; background: var(--card)"><span style="display: block; height: 100%; width: 100%; border-radius: inherit; background: var(--positive)"></span></span><span style="font-family: 'JetBrains Mono', monospace; font-weight: 600; color: var(--positive)">52.6%</span>
-<span style="display: flex; align-items: center; gap: 6px"><img src="/_blob/29e68d365cbeee18ac25999c01e7669a" alt="" width="16" height="16" style="width: 16px; height: 16px; border-radius: 50%">Pacifica</span><span aria-hidden="true" style="height: 6px; border-radius: 999px; background: var(--card)"><span style="display: block; height: 100%; width: 72%; border-radius: inherit; background: var(--input)"></span></span><span style="font-family: 'JetBrains Mono', monospace">38.1%</span>
+<span style="display: flex; align-items: center; gap: 6px"><img src="/_blob/681a63add152d06e5670bd4467556767" alt="" width="16" height="16" style="width: 16px; height: 16px; border-radius: 50%">BULK</span><span aria-hidden="true" style="height: 6px; border-radius: 999px; background: var(--card)"><span style="display: block; height: 100%; width: 72%; border-radius: inherit; background: var(--input)"></span></span><span style="font-family: 'JetBrains Mono', monospace">38.1%</span>
 </div>
 </figure>
 </div>
@@ -707,15 +707,15 @@ class Component extends DCLogic {
     const g = (x) => ({ gbg: 'var(--grade-' + x + '-bg)', gfg: 'var(--grade-' + x + ')' });
     const all = [
       { grade: 'A', ...g('a'), type: 'crypto', asset: 'JUP', flag: '', spot: '$0.842', venue: 'Phoenix', vi: 'P', ticker: 'JUP-PERP', now: '+52.6%', d1: '+55.0%', d7: '+48.3%', exp: '+52.5%', cost: '43.0 bps', napr: '+30.1%', n: 30.1, be: '3.0d', max: '$18k', oneClick: false, soon: true },
-      { grade: 'A', ...g('a'), type: 'crypto', asset: 'PUMP', flag: '', spot: '$0.0041', venue: 'Pacifica', vi: 'P', ticker: 'PUMP', now: '+58.1%', d1: '+54.0%', d7: '+49.2%', exp: '+53.3%', cost: '55.0 bps', napr: '+24.6%', n: 24.6, be: '3.6d', max: '$9k', oneClick: false, soon: true },
+      { grade: 'A', ...g('a'), type: 'crypto', asset: 'PUMP', flag: '', spot: '$0.0041', venue: 'BULK', vi: 'B', ticker: 'PUMP', now: '+58.1%', d1: '+54.0%', d7: '+49.2%', exp: '+53.3%', cost: '55.0 bps', napr: '+24.6%', n: 24.6, be: '3.6d', max: '$9k', oneClick: false, soon: true },
       { grade: 'B', ...g('b'), type: 'crypto', asset: 'WIF', flag: '', spot: '$1.27', venue: 'BULK', vi: 'B', ticker: 'WIF/USD', now: '+31.2%', d1: '+36.0%', d7: '+40.1%', exp: '+38.7%', cost: '38.0 bps', napr: '+18.9%', n: 18.9, be: '4.1d', max: '$12k', oneClick: false, soon: true },
-      { grade: 'B', ...g('b'), type: 'stocks', asset: 'TSLAx', flag: 'US market closed', spot: '$402.10', venue: 'Pacifica', vi: 'P', ticker: 'TSLA', now: '+22.0%', d1: '+27.4%', d7: '+30.5%', exp: '+28.7%', cost: '30.0 bps', napr: '+13.1%', n: 13.1, be: '4.4d', max: '$6k', oneClick: false, soon: true },
+      { grade: 'B', ...g('b'), type: 'stocks', asset: 'TSLAx', flag: 'US market closed', spot: '$402.10', venue: 'BULK', vi: 'B', ticker: 'TSLA', now: '+22.0%', d1: '+27.4%', d7: '+30.5%', exp: '+28.7%', cost: '30.0 bps', napr: '+13.1%', n: 13.1, be: '4.4d', max: '$6k', oneClick: false, soon: true },
       { grade: 'A', ...g('a'), type: 'crypto', asset: 'SOL', flag: '', spot: '$168.40', venue: 'Phoenix', vi: 'P', ticker: 'SOL-PERP', now: '+17.5%', d1: '+18.3%', d7: '+18.6%', exp: '+18.1%', cost: '12.0 bps', napr: '+11.8%', n: 11.8, be: '2.4d', max: '$250k', oneClick: false, soon: true },
       { grade: 'C', ...g('c'), type: 'crypto', asset: 'BONK', flag: 'Thin book', spot: '$0.000021', venue: 'BULK', vi: 'B', ticker: 'BONK-USD', now: '+26.4%', d1: '+39.5%', d7: '+45.0%', exp: '+42.0%', cost: '61.0 bps', napr: '+10.2%', n: 10.2, be: '5.9d', max: '$3k', oneClick: false, soon: true }
     ];
     const desc = this.state.sortDesc;
     const COIN = { JUP: '/_blob/a48eb678c569953a9b688137e55aa5f3', SOL: '/_blob/fd97370144eda4e6d36f80212002d92e', HYPE: '/_blob/5105925cc301003cf8e3d09935130ee4', PUMP: '/_blob/94ea856da427b2326a91a54341e72ab4', BONK: '/_blob/06ec767a9d0435d839e1ad2c46924638', WIF: '/_blob/2c41a6c7028cca5ff85be31227075e73', NVDA: '/_blob/8f8917b627a9ae064a2196ee5e437214', TSLAx: '/_blob/cc51258f8484f7584fb1c3eb9d15982f' };
-    const LOGO = { Phoenix: '/_blob/cf2662280ef19dc6dbd82cdbfd8c17b2', Pacifica: '/_blob/29e68d365cbeee18ac25999c01e7669a', BULK: '/_blob/681a63add152d06e5670bd4467556767', Jupiter: '/_blob/a48eb678c569953a9b688137e55aa5f3', Hyperliquid: '/_blob/3194ac89faf175f367499bf37453c708', Binance: '/_blob/9e72e6539635af620cbda7fb77491b05', Bybit: '/_blob/206d7e0715100d0e51a5070b52972940', OKX: '/_blob/baa763c4436e61028870b1331d3370ed' };
+    const LOGO = { Phoenix: '/_blob/cf2662280ef19dc6dbd82cdbfd8c17b2', BULK: '/_blob/681a63add152d06e5670bd4467556767', Jupiter: '/_blob/a48eb678c569953a9b688137e55aa5f3', Hyperliquid: '/_blob/3194ac89faf175f367499bf37453c708', Binance: '/_blob/9e72e6539635af620cbda7fb77491b05', Bybit: '/_blob/206d7e0715100d0e51a5070b52972940', OKX: '/_blob/baa763c4436e61028870b1331d3370ed' };
     const usd = (v) => '$' + v.toFixed(2);
     const RISK = { A: 'Low risk', B: 'Medium risk', C: 'Higher risk' };
     const watch = this.state.watch, wlOnly = this.state.wlOnly;
@@ -730,11 +730,11 @@ class Component extends DCLogic {
       .filter((h) => !wlOnly || watch.includes(h.asset))
       .sort((a, b) => (desc ? b.n - a.n : a.n - b.n));
     const gaps = [
-      { asset: 'PUMP', short: 'Pacifica', sr: '+43.8%', long: 'Hyperliquid', lr: '+9.2%', gap: '+34.6%', next: '23m', pg: '0.06%' },
-      { asset: 'JUP', short: 'Pacifica', sr: '+38.0%', long: 'Binance', lr: '+6.1%', gap: '+31.9%', next: '23m', pg: '0.04%' },
+      { asset: 'PUMP', short: 'BULK', sr: '+43.8%', long: 'Hyperliquid', lr: '+9.2%', gap: '+34.6%', next: '23m', pg: '0.06%' },
+      { asset: 'JUP', short: 'BULK', sr: '+38.0%', long: 'Binance', lr: '+6.1%', gap: '+31.9%', next: '23m', pg: '0.04%' },
       { asset: 'WIF', short: 'BULK', sr: '+31.2%', long: 'Bybit', lr: '+4.0%', gap: '+27.2%', next: '23m', pg: '0.09%' },
       { asset: 'HYPE', short: 'Phoenix', sr: '+29.0%', long: 'OKX', lr: '+5.5%', gap: '+23.5%', next: '23m', pg: '0.05%' },
-      { asset: 'NVDA', short: 'Pacifica', sr: '+24.1%', long: 'trade.xyz', lr: '+2.0%', gap: '+22.1%', next: '23m', pg: '0.11%' }
+      { asset: 'NVDA', short: 'BULK', sr: '+24.1%', long: 'trade.xyz', lr: '+2.0%', gap: '+22.1%', next: '23m', pg: '0.11%' }
     ];
     const stats = [
       { label: 'Cash in wallet', value: '$212.40', color: 'var(--foreground)' },
@@ -764,7 +764,7 @@ class Component extends DCLogic {
     ];
     const alerts = [
       { time: '2 min ago', tag: 'Hedge', tagBg: 'var(--positive-bg)', tagFg: 'var(--positive)', title: 'JUP on Phoenix', body: 'Net APR 30.1% · $1,000/leg · break-even 3.0 days · grade A', cta: 'Open in FundFlow' },
-      { time: '18 min ago', tag: 'Perp + perp', tagBg: 'var(--muted)', tagFg: 'var(--foreground)', title: 'PUMP', body: 'Short Pacifica +43.8% / Long Hyperliquid +9.2% · spread 34.6% APR · $10k/leg', cta: 'Short on Pacifica' },
+      { time: '18 min ago', tag: 'Perp + perp', tagBg: 'var(--muted)', tagFg: 'var(--foreground)', title: 'PUMP', body: 'Short BULK +43.8% / Long Hyperliquid +9.2% · spread 34.6% APR · $10k/leg', cta: 'Short on BULK' },
       { time: '1 hour ago', tag: 'Margin watch', tagBg: 'var(--warning-bg)', tagFg: 'var(--warning)', title: 'JUP hedge', body: 'JUP +15% · 27% from liquidation · rebalance moves $150', cta: 'Rebalance in FundFlow' }
     ];
     const gapsL = gaps.map((x) => { const b = bump[x.asset] || 0; return b ? { ...x, gap: pct(parseFloat(x.gap) + b) } : x; }).filter((x) => !venOff.includes(x.short) && !venOff.includes(x.long)).filter((x) => !wlOnly || watch.includes(x.asset)).map((x) => ({ ...x, ...starOf(x.asset), coin: COIN[x.asset], perDay: usd(10000 * parseFloat(x.gap) / 100 / 365), slogo: LOGO[x.short], shas: !!LOGO[x.short], snone: !LOGO[x.short], si: x.short[0].toUpperCase(), llogo: LOGO[x.long], lhas: !!LOGO[x.long], lnone: !LOGO[x.long], li: x.long[0].toUpperCase() }));
@@ -775,25 +775,25 @@ class Component extends DCLogic {
     const countPct = (sv) => { const v = parseFloat(sv); return (v >= 0 ? '+' : '') + (v * ct).toFixed(1) + '%'; };
     const picks = [
       { label: 'Top Spot + perp', tag: 'Low risk', tagBg: 'var(--positive-bg)', tagFg: 'var(--positive)', coin: COIN.JUP, title: 'JUP · Phoenix', big: countPct('+30.1%'), bigSub: 'net APR · ≈ $1.44 a day on $1,000', line: 'Buy JUP on Jupiter, bet against it on Phoenix. Fees are paid back in 3 days.', btn: 'Open in Spot + perp', go: go('hedges') },
-      { label: 'Top Perp + perp', tag: 'Advanced', tagBg: 'var(--muted)', tagFg: 'var(--foreground)', coin: COIN.PUMP, title: 'PUMP · Pacifica vs Hyperliquid', big: countPct('+34.6%'), bigSub: 'spread APR · ≈ $9.48 a day on $10,000 each side', line: 'You place both trades yourself on two exchanges.', btn: 'Open in Perp + perp', go: go('gaps') },
-      { label: 'Top TradFi', tag: 'Market closed', tagBg: 'var(--warning-bg)', tagFg: 'var(--warning)', coin: COIN.TSLAx, title: 'TSLAx · Pacifica', big: countPct('+13.1%'), bigSub: 'net APR · ≈ $0.79 a day on $1,000', line: 'Tokenised Tesla shares. The US market is closed, so prices can jump at the open.', btn: 'Open in Spot + perp', go: go('hedges') }
+      { label: 'Top Perp + perp', tag: 'Advanced', tagBg: 'var(--muted)', tagFg: 'var(--foreground)', coin: COIN.PUMP, title: 'PUMP · BULK vs Hyperliquid', big: countPct('+34.6%'), bigSub: 'spread APR · ≈ $9.48 a day on $10,000 each side', line: 'You place both trades yourself on two exchanges.', btn: 'Open in Perp + perp', go: go('gaps') },
+      { label: 'Top TradFi', tag: 'Market closed', tagBg: 'var(--warning-bg)', tagFg: 'var(--warning)', coin: COIN.TSLAx, title: 'TSLAx · BULK', big: countPct('+13.1%'), bigSub: 'net APR · ≈ $0.79 a day on $1,000', line: 'Tokenised Tesla shares. The US market is closed, so prices can jump at the open.', btn: 'Open in Spot + perp', go: go('hedges') }
     ];
     const C2 = { SUI: '/_blob/31ec8638ca4441aea154ef0f05b264be', TAO: '/_blob/e9899cfff736e2ab51619507861628c4', PAXG: '/_blob/07951998c9d3ce7d86f682bffe5a38ff', AAVE: '/_blob/07db562b8a55d30aceea5a983598ad87', ARB: '/_blob/09e02c7d14d14b46db3b4190fcab4574', STRK: '/_blob/7336798d4c0eecbf9bb24bd95ea61cf6', VIRTUAL: '/_blob/dd45a3779c1e14b01a52d034a6c50041', PENDLE: '/_blob/2f120f69854e0acb15fa89dc3dd37a0d', OP: '/_blob/990fbc49ce8d6f07009a02fc51508034', SAND: '/_blob/d10e6ec39356dbdf08f1fba46317fdc6', IMX: '/_blob/10e07d69dce9c3de42c7afe47a92cfbc', GALA: '/_blob/707af249d272fc4a32ce5b80baea5dfe', RENDER: '/_blob/e6a68e5488b59f2f3b0cd3e451f9a574' };
     const coinLogo = (a) => COIN[a] || C2[a];
     const catData = [
-      ['Meme', 41.2, [['PUMP', 'Pacifica', 53.3], ['BONK', 'BULK', 42.0], ['WIF', 'BULK', 38.7]]],
-      ['DeFi', 27.4, [['JUP', 'Phoenix', 52.5], ['PENDLE', 'Pacifica', 24.6], ['AAVE', 'Phoenix', 16.2]]],
-      ['AI', 25.8, [['VIRTUAL', 'Pacifica', 44.1], ['RENDER', 'Phoenix', 21.3], ['TAO', 'Pacifica', 16.9]]],
-      ['Layer 1', 16.9, [['HYPE', 'Phoenix', 29.0], ['SUI', 'Pacifica', 21.4], ['SOL', 'Phoenix', 18.1]]],
-      ['Gaming', 15.3, [['IMX', 'Pacifica', 22.6], ['GALA', 'Pacifica', 17.4], ['SAND', 'Pacifica', 11.8]]],
-      ['Layer 2', 12.7, [['ARB', 'Pacifica', 15.8], ['OP', 'Pacifica', 13.2], ['STRK', 'Pacifica', 10.9]]],
-      ['TradFi', 11.6, [['TSLAx', 'Pacifica', 28.7], ['NVDA', 'Pacifica', 24.1], ['Gold', 'Pacifica', 9.4]]]
+      ['Meme', 41.2, [['PUMP', 'BULK', 53.3], ['BONK', 'BULK', 42.0], ['WIF', 'BULK', 38.7]]],
+      ['DeFi', 27.4, [['JUP', 'Phoenix', 52.5], ['PENDLE', 'BULK', 24.6], ['AAVE', 'Phoenix', 16.2]]],
+      ['AI', 25.8, [['VIRTUAL', 'BULK', 44.1], ['RENDER', 'Phoenix', 21.3], ['TAO', 'BULK', 16.9]]],
+      ['Layer 1', 16.9, [['HYPE', 'Phoenix', 29.0], ['SUI', 'BULK', 21.4], ['SOL', 'Phoenix', 18.1]]],
+      ['Gaming', 15.3, [['IMX', 'BULK', 22.6], ['GALA', 'BULK', 17.4], ['SAND', 'BULK', 11.8]]],
+      ['Layer 2', 12.7, [['ARB', 'BULK', 15.8], ['OP', 'BULK', 13.2], ['STRK', 'BULK', 10.9]]],
+      ['TradFi', 11.6, [['TSLAx', 'BULK', 28.7], ['NVDA', 'BULK', 24.1], ['Gold', 'BULK', 9.4]]]
     ];
     const catTab = this.state.catTab;
     const cats = catData.map(([name]) => { const on = name === catTab; return { name, on, tabId: 'ff-cat-' + name.replace(/\s/g, ''), pick: () => this.setState({ catTab: name }), bg: 'transparent', ring: 'none', fg: on ? 'var(--foreground)' : 'var(--muted-foreground)' }; });
     const curCat = catData.find(([n]) => n === catTab) || catData[0];
     const catCoins = curCat[2].map(([asset, venue, r], k) => ({ asset, venue, rate: '+' + r.toFixed(1) + '%', coin: asset === 'Gold' ? C2.PAXG : coinLogo(asset), border: k ? '1px solid var(--border)' : '0' }));
-    const solVenues = ['Phoenix', 'Pacifica', 'BULK'].map((name) => ({ name, logo: LOGO[name] }));
+    const solVenues = ['Phoenix', 'BULK'].map((name) => ({ name, logo: LOGO[name] }));
     const moves = [
       { asset: 'PUMP', coin: COIN.PUMP, short: 'Up 36 points', color: 'var(--positive)', text: 'Shorts are now paid 58% a year, up from 22% yesterday' },
       { asset: 'BONK', coin: COIN.BONK, short: 'Flipped', color: 'var(--warning)', text: 'On Lighter, shorts now pay longs' },
@@ -802,7 +802,7 @@ class Component extends DCLogic {
     const phx = this.state.phoenixOn;
     const LOGO2 = { Bitget: '/_blob/a9617e1c45d60544a42955e7127cb9b7', Lighter: '/_blob/cdf7d079470d622588d57e075615a9d6', QFEX: '/_blob/db2647477b7f606557b14b08ea36488b', Variational: '/_blob/63a215251bf012beda87eb3c661134ea', 'Ondo Perps': '/_blob/ad99ca4895565870cdfadec4c7d36479' };
     const connected = this.state.connected;
-    const SOL_V = ['Phoenix', 'Pacifica', 'BULK'], OTHER_V = ['Hyperliquid', 'trade.xyz', 'Binance', 'OKX', 'Bybit', 'Bitget', 'Lighter', 'QFEX', 'Variational', 'Ondo Perps'];
+    const SOL_V = ['Phoenix', 'BULK'], OTHER_V = ['Hyperliquid', 'trade.xyz', 'Binance', 'OKX', 'Bybit', 'Bitget', 'Lighter', 'QFEX', 'Variational', 'Ondo Perps'];
     const venChips = (names) => names.map((name) => { const on = !venOff.includes(name); const logo = LOGO[name] || LOGO2[name]; return { name, on, logo, has: !!logo, none: !logo, initial: name[0].toUpperCase(), op: on ? '1' : '.45', bg: on ? 'var(--muted)' : 'var(--card)', fg: on ? 'var(--foreground)' : 'var(--muted-foreground)', bd: on ? 'var(--muted)' : 'var(--input)', toggle: () => this.setState({ venOff: on ? venOff.concat(name) : venOff.filter((n) => n !== name) }) }; });
     return {
       themeClass: dark ? 'dark' : '',
@@ -821,7 +821,7 @@ class Component extends DCLogic {
         { name: 'CoinGecko API', endpoint: '/derivatives/exchanges', use: 'Venue names, logos and which venues are live', refresh: 'Daily' },
         { name: 'CoinGecko API', endpoint: '/coins/markets', use: 'Coin prices, logos and categories (Meme, DeFi, AI…)', refresh: 'Every 5 minutes' },
         { name: 'Jupiter', endpoint: 'Swap quote API', use: 'Best route and price for buying the spot side', refresh: 'When you open a hedge' },
-        { name: 'Venue APIs', endpoint: 'Phoenix · Pacifica · BULK', use: 'Your margin, positions and funding payments, once connected', refresh: 'Every minute' },
+        { name: 'Venue APIs', endpoint: 'Phoenix · BULK', use: 'Your margin, positions and funding payments, once connected', refresh: 'Every minute' },
         { name: 'Solana RPC', endpoint: 'getBalance · transactions', use: 'Your wallet balance and the transactions in History', refresh: 'On demand' }
       ],
       formulas: [
@@ -847,11 +847,11 @@ class Component extends DCLogic {
       phxDot: phx ? 'var(--primary-foreground)' : 'var(--muted-foreground)',
       phxKnob: phx ? '21px' : '3px',
       phxStatus: phx ? 'On · ready · margin $500 · free $212' : 'Off · FundFlow will not place orders on Phoenix',
-      connectRows: ['Phoenix', 'Pacifica', 'BULK'].map((name, k) => { const on = connected.includes(name); return { name, id: 'ff-ven-' + name, logo: LOGO[name], has: true, none: false, initial: name[0], note: on ? (name === 'Phoenix' ? 'Connected · 1 open hedge · margin $500' : 'Connected') : 'Not connected', on, border: k ? '1px solid var(--border)' : '0', track: on ? 'var(--primary)' : 'var(--input)', knob: on ? '17px' : '1px', toggle: () => this.setState({ connected: on ? connected.filter((n) => n !== name) : connected.concat(name) }) }; }),
+      connectRows: ['Phoenix', 'BULK'].map((name, k) => { const on = connected.includes(name); return { name, id: 'ff-ven-' + name, logo: LOGO[name], has: true, none: false, initial: name[0], note: on ? (name === 'Phoenix' ? 'Connected · 1 open hedge · margin $500' : 'Connected') : 'Not connected', on, border: k ? '1px solid var(--border)' : '0', track: on ? 'var(--primary)' : 'var(--input)', knob: on ? '17px' : '1px', toggle: () => this.setState({ connected: on ? connected.filter((n) => n !== name) : connected.concat(name) }) }; }),
       venChipsSol: venChips(SOL_V), venChipsOther: venChips(OTHER_V), venAllOn: () => this.setState({ venOff: [] }),
       venSpotOpen: this.state.venOpen === 'spot', venGapsOpen: this.state.venOpen === 'gaps',
       venSpotToggle: () => this.setState({ venOpen: this.state.venOpen === 'spot' ? null : 'spot' }), venGapsToggle: () => this.setState({ venOpen: this.state.venOpen === 'gaps' ? null : 'gaps' }),
-      venSpotCount: SOL_V.filter((n) => !venOff.includes(n)).length + ' of 4', venGapsCount: SOL_V.concat(OTHER_V).filter((n) => !venOff.includes(n)).length + ' of 14',
+      venSpotCount: SOL_V.filter((n) => !venOff.includes(n)).length + ' of 3', venGapsCount: SOL_V.concat(OTHER_V).filter((n) => !venOff.includes(n)).length + ' of 13',
     };
   }
 }
