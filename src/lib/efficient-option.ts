@@ -7,12 +7,10 @@ import { MAX_EXIT_LIQUIDITY_SHARE, MIN_EXIT_LIQUIDITY_USD } from "@/lib/hedge-ch
 import {
   bpsOfUsd,
   efficientCapitalUsd,
-  fundingOverDaysUsd,
   haircutTopUpUsd,
   pegGap,
-  returnOnCapital,
+  hedgeReturn,
   shareOf,
-  stakingOverDaysUsd,
   stakingYield,
   standardCapitalUsd,
 } from "@/lib/math";
@@ -187,23 +185,15 @@ export function compareHedges(input: {
   holdDays: number;
   option: Pick<EfficientOption, "discountBps" | "stakingYield">;
 }): { standard: HedgeSide; efficient: HedgeSide } {
-  const { amountUsd, holdDays } = input;
-  const fundingUsd = fundingOverDaysUsd(amountUsd, input.hourlyRate, holdDays);
-  const tradingFeesUsd = bpsOfUsd(amountUsd, input.feesBps);
-  const side = (capitalUsd: number, stakingUsd: number, feesUsd: number): HedgeSide => ({
-    capitalUsd,
-    fundingUsd,
-    stakingUsd,
-    feesUsd,
-    returnOnCapital: returnOnCapital({ fundingUsd, stakingUsd, feesUsd, capitalUsd, holdDays }),
-  });
+  const { amountUsd, holdDays, hourlyRate } = input;
+  const feesUsd = bpsOfUsd(amountUsd, input.feesBps);
+  const side = (capitalUsd: number, stakingYield: number | null): HedgeSide => {
+    const r = hedgeReturn({ amountUsd, hourlyRate, stakingYield, feesUsd, capitalUsd, holdDays });
+    return { capitalUsd, fundingUsd: r.fundingUsd, stakingUsd: r.stakingUsd, feesUsd, returnOnCapital: r.returnOnCapital };
+  };
   return {
-    standard: side(standardCapitalUsd(amountUsd), 0, tradingFeesUsd),
-    efficient: side(
-      efficientCapitalUsd(amountUsd, input.option.discountBps),
-      input.option.stakingYield === null ? 0 : stakingOverDaysUsd(amountUsd, input.option.stakingYield, holdDays),
-      tradingFeesUsd
-    ),
+    standard: side(standardCapitalUsd(amountUsd), null),
+    efficient: side(efficientCapitalUsd(amountUsd, input.option.discountBps), input.option.stakingYield),
   };
 }
 

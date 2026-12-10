@@ -24,17 +24,14 @@ import {
   fundingAprFromHourlyRate,
   fundingFlipped,
   netApr,
-  netAprWithStaking,
-  returnOnCapital,
+  hedgeReturn,
   standardCapitalUsd,
-  fundingOverDaysUsd,
   paidDays,
   pairFeesBps,
   priceDifference,
   spotPerpFeesBps,
   spreadApr,
   spreadPerDayUsd,
-  stakingOverDaysUsd,
 } from "@/lib/math";
 import { SPOT_QUOTE_MAX_AGE_SECONDS, type SpotQuote } from "@/lib/spot-quotes";
 import {
@@ -146,6 +143,14 @@ function hedgeRow(
   const feesBps = spotPerpFeesBps({ ...perp, spotCostBps: row.spotCostBps });
   const feesUsd = bpsOfUsd(SPOT_PERP_SIZE_USD, feesBps);
   const staking = row.figures.stakingYield ?? 0;
+  const projected = hedgeReturn({
+    amountUsd: SPOT_PERP_SIZE_USD,
+    hourlyRate: m.hourlyRate,
+    stakingYield: row.figures.stakingYield,
+    feesUsd,
+    capitalUsd: row.capitalUsd,
+    holdDays: HOLD_DAYS,
+  });
   const days = breakEvenDays(feesUsd, dailyEarnedUsd(SPOT_PERP_SIZE_USD, m.hourlyRate, staking));
   const history = ctx.weeks[marketKey] ?? null;
   const graded = gradeMarket({
@@ -171,14 +176,8 @@ function hedgeRow(
     feesBps,
     perpFeesBps: spotPerpFeesBps({ ...perp, spotCostBps: 0 }),
     breakEvenDays: days,
-    netApr: netAprWithStaking({ amountUsd: SPOT_PERP_SIZE_USD, hourlyRate: m.hourlyRate, stakingYield: staking, feesUsd, holdDays: HOLD_DAYS }),
-    returnOnCapital: returnOnCapital({
-      fundingUsd: fundingOverDaysUsd(SPOT_PERP_SIZE_USD, m.hourlyRate, HOLD_DAYS),
-      stakingUsd: stakingOverDaysUsd(SPOT_PERP_SIZE_USD, staking, HOLD_DAYS),
-      feesUsd,
-      capitalUsd: row.capitalUsd,
-      holdDays: HOLD_DAYS,
-    }),
+    netApr: projected.netApr,
+    returnOnCapital: projected.returnOnCapital,
     checks: row.checks,
     checkInputs: row.checkInputs,
     status: graded.grade === null ? "building" : "graded",
@@ -475,13 +474,14 @@ function toRow(universe: PairUniverse, venues: Record<string, PairVenue>, c: Pai
     long: leg(l, lv),
     spreadApr: spread,
     netApr: netApr({ amountUsd: PERP_PERP_SIZE_USD, hourlyRate: spreadHourly, feesUsd, holdDays: HOLD_DAYS }),
-    returnOnCapital: returnOnCapital({
-      fundingUsd: fundingOverDaysUsd(PERP_PERP_SIZE_USD, spreadHourly, HOLD_DAYS),
-      stakingUsd: 0,
+    returnOnCapital: hedgeReturn({
+      amountUsd: PERP_PERP_SIZE_USD,
+      hourlyRate: spreadHourly,
+      stakingYield: null,
       feesUsd,
       capitalUsd: 2 * PERP_PERP_SIZE_USD,
       holdDays: HOLD_DAYS,
-    }),
+    }).returnOnCapital,
     feesBps,
     sizeUsd: PERP_PERP_SIZE_USD,
     dailyUsd: daily,

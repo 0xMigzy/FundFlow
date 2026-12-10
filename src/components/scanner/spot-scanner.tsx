@@ -27,7 +27,7 @@ import { Segmented } from "@/components/scanner/segmented";
 import { useWatchlist } from "@/components/scanner/use-watchlist";
 import { hedgeChecks } from "@/lib/hedge-checks";
 import { HEDGE_KIND_LABEL } from "@/lib/hedge-row";
-import { bpsOfUsd, formatInteger, formatPercent, formatUsd, netAprParts } from "@/lib/math";
+import { bpsOfUsd, formatInteger, formatPercent, formatUsd, hedgeReturn } from "@/lib/math";
 import { filterRows, type MarketType, type SpotRow } from "@/lib/scanner-model";
 import { HOLD_DAYS, SPOT_PERP_SIZE_USD } from "@/lib/venues";
 
@@ -54,16 +54,17 @@ function NetAprLine({ row }: { row: SpotRow }) {
   const parts =
     row.stakingYield === null
       ? null
-      : netAprParts({
+      : hedgeReturn({
           amountUsd: SPOT_PERP_SIZE_USD,
           hourlyRate: row.hourlyRate,
           stakingYield: row.stakingYield,
           feesUsd: bpsOfUsd(SPOT_PERP_SIZE_USD, row.feesBps),
+          capitalUsd: (row.capitalPer1000Usd * SPOT_PERP_SIZE_USD) / 1_000,
           holdDays: HOLD_DAYS,
         });
   return (
     <span className="block text-xs text-muted-foreground">
-      {NET_APR_LABEL} <span className="font-mono">{formatPercent(parts?.total ?? row.netApr, { signed: true })}</span>
+      {NET_APR_LABEL} <span className="font-mono">{formatPercent(parts?.netApr ?? row.netApr, { signed: true })}</span>
       {parts && (
         <span className="block whitespace-nowrap">
           funding <span className="font-mono">{formatPercent(parts.funding)}</span> + staking{" "}

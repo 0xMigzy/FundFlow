@@ -12,8 +12,7 @@ import {
   fundingOverDaysUsd,
   hourlyRateFromPercent,
   mean,
-  netApr,
-  returnOnCapital,
+  hedgeReturn,
   standardCapitalUsd,
   netExposureUsd,
   shareOfMax,
@@ -138,6 +137,8 @@ export type SpotPerpPick = {
   returnOnCapital: number | null;
 };
 
+const pickReturn = (r: ReturnType<typeof hedgeReturn>) => ({ netApr: r.netApr, returnOnCapital: r.returnOnCapital });
+
 /** A spot + perp hedge on $1,000 given its total costs in bps (see scanner-model's feesBps). */
 export function toSpotPerpPick(market: Market, feesBps: number): SpotPerpPick {
   const amountUsd = SPOT_PERP_SIZE_USD;
@@ -149,14 +150,7 @@ export function toSpotPerpPick(market: Market, feesBps: number): SpotPerpPick {
     dailyUsd,
     feesUsd,
     breakEvenDays: breakEvenDays(feesUsd, dailyUsd),
-    netApr: netApr({ amountUsd, hourlyRate: market.hourlyRate, feesUsd, holdDays: HOLD_DAYS }),
-    returnOnCapital: returnOnCapital({
-      fundingUsd: fundingOverDaysUsd(amountUsd, market.hourlyRate, HOLD_DAYS),
-      stakingUsd: 0,
-      feesUsd,
-      capitalUsd: standardCapitalUsd(amountUsd),
-      holdDays: HOLD_DAYS,
-    }),
+    ...pickReturn(hedgeReturn({ amountUsd, hourlyRate: market.hourlyRate, stakingYield: null, feesUsd, capitalUsd: standardCapitalUsd(amountUsd), holdDays: HOLD_DAYS })),
   };
 }
 

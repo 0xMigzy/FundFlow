@@ -658,14 +658,15 @@ export function heldHedgeReturnOnCapital(input: {
   discountBps: number | null;
   holdDays: number;
 }): number | null {
-  const { holdingUsd, holdDays } = input;
-  return returnOnCapital({
-    fundingUsd: fundingOverDaysUsd(holdingUsd, input.hourlyRate, holdDays),
-    stakingUsd: input.stakingYield === null ? 0 : stakingOverDaysUsd(holdingUsd, input.stakingYield, holdDays),
+  const { holdingUsd } = input;
+  return hedgeReturn({
+    amountUsd: holdingUsd,
+    hourlyRate: input.hourlyRate,
+    stakingYield: input.stakingYield,
     feesUsd: bpsOfUsd(holdingUsd, input.feesBps),
     capitalUsd: heldHedgeCapitalUsd(holdingUsd, input.discountBps),
-    holdDays,
-  });
+    holdDays: input.holdDays,
+  }).returnOnCapital;
 }
 
 /** Spot round trip as bps of what went in: (spent − returned) ÷ spent. */
@@ -725,4 +726,33 @@ export function netAprParts(input: { amountUsd: number; hourlyRate: number; stak
       ? 0
       : (stakingOverDaysUsd(input.amountUsd, input.stakingYield, input.holdDays) / input.amountUsd) * (DAYS_PER_YEAR / input.holdDays);
   return { funding, staking, total: funding + staking };
+}
+
+/**
+ * Everything a hedge is projected to return over a `holdDays` hold, from one
+ * place: funding after fees (on the hedge size), staking (on the margin
+ * token's value; null without staking), their sum as Net APR, and return on
+ * capital = (funding + staking − fees) ÷ capital, yearly. The scanner rows,
+ * the hedge dialog, the Earn cards and held-token hedges all use this; the
+ * Portfolio applies the same returnOnCapital to what was actually earned.
+ */
+export function hedgeReturn(input: {
+  amountUsd: number;
+  hourlyRate: number;
+  stakingYield: number | null;
+  feesUsd: number;
+  capitalUsd: number;
+  holdDays: number;
+}): { funding: number; staking: number; netApr: number; returnOnCapital: number | null; fundingUsd: number; stakingUsd: number } {
+  const parts = netAprParts(input);
+  const fundingUsd = fundingOverDaysUsd(input.amountUsd, input.hourlyRate, input.holdDays);
+  const stakingUsd = input.stakingYield === null ? 0 : stakingOverDaysUsd(input.amountUsd, input.stakingYield, input.holdDays);
+  return {
+    funding: parts.funding,
+    staking: parts.staking,
+    netApr: parts.total,
+    returnOnCapital: returnOnCapital({ fundingUsd, stakingUsd, feesUsd: input.feesUsd, capitalUsd: input.capitalUsd, holdDays: input.holdDays }),
+    fundingUsd,
+    stakingUsd,
+  };
 }

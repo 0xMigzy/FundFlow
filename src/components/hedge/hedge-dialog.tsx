@@ -29,7 +29,7 @@ import {
   formatUsd,
   formatUsdFine,
   hedgeFeesBps,
-  netAprParts,
+  hedgeReturn,
   priceDifference,
   standardCapitalUsd,
   sumTokenUnits,
@@ -363,8 +363,10 @@ function Preview({ row, build, est, hold }: { row: SpotRow; build: Built<HedgeQu
   const dailyUsd = dailyEarnedUsd(amountUsd, row.hourlyRate, stakingYield ?? 0);
   const days = est.feesUsd === null ? null : breakEvenDays(est.feesUsd, dailyUsd);
   const parts =
-    est.feesUsd === null ? null : netAprParts({ amountUsd, hourlyRate: row.hourlyRate, stakingYield, feesUsd: est.feesUsd, holdDays: HOLD_DAYS });
-  const apr = parts?.total ?? null;
+    est.feesUsd === null
+      ? null
+      : hedgeReturn({ amountUsd, hourlyRate: row.hourlyRate, stakingYield, feesUsd: est.feesUsd, capitalUsd: est.capitalUsd, holdDays: HOLD_DAYS });
+  const apr = parts?.netApr ?? null;
   const shortUnits = Number(quote.short.baseUnits);
   const shortUsd = valueUsd(shortUnits, quote.short.markPriceUsd);
   // Phoenix trades in whole lots: what the rounded short leaves of the spot (in the perp's units: LST × exchange rate).
