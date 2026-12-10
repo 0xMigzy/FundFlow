@@ -1,5 +1,5 @@
 {
-  "recorded": "10 Dec 2026, wallet 7PXm…JN97, $10 JitoSOL efficient hedge on SOL (simulated only)",
+  "recorded": "10 Dec 2026, wallet 7PXm\u2026JN97, $10 JitoSOL efficient hedge on SOL (simulated only)",
   "wallet": "7PXmmaceXiFZXvW5uEE1Wxj3U1oA6sTZR1DWPTCnJN97",
   "market": {
     "markPriceUsd": 59.98,
@@ -158,44 +158,6 @@
     "swapMode": "ExactIn",
     "slippageBps": 100,
     "priceImpactPct": "0",
-    "routePlan": [
-      {
-        "percent": 100,
-        "bps": 10000,
-        "swapInfo": {
-          "ammKey": "YAkoNb6HKmSxQN9L8hiBE5tPJRsniSSMzND1boHmZxe",
-          "label": "Saber",
-          "inputMint": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
-          "outputMint": "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB",
-          "inAmount": "10000000",
-          "outAmount": "10003050"
-        }
-      },
-      {
-        "percent": 100,
-        "bps": 10000,
-        "swapInfo": {
-          "ammKey": "FJnaiidSLXFweWkgbinxEHRykVHsnkzDcYbNDR3RF5LN",
-          "label": "BisonFi",
-          "inputMint": "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB",
-          "outputMint": "So11111111111111111111111111111111111111112",
-          "inAmount": "10003050",
-          "outAmount": "166829277"
-        }
-      },
-      {
-        "percent": 100,
-        "bps": 10000,
-        "swapInfo": {
-          "ammKey": "2uoKbPEidR7KAMYtY4x7xdkHXWqYib5k4CutJauSL3Mc",
-          "label": "Raydium CLMM",
-          "inputMint": "So11111111111111111111111111111111111111112",
-          "outputMint": "J1toso1uCk3RLmjorhTtrVwY9HJ7X8V9yYac6Y7kGCPn",
-          "inAmount": "166829277",
-          "outAmount": "126885578"
-        }
-      }
-    ],
     "computeBudgetInstructions": [
       {
         "programId": "ComputeBudget111111111111111111111111111111",
