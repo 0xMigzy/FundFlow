@@ -42,16 +42,13 @@ import { z } from "zod";
 import { fetchCollateralAssets, type MarginAsset } from "@/lib/phoenix-collateral";
 import { fetchStakePoolRate } from "@/lib/stake-pool";
 import { fetchPhoenixMarks, fetchSolanaFunding, withVenueFunding } from "@/lib/solana-funding";
-import { snapshotNear } from "@/lib/snapshot-store";
+import { loadDayAgo } from "@/lib/day-ago";
 import { buildEfficientRows, buildSpotRows, xstockCoinId, type SpotRow } from "@/lib/scanner-model";
 import { loadSpotQuotes, type SpotQuote } from "@/lib/spot-quotes";
 import { SOLANA_VENUE_IDS, SPOT_PERP_SIZE_USD, SPOT_PERP_VENUE_ID } from "@/lib/venues";
 
 const IDS_PER_REQUEST = 250;
 const HOUR = 3600;
-const DAY = 24 * HOUR;
-/** How far the "24 hours ago" snapshot may be from exactly a day ago. */
-const DAY_TOLERANCE = 2 * HOUR;
 
 async function coinInfo(ids: string[]): Promise<Record<string, AssetInfo>> {
   const sorted = [...new Set(ids)].sort();
@@ -162,9 +159,9 @@ async function getStored(): Promise<{
   const [weeks, quotes, dayAgo] = await Promise.all([
     loadWeeks(db, currentHour).catch(missingTable({})),
     loadSpotQuotes(db).catch(missingTable({})),
-    snapshotNear(db, nowSeconds - DAY, DAY_TOLERANCE).catch(missingTable(null)),
+    loadDayAgo(db, nowSeconds),
   ]);
-  return { weeks, quotes, dayAgoRates: dayAgo?.hourlyRates ?? {} };
+  return { weeks, quotes, dayAgoRates: Object.fromEntries(Object.entries(dayAgo).map(([key, d]) => [key, d.hourlyRate])) };
 }
 
 /** Tables only exist once the cron has run. */

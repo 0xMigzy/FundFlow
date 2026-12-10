@@ -22,7 +22,7 @@ import {
 import type { FailedCheck, Grade } from "@/lib/grades";
 import { getMarketData, getPairData, getSpotRows } from "@/lib/market-data";
 import { bestPairs, topPair, topSpotRow, type PairRow, type SpotRow } from "@/lib/scanner-model";
-import { snapshotNear, type Snapshot } from "@/lib/snapshot-store";
+import { loadDayAgo } from "@/lib/day-ago";
 import { historyKey } from "@/lib/venues";
 
 // CoinGecko categories shown under "Where funding is highest".
@@ -101,12 +101,10 @@ export async function getDiscoverData(): Promise<DiscoverData> {
   };
 }
 
-const DAY_SECONDS = 24 * 3600;
-const DAY_TOLERANCE_SECONDS = 2 * 3600;
-
 /**
- * Funding rates that changed most since the snapshot nearest 24 hours ago.
- * Null until Turso holds a snapshot from about a day ago.
+ * Funding rates that changed most in about a day: against each Solana venue's
+ * own history from 24 hours ago, else a snapshot 20–28 hours old (see
+ * src/lib/day-ago.ts). Null when there is nothing to compare with yet.
  */
 export async function getBiggestMoves(): Promise<Move[] | null> {
   "use cache";
@@ -114,15 +112,8 @@ export async function getBiggestMoves(): Promise<Move[] | null> {
 
   const db = getDb();
   if (!db) return null;
-  let dayAgo: Snapshot | null;
-  try {
-    dayAgo = await snapshotNear(db, Math.floor(Date.now() / 1000) - DAY_SECONDS, DAY_TOLERANCE_SECONDS);
-  } catch (error) {
-    // The table only exists once the cron has run.
-    if (error instanceof Error && error.message.includes("no such table")) return null;
-    throw error;
-  }
-  if (!dayAgo) return null;
+  const dayAgo = await loadDayAgo(db, Math.floor(Date.now() / 1000));
+  if (Object.keys(dayAgo).length === 0) return null;
   const { markets } = await getMarketData();
-  return biggestMoves(markets, dayAgo.hourlyRates, 3);
+  return biggestMoves(markets, dayAgo, 3);
 }

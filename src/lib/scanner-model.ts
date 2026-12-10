@@ -435,12 +435,13 @@ export type PairAsset = ScannerAsset & {
 /**
  * A possible pair, as a tuple to keep the browser's payload small: indexes into
  * PairUniverse.markets (short where funding is higher), then its spread history
- * (hours of aligned history, share of them the spread paid, APR standard
- * deviation); 0 hours means none yet.
+ * (hours recorded, the hours since the first of them, share of them the spread
+ * paid, APR standard deviation); 0 hours means none yet.
  */
-export type PairCandidate = readonly [short: number, long: number, hours: number, positiveShare: number, aprStdDev: number];
+export type PairCandidate = readonly [short: number, long: number, hours: number, spanHours: number, positiveShare: number, aprStdDev: number];
 
-const historyOf = (c: PairCandidate): PairHistory | null => (c[2] > 0 ? { hours: c[2], positiveShare: c[3], aprStdDev: c[4] } : null);
+const historyOf = (c: PairCandidate): PairHistory | null =>
+  c[2] > 0 ? { hours: c[2], spanHours: c[3], positiveShare: c[4], aprStdDev: c[5] } : null;
 
 export type PairUniverse = {
   assets: Record<string, PairAsset>;
@@ -505,7 +506,9 @@ export function pairCandidates(
         const lw = weeks[historyKey(markets[long].venue, markets[long].symbol)];
         const h = sw && lw ? pairHistory(sw, lw) : null;
         // Rounded to what the steady check can tell apart.
-        candidates.push(h ? [short, long, h.hours, Number(h.positiveShare.toFixed(3)), Number(h.aprStdDev.toFixed(4))] : [short, long, 0, 0, 0]);
+        candidates.push(
+          h ? [short, long, h.hours, h.spanHours, Number(h.positiveShare.toFixed(3)), Number(h.aprStdDev.toFixed(4))] : [short, long, 0, 0, 0, 0]
+        );
       }
     }
   }

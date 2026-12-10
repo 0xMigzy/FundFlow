@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { Suspense } from "react";
 
+import { SnapshotHealthLine } from "@/components/methodology/snapshot-health";
 import { VenueTable, VenueTableWithLogos } from "@/components/methodology/venue-table";
 import { PageHeading } from "@/components/page-heading";
 import {
@@ -523,6 +524,9 @@ export default function MethodologyPage() {
           Market data is from the CoinGecko API, with fees and funding history from Jupiter and the venues. Your balances
           come from your wallet&apos;s public address.
         </p>
+        <Suspense fallback={<p className="mb-4 text-sm text-muted-foreground">Checking snapshot health…</p>}>
+          <SnapshotHealthLine />
+        </Suspense>
         <div role="region" aria-label="Data sources" tabIndex={0} className="relative overflow-x-auto">
           <table className="table-cards table-cards-flat w-full min-w-[640px] border-collapse text-sm">
             <thead>
@@ -622,8 +626,11 @@ export default function MethodologyPage() {
           <b className="font-semibold text-foreground">Advanced pairs.</b> The steady-funding check looks at the spread, hour
           by hour where both legs have a rate: Solana legs from the venue&apos;s own history, other legs from FundFlow&apos;s hourly
           snapshots. Liquidity is checked on both legs. A pair gets a grade after {formatInteger(PAIR_MIN_GRADE_HOURS)} hours of
-          history, shows &ldquo;Grade from N days of data&rdquo; until it has {formatInteger(STEADY_HISTORY_HOURS / 24)} days, and
-          never gets an A on under {formatInteger(PAIR_A_MIN_HOURS / 24)} days.
+          history, shows &ldquo;Grade from N of M hours recorded&rdquo; (M counts the hours since the first one, so missing
+          snapshots show as the difference, never filled in) until it has all {formatInteger(STEADY_HISTORY_HOURS)}, and never
+          gets an A on under {formatInteger(PAIR_A_MIN_HOURS)} recorded hours. Biggest moves compares each Solana market with the
+          venue&apos;s own rate 24 hours ago; a market without one is compared with a snapshot 20–28 hours old and labelled
+          with its age (&ldquo;vs 21h ago&rdquo;), or left out.
         </p>
       </section>
 

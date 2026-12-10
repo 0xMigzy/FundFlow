@@ -152,7 +152,8 @@ flowchart LR
   V --> P2[Other venue APIs]
   V -->|/api/rpc proxy| RPC[Solana RPC]
   V <--> T[(Turso)]
-  GH[GitHub Actions, hourly] -->|/api/cron/snapshot| V
+  CJ[cron-job.org, hourly] -->|/api/cron/snapshot| V
+  GH[GitHub Actions, :41 backup] -->|/api/cron/snapshot| V
 ```
 
 - **Vercel (Next.js App Router, serverless).** Pages render on the server. API routes:
@@ -171,7 +172,7 @@ flowchart LR
   - Jupiter spot quotes
   - recorded hedges, closes and hourly portfolio equity
   - per-IP rate limits
-- **GitHub Actions, hourly** ([`.github/workflows/snapshot.yml`](.github/workflows/snapshot.yml)). Calls `/api/cron/snapshot` at one minute past every hour, authenticated with `CRON_SECRET`. Each run does six things:
+- **Hourly cron.** cron-job.org calls `/api/cron/snapshot` every hour, and GitHub Actions ([`.github/workflows/snapshot.yml`](.github/workflows/snapshot.yml)) calls it at minute 41 as a backup (GitHub's schedule is best effort). Both authenticate with `CRON_SECRET`. The first run to finish an hour records it (`cron_runs`); later calls that hour return `{ skipped: true }`, and every write is keyed by the hour, so two runs never store an hour twice. A run that misses the other venues' hour leaves it for the backup. Each run does six things:
   - stores every Solana perp's funding rate, from the venues' own APIs
   - reads every per-market funding interval (18 venues)
   - tops up 7 days of hourly funding from the three Solana venues

@@ -24,7 +24,8 @@ import {
   formatUnits,
   annualisedReturn,
   buyPriceLimitUsd,
-  chartPaths,
+  chartSegments,
+  hoursRecorded,
   closeWithdrawUsd,
   formatDateTime,
   loadedAccountsDataLimitFor,
@@ -502,13 +503,31 @@ describe("portfolio", () => {
     expect(formatMinutes(3_600)).toBe("60m");
   });
 
-  it("draws the equity line and area in the design's 600 × 160 frame", () => {
-    expect(chartPaths([1, 2, 3])).toEqual({
-      line: "M0.0 150.0 L300.0 85.0 L600.0 20.0",
-      area: "M0.0 150.0 L300.0 85.0 L600.0 20.0 L600 160 L0 160 Z",
-    });
+  const H = 3_600;
+  const at = (hour: number, equityUsd: number) => ({ takenAt: 1_796_000_400 + hour * H, equityUsd });
+
+  it("draws the equity line and area by time in the design's 600 × 160 frame", () => {
+    expect(chartSegments([at(0, 1), at(1, 2), at(2, 3)])).toEqual([
+      { line: "M0.0 150.0 L300.0 85.0 L600.0 20.0", area: "M0.0 150.0 L300.0 85.0 L600.0 20.0 L600.0 160 L0.0 160 Z", dot: null },
+    ]);
     // A flat series sits on the baseline instead of dividing by zero.
-    expect(chartPaths([5, 5]).line).toBe("M0.0 150.0 L600.0 150.0");
+    expect(chartSegments([at(0, 5), at(1, 5)])[0].line).toBe("M0.0 150.0 L600.0 150.0");
+  });
+
+  it("breaks the line where hourly snapshots are missing instead of drawing over the gap", () => {
+    // Hours 0–1 recorded, 2–3 missing, 4 alone, 5 missing, 6 recorded with a live point 20 minutes later.
+    const segments = chartSegments([at(0, 10), at(1, 12), at(4, 11), at(6, 14), { takenAt: at(6, 0).takenAt + 1_200, equityUsd: 13 }]);
+    expect(segments).toHaveLength(3);
+    expect(segments[0].line).toBe("M0.0 150.0 L94.7 85.0");
+    expect(segments[1]).toEqual({ line: "M378.9 117.5", area: "M378.9 117.5 L378.9 160 L378.9 160 Z", dot: [378.9, 117.5] });
+    expect(segments[2].dot).toBeNull();
+    expect(chartSegments([])).toEqual([]);
+  });
+
+  it("counts the hours recorded out of the hours the series spans", () => {
+    expect(hoursRecorded([at(0, 0), at(1, 0), at(4, 0), at(6, 0)].map((p) => p.takenAt))).toEqual({ recorded: 4, total: 7 });
+    expect(hoursRecorded([at(0, 0).takenAt, at(0, 0).takenAt + 1_200])).toEqual({ recorded: 1, total: 1 });
+    expect(hoursRecorded([])).toEqual({ recorded: 0, total: 0 });
   });
 });
 

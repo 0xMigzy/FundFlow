@@ -92,3 +92,46 @@ export async function snapshotNear(
   }
   return { takenAt, hourlyRates };
 }
+
+// ---------------------------------------------------------------------------
+// Cron runs: two schedulers (cron-job.org, GitHub Actions as a backup) call the
+// snapshot route; the first run that completes an hour records it, later calls
+// in that hour skip. Every write is keyed by the hour anyway, so a rerun only
+// costs time, never duplicates.
+
+export async function migrateCronRuns(db: Client): Promise<void> {
+  await db.execute("CREATE TABLE IF NOT EXISTS cron_runs (hour INTEGER PRIMARY KEY, finished_at INTEGER NOT NULL)");
+}
+
+/** Whether a run already completed the hour starting at `hour` (unix seconds). */
+export async function hourCompleted(db: Client, hour: number): Promise<boolean> {
+  await migrateCronRuns(db);
+  const rows = await db.execute({ sql: "SELECT 1 FROM cron_runs WHERE hour = ? LIMIT 1", args: [hour] });
+  return rows.rows.length > 0;
+}
+
+/** Records that the hour's snapshot, history and other venues' rates are stored; keeps 8 days. */
+export async function markHourCompleted(db: Client, hour: number, finishedAt: number): Promise<void> {
+  await migrateCronRuns(db);
+  await db.batch(
+    [
+      { sql: "INSERT OR REPLACE INTO cron_runs (hour, finished_at) VALUES (?, ?)", args: [hour, finishedAt] },
+      { sql: "DELETE FROM cron_runs WHERE hour < ?", args: [hour - RETENTION_SECONDS] },
+    ],
+    "write"
+  );
+}
+
+/** The newest stored snapshot hour, and how many of the 24 hours up to now have one. */
+export type SnapshotHealth = { lastTakenAt: number | null; hoursLast24h: number };
+
+export async function snapshotHealth(db: Client, nowSeconds: number): Promise<SnapshotHealth> {
+  const rows = await db.execute({
+    sql: `SELECT MAX(taken_at) AS last,
+                 (SELECT COUNT(DISTINCT taken_at) FROM funding_snapshots WHERE taken_at > ?) AS recent
+          FROM funding_snapshots`,
+    args: [hourBucket(nowSeconds * 1000) - 24 * HOUR_SECONDS],
+  });
+  const row = rows.rows[0];
+  return { lastTakenAt: row?.last == null ? null : Number(row.last), hoursLast24h: Number(row?.recent ?? 0) };
+}

@@ -1,5 +1,6 @@
 // Pure functions that turn CoinGecko tickers into what Earn shows.
 // No network access here; src/lib/discover.ts loads the inputs.
+import type { DayAgo } from "@/lib/day-ago";
 import type { AssetInfo, RwaInfo } from "@/lib/coingecko";
 import type { IntervalTicker } from "@/lib/funding-intervals";
 import type { HedgeKind } from "@/lib/hedge-row";
@@ -186,23 +187,20 @@ export function summarizeCategories(
 // ---------------------------------------------------------------------------
 // Biggest moves today
 
-export type Move = { market: Market; thenApr: number; changePoints: number; flipped: boolean };
+/** `hoursAgo` and `source` say what the rate now is compared with (see src/lib/day-ago.ts). */
+export type Move = { market: Market; thenApr: number; changePoints: number; flipped: boolean; hoursAgo: number; source: DayAgo["source"] };
 
-/** Largest changes against a snapshot from about a day ago (hourly rates keyed by venue and symbol). */
-export function biggestMoves(
-  markets: readonly Market[],
-  dayAgoHourlyRates: Record<string, number>,
-  limit: number
-): Move[] {
+/** Largest changes against each market's rate about a day ago (keyed by venue and symbol); markets without one are left out. */
+export function biggestMoves(markets: readonly Market[], dayAgo: Record<string, DayAgo>, limit: number): Move[] {
   const moves: Move[] = [];
   for (const m of markets) {
     if (!m.eligible) continue;
-    const then = dayAgoHourlyRates[snapshotKey(m.venue.id, m.symbol)];
+    const then = dayAgo[snapshotKey(m.venue.id, m.symbol)];
     if (then === undefined) continue;
-    const thenApr = fundingAprFromHourlyRate(then);
+    const thenApr = fundingAprFromHourlyRate(then.hourlyRate);
     const changePoints = aprChangePoints(m.apr, thenApr);
     if (Math.abs(changePoints) < 1) continue;
-    moves.push({ market: m, thenApr, changePoints, flipped: fundingFlipped(m.apr, thenApr) });
+    moves.push({ market: m, thenApr, changePoints, flipped: fundingFlipped(m.apr, thenApr), hoursAgo: then.hoursAgo, source: then.source });
   }
   return moves.sort((a, b) => Math.abs(b.changePoints) - Math.abs(a.changePoints)).slice(0, limit);
 }

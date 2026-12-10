@@ -139,21 +139,21 @@ describe("summarizeCategories", () => {
 });
 
 describe("biggestMoves", () => {
-  it("ranks changes in points, flags flips and skips markets without history", () => {
+  it("ranks changes in points, flags flips, keeps each comparison's age and source, and skips markets without one", () => {
     const moves = biggestMoves(
       markets,
       {
-        // Hourly rates (fractions) from the snapshot a day ago.
-        [snapshotKey("phoenix", "JUP")]: 0.00002, // 17.52% → 52.56%: up 35 points
-        [snapshotKey("phoenix", "SOL")]: 0.00001, // 8.76% → −17.52%: flipped
-        [snapshotKey("backpack-futures", "BONK_USDC_PERP")]: 0.00003, // unchanged
+        // Hourly rates (fractions) about a day ago.
+        [snapshotKey("phoenix", "JUP")]: { hourlyRate: 0.00002, hoursAgo: 24, source: "venue" }, // 17.52% → 52.56%: up 35 points
+        [snapshotKey("phoenix", "SOL")]: { hourlyRate: 0.00001, hoursAgo: 21, source: "snapshot" }, // 8.76% → −17.52%: flipped
+        [snapshotKey("backpack-futures", "BONK_USDC_PERP")]: { hourlyRate: 0.00003, hoursAgo: 24, source: "venue" }, // unchanged
       },
       3
     );
     expect(moves.map((m) => m.market.asset.symbol)).toEqual(["JUP", "SOL"]);
     expect(moves[0].changePoints).toBeCloseTo(35.04, 9);
-    expect(moves[0].flipped).toBe(false);
-    expect(moves[1].flipped).toBe(true);
+    expect(moves[0]).toMatchObject({ flipped: false, hoursAgo: 24, source: "venue" });
+    expect(moves[1]).toMatchObject({ flipped: true, hoursAgo: 21, source: "snapshot" });
   });
 });
 

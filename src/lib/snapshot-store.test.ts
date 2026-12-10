@@ -1,6 +1,6 @@
 import { createClient, type Client } from "@libsql/client";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { hourBucket, migrate, recordSnapshot, snapshotKey, snapshotNear } from "./snapshot-store";
+import { hourBucket, hourCompleted, markHourCompleted, migrate, recordSnapshot, snapshotHealth, snapshotKey, snapshotNear } from "./snapshot-store";
 
 const HOUR = 3600;
 const DAY = 24 * HOUR;
@@ -76,5 +76,29 @@ describe("snapshot store", () => {
     await recordSnapshot(db, NOW - 9 * DAY, [row("phoenix", "SOL", 0.001)]);
     await recordSnapshot(db, NOW, [row("phoenix", "SOL", 0.001)]);
     expect(await snapshotNear(db, NOW - 9 * DAY, HOUR)).toBeNull();
+  });
+});
+
+describe("cron runs", () => {
+  it("skips an hour once a run has completed it, and not the next hour", async () => {
+    expect(await hourCompleted(db, NOW)).toBe(false);
+    await markHourCompleted(db, NOW, NOW + 600);
+    await markHourCompleted(db, NOW, NOW + 2_400); // the backup finishing the same hour again
+    expect(await hourCompleted(db, NOW)).toBe(true);
+    expect(await hourCompleted(db, NOW + HOUR)).toBe(false);
+    const rows = await db.execute("SELECT COUNT(*) AS n FROM cron_runs");
+    expect(Number(rows.rows[0].n)).toBe(1);
+  });
+});
+
+describe("snapshot health", () => {
+  it("reports the last snapshot and how many of the last 24 hours have one", async () => {
+    for (const hoursAgo of [0, 1, 5, 23, 24, 30]) await recordSnapshot(db, NOW - hoursAgo * HOUR, [row("phoenix", "SOL", 0.001)]);
+    // Now is 42 minutes into the hour NOW: hours NOW − 23h … NOW count, so 24h and 30h ago don't.
+    expect(await snapshotHealth(db, NOW + 42 * 60)).toEqual({ lastTakenAt: NOW, hoursLast24h: 4 });
+  });
+
+  it("has no last snapshot on an empty table", async () => {
+    expect(await snapshotHealth(db, NOW)).toEqual({ lastTakenAt: null, hoursLast24h: 0 });
   });
 });

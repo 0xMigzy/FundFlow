@@ -7,11 +7,15 @@ import { withFundingIntervals } from "@/lib/funding-intervals";
 import { buildMarketData } from "@/lib/market-data";
 import { snapshotPortfolios } from "@/lib/portfolio-data";
 import { recordOtherVenueHour, refreshFundingIntervals, refreshHistory, refreshSpotQuotes } from "@/lib/refresh";
-import { hourBucket, migrate, recordSnapshot } from "@/lib/snapshot-store";
+import { hourBucket, hourCompleted, markHourCompleted, migrate, recordSnapshot } from "@/lib/snapshot-store";
 import { fetchSolanaFunding, withVenueFunding } from "@/lib/solana-funding";
 
-// Called by the hourly GitHub workflow (.github/workflows/snapshot.yml):
+// Called hourly by cron-job.org, and at minute 41 by the GitHub workflow as a
+// backup (.github/workflows/snapshot.yml):
 //   GET /api/cron/snapshot  with  Authorization: Bearer <CRON_SECRET>
+// Once a run has completed an hour, later calls in that hour return
+// { skipped: true } without calling any API. Every write is keyed by the hour,
+// so two runs racing in the same hour still store each hour once.
 // Reads every per-market funding interval (18 venues), stores every Solana
 // venue perp's rate (from the venues' own APIs), tops up their 7 days of
 // funding history, records this hour's rate of every other venue's market that
@@ -34,6 +38,9 @@ export async function GET(request: Request) {
   const db = getDb();
   if (!db) return Response.json({ error: "Turso is not configured" }, { status: 503 });
 
+  const hour = hourBucket(Date.now());
+  if (await hourCompleted(db, hour)) return Response.json({ takenAt: hour, skipped: true });
+
   let tickers;
   let other;
   try {
@@ -43,7 +50,7 @@ export async function GET(request: Request) {
     return Response.json({ error: "CoinGecko request failed" }, { status: 502 });
   }
 
-  const takenAt = hourBucket(Date.now());
+  const takenAt = hour;
   const [intervals, live] = await Promise.all([refreshFundingIntervals(db, Date.now() / 1000), fetchSolanaFunding()]);
   const markets = withVenueFunding(withFundingIntervals(tickers, intervals), live);
   await migrate(db);
@@ -59,12 +66,14 @@ export async function GET(request: Request) {
   );
   const history = await refreshHistory(db, markets, Date.now() / 1000);
   const data = await buildMarketData(markets, Date.now());
-  let otherRecorded = 0;
+  let otherRecorded: number | null = null;
   try {
     otherRecorded = await recordOtherVenueHour(db, data, other.tickers, intervals, Date.now() / 1000);
   } catch (error) {
     console.error("Snapshot: other venues' hour not recorded:", error);
   }
+  // A run that missed the other venues' hour leaves it for the backup call to retry.
+  if (otherRecorded !== null) await markHourCompleted(db, takenAt, Math.floor(Date.now() / 1000));
 
   after(async () => {
     try {
@@ -84,7 +93,7 @@ export async function GET(request: Request) {
     takenAt,
     recorded: markets.length,
     withoutInterval: tickers.length - markets.length,
-    otherVenueMarkets: otherRecorded,
+    otherVenueMarkets: otherRecorded ?? 0,
     intervalVenues: intervals.venues.size,
     historyFailed: history.failed,
     historySkipped: history.skipped,

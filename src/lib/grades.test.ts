@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   gradeDataNote,
+  pairBuildingNote,
   gradeMarket,
   gradePair,
   PAIR_A_MIN_HOURS,
@@ -133,31 +134,43 @@ describe("pair grades", () => {
   it("grades the spread hour by hour where both legs have a rate", () => {
     const short = [0.00003, null, 0.00003, 0.00001];
     const long = [0.00001, 0.00001, null, 0.00002];
-    expect(pairHistory(short, long)).toEqual({ hours: 2, positiveShare: 0.5, aprStdDev: expect.any(Number) });
+    expect(pairHistory(short, long)).toEqual({ hours: 2, spanHours: 4, positiveShare: 0.5, aprStdDev: expect.any(Number) });
     expect(pairHistory([null], [0.1])).toBeNull();
   });
 
   it("gives an A for a steady, liquid spread with 7 days of history", () => {
     const h = pairHistory(...hours(168, 0.00004, 0.00001));
-    expect(gradePair({ history: h, legs, breakEvenDays: 2, marketClosed: null })).toEqual({ grade: "A", failed: [], hours: 168, capped: false });
-    expect(gradeDataNote(168, false)).toBeNull();
+    expect(gradePair({ history: h, legs, breakEvenDays: 2, marketClosed: null })).toEqual({ grade: "A", failed: [], hours: 168, spanHours: 168, capped: false });
+    expect(gradeDataNote(168, 168, false)).toBeNull();
   });
 
-  it("never gives an A on under 3 days of data, and says how many days it used", () => {
+  it("never gives an A on under 72 recorded hours, and says how many it used", () => {
     const h = pairHistory(...hours(50, 0.00004, 0.00001));
     const grade = gradePair({ history: h, legs, breakEvenDays: 2, marketClosed: null });
     expect(grade).toMatchObject({ grade: "B", hours: 50, capped: true });
-    expect(gradeDataNote(grade.hours, grade.capped)).toBe("Grade from 2 days of data; an A needs 3 days.");
+    expect(gradeDataNote(grade.hours, grade.spanHours, grade.capped)).toBe("Grade from 50 of 50 hours recorded; an A needs 72.");
     expect(PAIR_A_MIN_HOURS).toBe(72);
     const enough = gradePair({ history: pairHistory(...hours(80, 0.00004, 0.00001)), legs, breakEvenDays: 2, marketClosed: null });
     expect(enough).toMatchObject({ grade: "A", capped: false });
-    expect(gradeDataNote(80, false)).toBe("Grade from 3 days of data.");
+    expect(gradeDataNote(80, 80, false)).toBe("Grade from 80 of 80 hours recorded.");
+  });
+
+  it("counts missing hours instead of filling them in: 31 of 46 hours recorded", () => {
+    // 168 hourly slots ending now; the first recorded hour is 46 hours back and 15 of those hours are missing.
+    const slots = (rate: number) => Array.from({ length: 168 }, (_, i) => (i < 122 || (i - 122) % 3 === 1 ? null : rate));
+    const h = pairHistory(slots(0.00004), slots(0.00001))!;
+    expect(h).toMatchObject({ hours: 31, spanHours: 46 });
+    const grade = gradePair({ history: h, legs, breakEvenDays: 2, marketClosed: null });
+    expect(grade).toMatchObject({ hours: 31, spanHours: 46 });
+    expect(gradeDataNote(grade.hours, grade.spanHours, grade.capped)).toBe("Grade from 31 of 46 hours recorded; an A needs 72.");
   });
 
   it("waits for a day of history before grading at all", () => {
     const grade = gradePair({ history: pairHistory(...hours(20, 0.00004, 0.00001)), legs, breakEvenDays: 2, marketClosed: null });
     expect(grade.grade).toBeNull();
-    expect(gradeDataNote(20, false)).toBeNull();
+    expect(gradeDataNote(20, 20, false)).toBeNull();
+    expect(pairBuildingNote(9, 46)).toBe("A pair gets a grade after 24 recorded hours on both venues; 9 of 46 hours recorded so far.");
+    expect(pairBuildingNote(0, 0)).toBe("A pair gets a grade after 24 recorded hours on both venues; none recorded yet.");
   });
 
   it("fails the checks a pair misses: an unsteady spread, a thin leg, slow break-even, a closed market", () => {

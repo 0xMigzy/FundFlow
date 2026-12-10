@@ -8,7 +8,7 @@ import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from "
 import { Skeleton } from "@/components/ui/skeleton";
 import { getBiggestMoves } from "@/lib/discover";
 import type { Move } from "@/lib/discover-model";
-import { formatPercent, formatPoints } from "@/lib/math";
+import { formatInteger, formatPercent, formatPoints } from "@/lib/math";
 
 /** "shorts are paid 58% a year" or "shorts pay 12% a year". */
 function whoPays(apr: number): string {
@@ -17,21 +17,27 @@ function whoPays(apr: number): string {
     : `shorts pay ${formatPercent(-apr, { decimals: 0 })} a year`;
 }
 
+/** A venue's own history is exactly a day back ("yesterday"); a stored snapshot says how old it is ("21h ago"). */
+function when(move: Move): string {
+  return move.source === "venue" ? "yesterday" : `${formatInteger(move.hoursAgo)}h ago`;
+}
+
 function describe(move: Move): { label: string; tone: string; text: string } {
   const venue = move.market.venue.name;
   const now = move.market.apr;
+  const vs = move.source === "snapshot" ? ` · vs ${when(move)}` : "";
   if (move.flipped) {
     return {
-      label: "Flipped",
+      label: `Flipped${vs}`,
       tone: "text-warning",
       text: now < 0 ? `On ${venue}, shorts now pay longs` : `On ${venue}, ${whoPays(now)} again`,
     };
   }
   const up = move.changePoints > 0;
   return {
-    label: `${up ? "Up" : "Down"} ${formatPoints(move.changePoints)}`,
+    label: `${up ? "Up" : "Down"} ${formatPoints(move.changePoints)}${vs}`,
     tone: up ? "text-positive" : "text-muted-foreground",
-    text: `On ${venue}, ${whoPays(now)}, ${up ? "up" : "down"} from ${formatPercent(move.thenApr, { decimals: 0 })} yesterday`,
+    text: `On ${venue}, ${whoPays(now)}, ${up ? "up" : "down"} from ${formatPercent(move.thenApr, { decimals: 0 })} ${when(move)}`,
   };
 }
 
@@ -46,7 +52,7 @@ export async function BiggestMovesList() {
           <EmptyTitle>{moves === null ? "Collecting funding history" : "No big moves today"}</EmptyTitle>
           <EmptyDescription>
             {moves === null
-              ? "Moves appear once FundFlow has stored funding rates from 24 hours ago."
+              ? "Moves appear once FundFlow has funding rates from about a day ago."
               : "No funding rate moved by a point or more in the last 24 hours."}
           </EmptyDescription>
         </EmptyHeader>

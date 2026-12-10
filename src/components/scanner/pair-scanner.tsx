@@ -22,7 +22,7 @@ import { ScannerHeading } from "@/components/scanner/scanner-heading";
 import { useWatchlist } from "@/components/scanner/use-watchlist";
 import { VenuePickerPanel } from "@/components/scanner/venue-picker-panel";
 import { VenueIcon, VenueTypeBadge } from "@/components/venue-icon";
-import { gradeDataNote } from "@/lib/grades";
+import { gradeDataNote, pairBuildingNote } from "@/lib/grades";
 import { formatCompactUsd, formatInteger, formatPercent, formatUsd } from "@/lib/math";
 import type { PairData } from "@/lib/pair-data";
 import { bestPairs, filterRows, type PairLeg, type PairRow } from "@/lib/scanner-model";
@@ -37,7 +37,6 @@ const DASH = (
 );
 
 const MEMORY_KEY = "fundflow:perp-perp-venues";
-const BUILDING_NOTE = "A pair gets a grade after a day of hourly history on both venues; FundFlow is still collecting it.";
 
 function LegCell({ leg, tone }: { leg: PairLeg; tone: "positive" | "muted" }) {
   return (
@@ -234,11 +233,13 @@ export function PairScanner({ data }: { data: PairData }) {
                           grade: r.grade.grade,
                           status: building ? "building" : "graded",
                           failed: r.grade.failed,
-                          note: building ? BUILDING_NOTE : gradeDataNote(r.grade.hours, r.grade.capped),
+                          note: building ? pairBuildingNote(r.grade.hours, r.grade.spanHours) : gradeDataNote(r.grade.hours, r.grade.spanHours, r.grade.capped),
                         }}
                       />
-                      {!building && gradeDataNote(r.grade.hours, r.grade.capped) && (
-                        <div className="mt-1 text-xs text-muted-foreground">Grade from {formatInteger(Math.floor(r.grade.hours / 24))}d of data</div>
+                      {!building && gradeDataNote(r.grade.hours, r.grade.spanHours, r.grade.capped) && (
+                        <div className="mt-1 text-xs text-muted-foreground">
+                          {formatInteger(r.grade.hours)} of {formatInteger(Math.max(r.grade.hours, r.grade.spanHours))} hours recorded
+                        </div>
                       )}
                     </td>
                     <td className="row-full row-action px-4 py-3.5 text-right whitespace-nowrap">

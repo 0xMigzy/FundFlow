@@ -1,8 +1,10 @@
 name: Funding snapshot
 
 on:
+  # Backup for cron-job.org, which calls the route at the start of each hour.
+  # GitHub's schedule is best effort; the route skips an hour already recorded.
   schedule:
-    - cron: "1 * * * *"
+    - cron: "41 * * * *"
   workflow_dispatch:
 
 permissions:

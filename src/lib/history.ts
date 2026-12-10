@@ -197,3 +197,19 @@ export async function loadWeeks(db: Client, currentHour: number): Promise<Record
   const points = await loadPoints(db, currentHour);
   return Object.fromEntries([...points].map(([key, list]) => [key, weekFrom(list, currentHour)]));
 }
+
+/** Each stored market's point nearest `hour` (unix seconds) within ± `toleranceSeconds`, keyed by historyKey. */
+export async function pointsNearHour(db: Client, hour: number, toleranceSeconds: number): Promise<Record<string, HistoryPoint>> {
+  const rows = await db.execute({
+    sql: "SELECT venue_id, symbol, hour, rate_per_hour FROM funding_history WHERE hour BETWEEN ? AND ?",
+    args: [hour - toleranceSeconds, hour + toleranceSeconds],
+  });
+  const nearest: Record<string, HistoryPoint> = {};
+  for (const r of rows.rows) {
+    const key = historyKey(String(r.venue_id), String(r.symbol));
+    const point = { hour: Number(r.hour), ratePerHour: Number(r.rate_per_hour) };
+    const best = nearest[key];
+    if (!best || Math.abs(point.hour - hour) < Math.abs(best.hour - hour)) nearest[key] = point;
+  }
+  return nearest;
+}

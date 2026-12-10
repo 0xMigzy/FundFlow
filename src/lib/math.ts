@@ -463,13 +463,47 @@ export function secondsToNextHour(nowSeconds: number): number {
   return 3_600 - (Math.floor(nowSeconds) % 3_600);
 }
 
-/** The equity chart's line and area, in the design's 600 × 160 viewBox (the line spans y 150 → 20). */
-export function chartPaths(values: readonly number[]): { line: string; area: string } {
+/** Hours from the first point's hour to the last's, and how many of them have a point: "12 of 46 hours recorded". */
+export function hoursRecorded(times: readonly number[]): { recorded: number; total: number } {
+  if (times.length === 0) return { recorded: 0, total: 0 };
+  const hours = new Set(times.map((t) => Math.floor(t / 3_600)));
+  return { recorded: hours.size, total: Math.max(...hours) - Math.min(...hours) + 1 };
+}
+
+/** One unbroken stretch of the equity chart: its line and area, or a dot when it is a single point. */
+export type ChartSegment = { line: string; area: string; dot: readonly [number, number] | null };
+
+/**
+ * The equity chart in the design's 600 × 160 viewBox (the line spans y 150 →
+ * 20), placed by time from the first point to the last. The line breaks
+ * wherever consecutive points are more than an hour apart, so a missing hourly
+ * snapshot shows as a gap and is never drawn over; a point alone between gaps
+ * is a dot.
+ */
+export function chartSegments(points: readonly { takenAt: number; equityUsd: number }[]): ChartSegment[] {
+  if (points.length === 0) return [];
+  const values = points.map((p) => p.equityUsd);
   const lo = Math.min(...values);
   const span = Math.max(...values) - lo || 1;
-  const points = values.map((v, i) => [(i / Math.max(1, values.length - 1)) * 600, 150 - ((v - lo) / span) * 130]);
-  const line = "M" + points.map(([x, y]) => `${x.toFixed(1)} ${y.toFixed(1)}`).join(" L");
-  return { line, area: `${line} L600 160 L0 160 Z` };
+  const t0 = points[0].takenAt;
+  const duration = points.at(-1)!.takenAt - t0 || 1;
+  const xy = (p: { takenAt: number; equityUsd: number }): [number, number] => [((p.takenAt - t0) / duration) * 600, 150 - ((p.equityUsd - lo) / span) * 130];
+  const runs: { takenAt: number; equityUsd: number }[][] = [];
+  points.forEach((p, i) => {
+    if (i === 0 || p.takenAt - points[i - 1].takenAt > 3_600) runs.push([p]);
+    else runs.at(-1)!.push(p);
+  });
+  return runs.map((run) => {
+    const coords = run.map(xy);
+    const line = "M" + coords.map(([x, y]) => `${x.toFixed(1)} ${y.toFixed(1)}`).join(" L");
+    const [x0] = coords[0];
+    const [x1] = coords.at(-1)!;
+    return {
+      line,
+      area: `${line} L${x1.toFixed(1)} 160 L${x0.toFixed(1)} 160 Z`,
+      dot: coords.length === 1 ? ([Number(x0.toFixed(1)), Number(coords[0][1].toFixed(1))] as const) : null,
+    };
+  });
 }
 
 // ---------------------------------------------------------------------------

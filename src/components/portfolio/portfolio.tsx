@@ -18,14 +18,16 @@ import { MAX_MARGIN_PEG_GAP } from "@/lib/efficient-option";
 import { solscanTransactionUrl } from "@/lib/hedge-flow";
 import { HEDGE_KIND_LABEL } from "@/lib/hedge-row";
 import {
-  chartPaths,
+  chartSegments,
   formatDateTime,
   formatDecimalDays,
+  formatInteger,
   formatMinutes,
   formatPercent,
   formatTokenAmount,
   formatUsd,
   formatUsdFine,
+  hoursRecorded,
 } from "@/lib/math";
 import type { HedgeCard, HistoryRow, PortfolioView } from "@/lib/portfolio";
 
@@ -173,7 +175,9 @@ function Equity({ view }: { view: PortfolioView }) {
   const first = points[0];
   const last = points.at(-1);
   const change = first && last && points.length > 1 ? last.equityUsd - first.equityUsd : null;
-  const paths = points.length > 1 ? chartPaths(points.map((p) => p.equityUsd)) : null;
+  const segments = points.length > 1 ? chartSegments(points) : null;
+  const coverage = hoursRecorded(points.map((p) => p.takenAt));
+  const coverageText = `${formatInteger(coverage.recorded)} of ${formatInteger(coverage.total)} hours recorded`;
   return (
     <section aria-labelledby="pf-equity" className={cn(CARD, "flex flex-col gap-3 p-6 max-sm:p-5")}>
       <div className="flex flex-wrap items-start justify-between gap-3">
@@ -195,7 +199,7 @@ function Equity({ view }: { view: PortfolioView }) {
         </div>
         <Segmented label="Chart range" value={range} options={RANGES} onChange={setRange} />
       </div>
-      {paths && first && last && (
+      {segments && first && last && (
         <>
           <svg
             viewBox="0 0 600 160"
@@ -203,14 +207,20 @@ function Equity({ view }: { view: PortfolioView }) {
             width="100%"
             height="160"
             role="img"
-            aria-label={`Equity from ${formatUsd(first.equityUsd)} to ${formatUsd(last.equityUsd)}, ${spec.since}`}
+            aria-label={`Equity from ${formatUsd(first.equityUsd)} to ${formatUsd(last.equityUsd)}, ${spec.since}; ${coverageText}`}
             className="block"
           >
-            <path d={paths.area} className="fill-positive/12 stroke-none" />
-            <path d={paths.line} className="fill-none stroke-positive" strokeWidth={2} vectorEffect="non-scaling-stroke" />
+            {segments.map((s) => (
+              <g key={s.line}>
+                <path d={s.area} className="fill-positive/12 stroke-none" />
+                <path d={s.line} className="fill-none stroke-positive" strokeWidth={2} vectorEffect="non-scaling-stroke" />
+                {s.dot && <circle cx={s.dot[0]} cy={s.dot[1]} r={3} className="fill-positive" vectorEffect="non-scaling-stroke" />}
+              </g>
+            ))}
           </svg>
-          <div className="flex justify-between text-xs text-muted-foreground">
+          <div className="flex justify-between gap-3 text-xs text-muted-foreground">
             <span>{formatDateTime(first.takenAt)}</span>
+            {coverage.recorded < coverage.total && <span>{coverageText}; gaps are missing snapshots</span>}
             <span>Now</span>
           </div>
         </>
