@@ -1,7 +1,7 @@
 // Funding interval per market, stored in Turso (table funding_intervals).
 // Venues with one interval say so in src/lib/venues.ts; for the rest the
-// hourly cron reads every market's interval (and Phoenix's per-market taker
-// fee) from the venue's API (src/lib/venue-intervals.ts).
+// hourly cron reads every market's interval (and, where set per market, its
+// taker fee) from the venue's API (src/lib/venue-intervals.ts).
 import type { Client } from "@libsql/client";
 
 import type { PerpTicker } from "@/lib/coingecko";
@@ -16,8 +16,8 @@ export type StoredIntervals = { markets: Record<string, MarketInterval>; venues:
 
 export const NO_INTERVALS: StoredIntervals = { markets: {}, venues: new Set() };
 
-/** A CoinGecko ticker with the hours its funding rate covers and, where its venue lists one, its market's taker fee in bps. */
-export type IntervalTicker = PerpTicker & { fundingIntervalHours: number; takerFeeBps: number | null };
+/** A CoinGecko ticker with the hours its funding rate covers and the taker fee its market charges. */
+export type IntervalTicker = PerpTicker & { fundingIntervalHours: number; takerFeeBps: number };
 
 export async function migrateFundingIntervals(db: Client): Promise<void> {
   await db.execute(`CREATE TABLE IF NOT EXISTS funding_intervals (
@@ -64,18 +64,19 @@ export async function loadFundingIntervals(db: Client): Promise<StoredIntervals>
 }
 
 /**
- * A market's verified interval (and its own taker fee where the venue lists
- * one): the venue's single interval, or the stored per-market one (with the
- * venue's default for markets its list leaves out, once the list has been
- * read). Null when unverified: such markets are left out, never assumed.
+ * A market's verified interval and taker fee: the venue's own interval, or the
+ * stored per-market one (with the venue's default for markets its list leaves
+ * out, once the list has been read). Null when unverified: such markets are
+ * never ranked.
  */
-export function intervalFor(venue: Venue, symbol: string, stored: StoredIntervals): { hours: number; takerFeeBps: number | null } | null {
+export function intervalFor(venue: Venue, symbol: string, stored: StoredIntervals): { hours: number; takerFeeBps: number } | null {
+  if (venue.feeUnverified?.(symbol)) return null;
   const spec = venue.interval;
   if (spec.kind === "unverified") return null;
-  if (spec.kind === "fixed") return { hours: spec.hours, takerFeeBps: null };
+  if (spec.kind === "fixed") return { hours: spec.hours, takerFeeBps: venue.takerFeeBps };
   const market = stored.markets[intervalKey(venue.id, venue.intervalSymbol?.(symbol) ?? symbol)];
-  if (market) return { hours: market.hours, takerFeeBps: market.takerFeeBps ?? null };
-  if (spec.defaultHours !== undefined && stored.venues.has(venue.id)) return { hours: spec.defaultHours, takerFeeBps: null };
+  if (market) return { hours: market.hours, takerFeeBps: market.takerFeeBps ?? venue.takerFeeBps };
+  if (spec.defaultHours !== undefined && stored.venues.has(venue.id)) return { hours: spec.defaultHours, takerFeeBps: venue.takerFeeBps };
   return null;
 }
 

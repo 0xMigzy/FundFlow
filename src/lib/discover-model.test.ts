@@ -4,11 +4,13 @@ import {
   biggestMoves,
   howItWorksFigures,
   summarizeCategories,
+  summarizeVenues,
   toMarkets,
   toSpotPerpPick,
 } from "./discover-model";
 import type { IntervalTicker } from "./funding-intervals";
 import { snapshotKey } from "./snapshot-store";
+import { venueById } from "./venues";
 
 // Test inputs only: shaped like CoinGecko responses, values chosen to make the
 // arithmetic easy to check by hand.
@@ -26,7 +28,7 @@ function ticker(venueId: string, symbol: string, ids: { coinId?: string; rwaId?:
     spreadPercent: null,
     priceUsd: null,
     fundingIntervalHours: 1,
-    takerFeeBps: null,
+    takerFeeBps: venueById(venueId)?.takerFeeBps ?? 0,
     ...DEEP,
     ...extra,
   };
@@ -47,14 +49,16 @@ const rwas: Record<string, RwaInfo> = {
 // 0.006 %/h = 52.56% APR; 0.004 %/h = 35.04%; 0.001 %/h = 8.76%.
 const tickers: IntervalTicker[] = [
   ticker("phoenix", "JUP", { coinId: "jup" }, 0.006),
-  ticker("phoenix", "BONK", { coinId: "bonk" }, 0.02),
+  ticker("pacifica", "JUP-PERP_USDC", { coinId: "jup" }, 0.004, { spreadPercent: 0.05 }),
+  ticker("bulk", "JUP-USD", { coinId: "jup" }, 0.001),
+  ticker("bulk", "BONK-USD", { coinId: "bonk" }, 0.02),
+  ticker("pacifica", "BONK-PERP_USDC", { coinId: "bonk" }, 0.003),
   ticker("phoenix", "WIF", { coinId: "wif" }, 0.05, THIN),
   ticker("phoenix", "SOL", { coinId: "sol" }, -0.002),
   ticker("phoenix", "NVDA", { rwaId: "nvidia" }, 0.002),
-  ticker("phoenix", "XAU", { rwaId: "gold" }, 0.003),
-  ticker("phoenix", "PAXG", { coinId: "pax-gold", rwaId: "gold" }, 0.001, { takerFeeBps: 0.35 }),
+  ticker("pacifica", "XAU-PERP_USDC", { rwaId: "gold" }, 0.003),
+  ticker("pacifica", "PAXG-PERP_USDC", { coinId: "pax-gold", rwaId: "gold" }, 0.001),
   ticker("phoenix", "UNKNOWN", { coinId: "not-in-coingecko" }, 0.9),
-  ticker("pacifica", "JUP-PERP_USDC", { coinId: "jup" }, 0.9),
   ticker("binance_futures", "JUPUSDT", { coinId: "jup" }, 0.9),
 ];
 
@@ -74,23 +78,27 @@ describe("toMarkets", () => {
     expect(gold.apr).toBeCloseTo(0.0876, 12);
   });
 
-  it("keeps only Phoenix markets with CoinGecko asset data", () => {
-    expect(markets.every((m) => m.venue.id === "phoenix")).toBe(true);
-    expect(markets.some((m) => m.symbol === "UNKNOWN")).toBe(false);
-  });
-
-  it("uses a market's own taker fee where Phoenix lists one, else Phoenix's base fee", () => {
-    expect(find("phoenix", "PAXG").venue.takerFeeBps).toBe(0.35);
-    expect(find("phoenix", "JUP").venue.takerFeeBps).toBe(3.5);
+  it("drops tickers on other venues or without CoinGecko asset data", () => {
+    expect(markets.some((m) => m.symbol === "UNKNOWN" || m.symbol === "JUPUSDT")).toBe(false);
   });
 
   it("treats a ticker with an RWA id as a real-world asset", () => {
-    expect(find("phoenix", "PAXG").asset.key).toBe("rwa:gold");
+    expect(find("pacifica", "PAXG-PERP_USDC").asset.key).toBe("rwa:gold");
   });
 
   it("marks thin markets as not eligible", () => {
     expect(find("phoenix", "WIF").eligible).toBe(false);
     expect(find("phoenix", "JUP").eligible).toBe(true);
+  });
+});
+
+describe("summarizeVenues", () => {
+  it("lists the four Solana venues with CoinGecko logos and whether they have markets", () => {
+    const venues = summarizeVenues(markets.filter((m) => m.venue.id !== "bulk"), { phoenix: "https://img/phx.png" });
+    expect(venues.map((v) => v.name)).toEqual(["Phoenix", "Pacifica", "BULK", "Backpack"]);
+    expect(venues[0]).toMatchObject({ logo: "https://img/phx.png", live: true });
+    expect(venues[1].logo).toBeNull();
+    expect(venues[2].live).toBe(false);
   });
 });
 
@@ -115,12 +123,11 @@ describe("summarizeCategories", () => {
 
   it("averages each coin's best eligible rate and sorts categories highest first", () => {
     expect(summaries.map((s) => s.name)).toEqual(["Meme", "DeFi", "TradFi", "Gaming"]);
-    // BONK 175.2%; WIF is too thin to count.
+    // BONK's best is BULK (175.2%); WIF is too thin to count.
     expect(summaries[0].averageApr).toBeCloseTo(1.752, 12);
-    expect(summaries[0].top.map((m) => m.symbol)).toEqual(["BONK"]);
-    // NVDA 17.52% and gold's best market (XAU) 26.28%.
+    expect(summaries[0].top.map((m) => m.venue.id)).toEqual(["bulk"]);
+    // NVDA 17.52% and gold's best venue 26.28%.
     expect(summaries[2].averageApr).toBeCloseTo((0.1752 + 0.2628) / 2, 12);
-    expect(summaries[2].top.map((m) => m.symbol)).toEqual(["XAU", "NVDA"]);
   });
 
   it("has no average for a category without coins", () => {
@@ -129,47 +136,34 @@ describe("summarizeCategories", () => {
 });
 
 describe("biggestMoves", () => {
-  it("ranks changes in points, flags flips, skips markets without history and attaches the market median", () => {
-    const jupMedian = { medianApr: 0.2, venues: 5 };
+  it("ranks changes in points, flags flips and skips markets without history", () => {
     const moves = biggestMoves(
       markets,
       {
         // Hourly rates (fractions) from the snapshot a day ago.
         [snapshotKey("phoenix", "JUP")]: 0.00002, // 17.52% → 52.56%: up 35 points
         [snapshotKey("phoenix", "SOL")]: 0.00001, // 8.76% → −17.52%: flipped
-        [snapshotKey("phoenix", "BONK")]: 0.0002, // unchanged
+        [snapshotKey("pacifica", "BONK-PERP_USDC")]: 0.00003, // unchanged
       },
-      3,
-      { "coin:jup": jupMedian }
+      3
     );
     expect(moves.map((m) => m.market.asset.symbol)).toEqual(["JUP", "SOL"]);
     expect(moves[0].changePoints).toBeCloseTo(35.04, 9);
     expect(moves[0].flipped).toBe(false);
-    expect(moves[0].benchmark).toBe(jupMedian);
     expect(moves[1].flipped).toBe(true);
-    expect(moves[1].benchmark).toBeNull();
   });
 });
 
 describe("howItWorksFigures", () => {
-  it("compares Phoenix with the market median and fills the steps from the top hedge", () => {
+  it("fills the steps from the top hedge", () => {
     const pick = toSpotPerpPick(find("phoenix", "JUP"), 25.5);
-    const figures = howItWorksFigures(pick, { medianApr: 0.3504, venues: 7 });
-    expect(figures.rates.map((r) => [r.name, r.venueId])).toEqual([
-      ["Phoenix", "phoenix"],
-      ["Market median", null],
-    ]);
-    expect(figures.rates[0].share).toBe(1);
-    expect(figures.rates[1].share).toBeCloseTo(0.3504 / 0.5256, 12);
+    const figures = howItWorksFigures(pick, markets);
+    expect(figures.rates.map((r) => r.venue.id)).toEqual(["phoenix", "pacifica", "bulk"]);
+    expect(figures.rates[1].share).toBeCloseTo(0.004 / 0.006, 12);
     expect(figures.hedge.exposureUsd).toBe(0);
     expect(figures.week.cumulativeUsd).toHaveLength(7);
     expect(figures.week.cumulativeUsd[0]).toBeCloseTo(1.44, 9);
     expect(figures.week.earnedUsd).toBeCloseTo(10.08, 9);
     expect(figures.week.netUsd).toBeCloseTo(10.08 - 2.55, 9);
-  });
-
-  it("shows Phoenix alone without a market median", () => {
-    const figures = howItWorksFigures(toSpotPerpPick(find("phoenix", "JUP"), 25.5), null);
-    expect(figures.rates.map((r) => r.name)).toEqual(["Phoenix"]);
   });
 });

@@ -1,10 +1,9 @@
-// Pure functions that turn Phoenix's CoinGecko tickers into what Discover shows.
+// Pure functions that turn CoinGecko tickers into what Discover shows.
 // No network access here; src/lib/discover.ts loads the inputs.
-import type { Benchmark } from "@/lib/benchmark";
 import type { AssetInfo, RwaInfo } from "@/lib/coingecko";
 import type { IntervalTicker } from "@/lib/funding-intervals";
 import {
-  aprDifferencePoints,
+  aprChangePoints,
   bpsOfUsd,
   breakEvenDays,
   dailyFundingUsd,
@@ -19,7 +18,7 @@ import {
 } from "@/lib/math";
 import { LIQUIDITY_MIN_OPEN_INTEREST_USD, LIQUIDITY_MIN_VOLUME_24H_USD } from "@/lib/grades";
 import { snapshotKey } from "@/lib/snapshot-store";
-import { HOLD_DAYS, PHOENIX_TAKER_FEE_BPS, SPOT_PERP_SIZE_USD, SPOT_PERP_VENUE_ID, venueById, type VenueId } from "@/lib/venues";
+import { HOLD_DAYS, SOLANA_VENUES, SPOT_PERP_SIZE_USD, venueById, type VenueId, type VenueType } from "@/lib/venues";
 
 export type Asset = {
   /** Unique across coins and real-world assets, e.g. "coin:solana", "rwa:nvidia". */
@@ -37,7 +36,8 @@ export type Asset = {
 export type MarketVenue = {
   id: VenueId;
   name: string;
-  /** This market's taker fee in bps (Phoenix's base fee unless its market list prices the market). */
+  type: VenueType;
+  /** This market's taker fee in bps (the venue's base fee unless the venue sets it per market). */
   takerFeeBps: number;
 };
 
@@ -58,7 +58,7 @@ export type Market = {
   eligible: boolean;
 };
 
-/** Joins Phoenix's tickers with CoinGecko asset data. Other venues' tickers and tickers without a known asset (no logo) are dropped. */
+/** Joins Solana venues' tickers with CoinGecko asset data. Other venues' tickers and tickers without a known asset (no logo) are dropped. */
 export function toMarkets(
   tickers: readonly IntervalTicker[],
   coins: Record<string, AssetInfo>,
@@ -67,7 +67,7 @@ export function toMarkets(
   const markets: Market[] = [];
   for (const t of tickers) {
     const venue = venueById(t.venueId);
-    if (!venue || venue.id !== SPOT_PERP_VENUE_ID) continue;
+    if (!venue || venue.type !== "solana") continue;
     let asset: Asset | null = null;
     const rwa = t.rwaId ? rwas[t.rwaId] : undefined;
     const coin = t.coinId ? coins[t.coinId] : undefined;
@@ -79,7 +79,7 @@ export function toMarkets(
     if (!asset) continue;
     const hourlyRate = hourlyRateFromPercent(t.fundingRatePercent, t.fundingIntervalHours);
     markets.push({
-      venue: { id: venue.id, name: venue.name, takerFeeBps: t.takerFeeBps ?? PHOENIX_TAKER_FEE_BPS },
+      venue: { id: venue.id, name: venue.name, type: venue.type, takerFeeBps: t.takerFeeBps },
       symbol: t.symbol,
       asset,
       hourlyRate,
@@ -107,6 +107,20 @@ function bestPerAsset(markets: readonly Market[]): Market[] {
 }
 
 const byAprDesc = (a: Market, b: Market) => b.apr - a.apr;
+
+// ---------------------------------------------------------------------------
+// Venues
+
+export type VenueSummary = { id: string; name: string; logo: string | null; live: boolean };
+
+export function summarizeVenues(markets: readonly Market[], logos: Record<string, string>): VenueSummary[] {
+  return SOLANA_VENUES.map((v) => ({
+    id: v.id,
+    name: v.name,
+    logo: logos[v.id] ?? null,
+    live: markets.some((m) => m.venue.id === v.id),
+  }));
+}
 
 // ---------------------------------------------------------------------------
 // Spot + perp: buy the coin on Jupiter, short its perp on Phoenix
@@ -143,7 +157,7 @@ export type CategoryDef = { name: string; coinIds: readonly string[] } | { name:
 export type CategorySummary = {
   name: string;
   averageApr: number | null;
-  /** Top three coins: each at its best market. */
+  /** Top three coins: each at its best venue. */
   top: Market[];
 };
 
@@ -166,14 +180,13 @@ export function summarizeCategories(
 // ---------------------------------------------------------------------------
 // Biggest moves today
 
-export type Move = { market: Market; thenApr: number; changePoints: number; flipped: boolean; benchmark: Benchmark | null };
+export type Move = { market: Market; thenApr: number; changePoints: number; flipped: boolean };
 
-/** Largest changes against a snapshot from about a day ago (hourly rates keyed by venue and symbol), each with its market median. */
+/** Largest changes against a snapshot from about a day ago (hourly rates keyed by venue and symbol). */
 export function biggestMoves(
   markets: readonly Market[],
   dayAgoHourlyRates: Record<string, number>,
-  limit: number,
-  benchmarks: Record<string, Benchmark>
+  limit: number
 ): Move[] {
   const moves: Move[] = [];
   for (const m of markets) {
@@ -181,9 +194,9 @@ export function biggestMoves(
     const then = dayAgoHourlyRates[snapshotKey(m.venue.id, m.symbol)];
     if (then === undefined) continue;
     const thenApr = fundingAprFromHourlyRate(then);
-    const changePoints = aprDifferencePoints(m.apr, thenApr);
+    const changePoints = aprChangePoints(m.apr, thenApr);
     if (Math.abs(changePoints) < 1) continue;
-    moves.push({ market: m, thenApr, changePoints, flipped: fundingFlipped(m.apr, thenApr), benchmark: benchmarks[m.asset.key] ?? null });
+    moves.push({ market: m, thenApr, changePoints, flipped: fundingFlipped(m.apr, thenApr) });
   }
   return moves.sort((a, b) => Math.abs(b.changePoints) - Math.abs(a.changePoints)).slice(0, limit);
 }
@@ -193,24 +206,27 @@ export function biggestMoves(
 
 export type HowItWorksFigures = {
   asset: Asset;
-  /** Phoenix's funding and, when there is one, the market median across the other venues. */
-  rates: { name: string; venueId: VenueId | null; apr: number; share: number }[];
+  /** The coin's funding on each Solana venue, highest first (up to three). */
+  rates: { venue: MarketVenue; apr: number; share: number }[];
   hedge: { spotUsd: number; perpUsd: number; exposureUsd: number; perp: Market };
   week: { cumulativeUsd: number[]; earnedUsd: number; feesUsd: number; netUsd: number };
 };
 
-export function howItWorksFigures(pick: SpotPerpPick, benchmark: Benchmark | null): HowItWorksFigures {
-  const rates = [
-    { name: pick.market.venue.name, venueId: pick.market.venue.id, apr: pick.market.apr },
-    ...(benchmark ? [{ name: "Market median", venueId: null, apr: benchmark.medianApr }] : []),
-  ];
-  const maxApr = Math.max(...rates.map((r) => r.apr));
+export function howItWorksFigures(pick: SpotPerpPick, markets: readonly Market[]): HowItWorksFigures {
+  const sameAsset = markets.filter((m) => m.asset.key === pick.market.asset.key);
+  const perVenue = new Map<string, Market>();
+  for (const m of sameAsset) {
+    const current = perVenue.get(m.venue.id);
+    if (!current || m.apr > current.apr) perVenue.set(m.venue.id, m);
+  }
+  const venues = [...perVenue.values()].sort(byAprDesc).slice(0, 3);
+  const maxApr = venues[0]?.apr ?? 0;
   const days = Array.from({ length: HOLD_DAYS }, (_, i) => i + 1);
   const cumulativeUsd = days.map((d) => fundingOverDaysUsd(pick.amountUsd, pick.market.hourlyRate, d));
   const earnedUsd = cumulativeUsd[cumulativeUsd.length - 1];
   return {
     asset: pick.market.asset,
-    rates: rates.map((r) => ({ ...r, share: shareOfMax(r.apr, maxApr) })),
+    rates: venues.map((m) => ({ venue: m.venue, apr: m.apr, share: shareOfMax(m.apr, maxApr) })),
     hedge: {
       spotUsd: pick.amountUsd,
       perpUsd: pick.amountUsd,

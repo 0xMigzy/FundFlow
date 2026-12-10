@@ -3,7 +3,13 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useLayoutEffect, useRef } from "react";
-import { ArrowRightLeft, Compass, Wallet, type LucideIcon } from "lucide-react";
+import {
+  ArrowRightLeft,
+  ChartLine,
+  Compass,
+  Wallet,
+  type LucideIcon,
+} from "lucide-react";
 import { cn } from "cn";
 
 import { buttonVariants } from "@/components/ui/button";
@@ -11,6 +17,7 @@ import { buttonVariants } from "@/components/ui/button";
 const TABS: { href: string; label: string; icon: LucideIcon }[] = [
   { href: "/", label: "Discover", icon: Compass },
   { href: "/spot-perp", label: "Spot + perp", icon: ArrowRightLeft },
+  { href: "/perp-perp", label: "Perp + perp", icon: ChartLine },
   { href: "/portfolio", label: "Portfolio", icon: Wallet },
 ];
 
@@ -82,7 +89,7 @@ export function MainNav() {
     <nav
       ref={navRef}
       aria-label="Main"
-      className="group/seg relative flex flex-wrap gap-0.5 rounded-lg bg-muted p-[3px] max-sm:fixed max-sm:inset-x-0 max-sm:bottom-0 max-sm:z-40 max-sm:grid max-sm:grid-cols-3 max-sm:gap-0 max-sm:rounded-none max-sm:border-t max-sm:bg-card max-sm:pt-1 max-sm:pr-[max(4px,env(safe-area-inset-right))] max-sm:pb-[calc(4px+env(safe-area-inset-bottom))] max-sm:pl-[max(4px,env(safe-area-inset-left))] max-sm:shadow-[0_-4px_16px_rgb(0_0_0/0.08)]"
+      className="group/seg relative flex flex-wrap gap-0.5 rounded-lg bg-muted p-[3px] max-sm:fixed max-sm:inset-x-0 max-sm:bottom-0 max-sm:z-40 max-sm:grid max-sm:grid-cols-4 max-sm:gap-0 max-sm:rounded-none max-sm:border-t max-sm:bg-card max-sm:pt-1 max-sm:pr-[max(4px,env(safe-area-inset-right))] max-sm:pb-[calc(4px+env(safe-area-inset-bottom))] max-sm:pl-[max(4px,env(safe-area-inset-left))] max-sm:shadow-[0_-4px_16px_rgb(0_0_0/0.08)]"
     >
       <span
         ref={indicatorRef}

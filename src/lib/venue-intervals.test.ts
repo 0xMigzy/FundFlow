@@ -11,6 +11,7 @@ import gate from "./__fixtures__/venues/gate.json";
 import grvt from "./__fixtures__/venues/grvt.json";
 import htx from "./__fixtures__/venues/htx.json";
 import kucoin from "./__fixtures__/venues/kucoin.json";
+import mexcDetail from "./__fixtures__/venues/mexc-detail.json";
 import mexcFunding from "./__fixtures__/venues/mexc-funding.json";
 import okx from "./__fixtures__/venues/okx.json";
 import orderly from "./__fixtures__/venues/orderly.json";
@@ -81,17 +82,18 @@ describe("per-market funding intervals, keyed by CoinGecko symbol", () => {
     expect(hours(parseGrvt(grvt))).toEqual({ BTC_USDT_Perp: 8, ASTER_USDT_Perp: 4 });
   });
 
-  it("reads MEXC's collect cycle in hours", () => {
-    expect(parseMexc(mexcFunding)).toEqual({
-      BTC_USDT: { hours: 8 },
-      XAU_USDT: { hours: 4 },
-      EDEN_USDT: { hours: 4 },
-      ETH_USDT: { hours: 8 },
+  it("keeps the taker fee where a venue sets it per market", () => {
+    expect(parseMexc(mexcFunding, mexcDetail)).toEqual({
+      BTC_USDT: { hours: 8, takerFeeBps: 1 },
+      XAU_USDT: { hours: 4, takerFeeBps: 2 },
+      EDEN_USDT: { hours: 4, takerFeeBps: 2 },
+      ETH_USDT: { hours: 8, takerFeeBps: 2 },
     });
+    expect(parsePhoenix(phoenix).MSTR.takerFeeBps).toBeCloseTo(3.5, 10);
   });
 
-  it("keeps Phoenix's per-market taker fee", () => {
-    expect(parsePhoenix(phoenix).MSTR.takerFeeBps).toBeCloseTo(3.5, 10);
+  it("drops a MEXC market it can't find a fee for", () => {
+    expect(Object.keys(parseMexc(mexcFunding, { data: [] }))).toEqual([]);
   });
 
   it("rejects a response that isn't the expected list", () => {

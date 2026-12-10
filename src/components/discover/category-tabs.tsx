@@ -2,16 +2,14 @@
 
 import { cn } from "cn";
 
-import { BenchmarkNote } from "@/components/benchmark-note";
 import { RemoteLogo } from "@/components/remote-logo";
 import { Tabs, TabsContent, TabsIndicator, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import type { Benchmark } from "@/lib/benchmark";
 import { formatPercent } from "@/lib/math";
 
 export type CategoryTab = {
   name: string;
   averageApr: number | null;
-  rows: { key: string; symbol: string; image: string; apr: number; benchmark: Benchmark | null; gapPoints: number | null }[];
+  rows: { key: string; symbol: string; image: string; venue: string; apr: number }[];
 };
 
 export function CategoryTabs({ categories }: { categories: CategoryTab[] }) {
@@ -29,7 +27,7 @@ export function CategoryTabs({ categories }: { categories: CategoryTab[] }) {
         <TabsContent key={c.name} value={c.name}>
           {c.averageApr === null ? (
             <p className="text-[13px] text-muted-foreground">
-              No {c.name} coins have deep enough perps on Phoenix right now.
+              No {c.name} coins have deep enough perps on Solana venues right now.
             </p>
           ) : (
             <>
@@ -41,10 +39,8 @@ export function CategoryTabs({ categories }: { categories: CategoryTab[] }) {
                 {c.rows.map((row) => (
                   <li key={row.key} className="flex items-center gap-2.5 border-t py-2.5 first:border-t-0">
                     <RemoteLogo src={row.image} size={24} />
-                    <div className="min-w-0">
-                      <b className="font-semibold">{row.symbol}</b>
-                      <BenchmarkNote benchmark={row.benchmark} gapPoints={row.gapPoints} />
-                    </div>
+                    <b className="font-semibold">{row.symbol}</b>
+                    <span className="text-[13px] text-muted-foreground">on {row.venue}</span>
                     <span
                       className={cn(
                         "ml-auto font-mono font-semibold",

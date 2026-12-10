@@ -3,7 +3,6 @@ import "server-only";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { Client } from "@libsql/client";
 
-import { benchmarkMarkets } from "@/lib/benchmark";
 import type { PerpTicker } from "@/lib/coingecko";
 import {
   loadFundingIntervals,
@@ -14,7 +13,7 @@ import {
 } from "@/lib/funding-intervals";
 import { saveFundingHour } from "@/lib/funding-weeks";
 import {
-  fetchPhoenixHistory,
+  fetchVenueHistory,
   HISTORY_HOURS,
   HistoryHttpError,
   latestHours,
@@ -24,14 +23,19 @@ import {
 import { getJupiterTokens, spotRoundTrip } from "@/lib/jupiter";
 import { tokenPriceUsd } from "@/lib/math";
 import type { MarketData } from "@/lib/market-data";
+import { buildPairData } from "@/lib/pair-data";
 import { loadSpotQuotes, migrateSpotQuotes, quoteQueue, saveSpotQuote } from "@/lib/spot-quotes";
 import { INTERVAL_FETCHERS } from "@/lib/venue-intervals";
-import { historyKey, SPOT_PERP_SIZE_USD, SPOT_PERP_VENUE_ID } from "@/lib/venues";
+import { historyKey, isSolanaVenue, SPOT_PERP_SIZE_USD, SPOT_PERP_VENUE_ID, venueById, type VenueId } from "@/lib/venues";
 
 const HOUR = 3600;
-/** Pause between Phoenix history requests; Phoenix asks clients to back off on 429 and sends Retry-After. */
-const HISTORY_GAP_MS = 300;
-/** Longest Retry-After we wait for before leaving the rest to the next hourly run. */
+/**
+ * Pause between history requests to one venue. Pacifica allows 100 request
+ * credits a minute per IP (https://docs.pacifica.fi/api-documentation/api/rate-limits.md);
+ * Phoenix asks clients to back off on 429 and sends Retry-After.
+ */
+const HISTORY_GAP_MS: Partial<Record<VenueId, number>> = { phoenix: 300, pacifica: 800, bulk: 300, "backpack-futures": 300 };
+/** Longest Retry-After we wait for before leaving a venue to the next hourly run. */
 const MAX_RETRY_AFTER_SECONDS = 5;
 /** Stop starting history requests after this long, so the hourly workflow gets its answer well inside its timeout. */
 const HISTORY_BUDGET_MS = 75_000;
@@ -65,8 +69,8 @@ export async function refreshFundingIntervals(db: Client, nowSeconds: number): P
 }
 
 /**
- * Records this hour's rate of every other venue's market on an asset Phoenix
- * lists (funding_weeks): the markets behind the market median.
+ * Records this hour's rate of every market on the other venues that can pair
+ * with a Solana venue's market (funding_weeks), for pair grades.
  */
 export async function recordOtherVenueHour(
   db: Client,
@@ -75,18 +79,26 @@ export async function recordOtherVenueHour(
   intervals: StoredIntervals,
   nowSeconds: number
 ): Promise<number> {
-  const entries = benchmarkMarkets(
-    data.markets.map((m) => m.asset),
+  const { universe } = buildPairData({
+    solanaMarkets: data.markets,
+    fetchedAt: data.fetchedAt,
     otherTickers,
-    intervals
-  ).map((m) => ({ venueId: m.venueId, symbol: m.symbol, ratePerHour: m.hourlyRate }));
+    otherFetchedAt: data.fetchedAt,
+    intervals,
+    logos: {},
+    weeks: {},
+    now: new Date(nowSeconds * 1000),
+  });
+  const entries = universe.markets
+    .filter((m) => !isSolanaVenue(m.venue))
+    .map((m) => ({ venueId: m.venue, symbol: m.symbol, ratePerHour: m.hourlyRate }));
   return saveFundingHour(db, Math.floor(nowSeconds / HOUR) * HOUR, entries);
 }
 
 /**
- * Fetches what's missing of each Phoenix market's last 7 days from Phoenix's
- * funding history API, one market at a time, deepest first; if Phoenix rate
- * limits, the rest wait for the next run.
+ * Fetches what's missing of each market's last 7 days from the venues' funding
+ * history APIs. Each venue is read one market at a time, deepest markets first;
+ * a venue that rate limits is left until the next run.
  */
 export async function refreshHistory(
   db: Client,
@@ -100,37 +112,47 @@ export async function refreshHistory(
   let failed = 0;
   let skipped = 0;
 
+  const byVenue = new Map<VenueId, IntervalTicker[]>();
   const due = tickers
-    .filter((t) => t.venueId === SPOT_PERP_VENUE_ID && (latest[historyKey(t.venueId, t.symbol)] ?? 0) < currentHour)
+    .filter((t) => (latest[historyKey(t.venueId, t.symbol)] ?? 0) < currentHour)
     .sort((a, b) => b.openInterestUsd - a.openInterestUsd);
-  for (let i = 0; i < due.length; i++) {
-    const t = due[i];
-    if (Date.now() > deadline) {
-      skipped += due.length - i;
-      break;
-    }
-    const stored = latest[historyKey(t.venueId, t.symbol)];
-    const since = Math.max(stored ?? 0, currentHour - HISTORY_HOURS * HOUR);
-    try {
-      const points = await fetchPhoenixHistory(t.symbol, since, t.fundingIntervalHours);
-      if (points.length) await saveHistory(db, t.venueId, t.symbol, points);
-    } catch (error) {
-      if (error instanceof HistoryHttpError && error.status === 429) {
-        const wait = error.retryAfterSeconds;
-        if (wait !== null && wait <= MAX_RETRY_AFTER_SECONDS) {
-          await sleep(wait * 1000);
-          i--; // retry this market
-          continue;
-        }
-        skipped += due.length - i;
-        console.error(`History: Phoenix is rate limiting; ${due.length - i} markets left for the next run.`);
-        break;
-      }
-      failed++;
-      console.error(`History for Phoenix ${t.symbol} unavailable:`, error);
-    }
-    await sleep(HISTORY_GAP_MS);
+  for (const t of due) {
+    const venue = venueById(t.venueId);
+    if (venue?.history) byVenue.set(venue.id, [...(byVenue.get(venue.id) ?? []), t]);
   }
+
+  await Promise.all(
+    [...byVenue].map(async ([venueId, list]) => {
+      for (let i = 0; i < list.length; i++) {
+        const t = list[i];
+        if (Date.now() > deadline) {
+          skipped += list.length - i;
+          return;
+        }
+        const stored = latest[historyKey(venueId, t.symbol)];
+        const since = Math.max(stored ?? 0, currentHour - HISTORY_HOURS * HOUR);
+        try {
+          const points = await fetchVenueHistory(venueId, t.symbol, since, t.fundingIntervalHours);
+          if (points.length) await saveHistory(db, venueId, t.symbol, points);
+        } catch (error) {
+          if (error instanceof HistoryHttpError && error.status === 429) {
+            const wait = error.retryAfterSeconds;
+            if (wait !== null && wait <= MAX_RETRY_AFTER_SECONDS) {
+              await sleep(wait * 1000);
+              i--; // retry this market
+              continue;
+            }
+            skipped += list.length - i;
+            console.error(`History: ${venueId} is rate limiting; ${list.length - i} markets left for the next run.`);
+            return;
+          }
+          failed++;
+          console.error(`History for ${venueId} ${t.symbol} unavailable:`, error);
+        }
+        await sleep(HISTORY_GAP_MS[venueId] ?? 300);
+      }
+    })
+  );
   return { markets: tickers.length, failed, skipped };
 }
 

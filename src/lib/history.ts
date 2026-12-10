@@ -1,11 +1,11 @@
-// Hourly funding history of every Phoenix market, cached in Turso (table
-// funding_history). Phoenix publishes it; the hourly cron tops it up from its
-// API. Source: src/lib/venues.ts.
+// Hourly funding history per market, cached in Turso (table funding_history).
+// Phoenix, Pacifica and BULK publish it; the hourly cron tops it up from their
+// APIs. Sources: src/lib/venues.ts.
 import type { Client } from "@libsql/client";
 import { z } from "zod";
 
 import { hourlyRateFromPercent } from "@/lib/math";
-import { historyKey, phoenixSymbol } from "@/lib/venues";
+import { historyKey, historySymbol, type VenueId } from "@/lib/venues";
 
 const HOUR = 3600;
 /** The window grades look at: 7 days of hours. */
@@ -33,25 +33,100 @@ export function parsePhoenixRates(json: unknown, intervalHours: number): History
   }));
 }
 
-/** Phoenix answered with an error status; `retryAfterSeconds` from its Retry-After header. */
+const pacificaSchema = z.object({
+  success: z.literal(true),
+  data: z.array(z.object({ funding_rate: z.string(), created_at: z.number() })),
+});
+
+/** Pacifica: settled rate as a fraction per hour; timestamps in milliseconds. */
+export function parsePacificaRates(json: unknown): HistoryPoint[] {
+  return pacificaSchema.parse(json).data.map((r) => ({
+    hour: toHour(r.created_at / 1000),
+    ratePerHour: Number(r.funding_rate),
+  }));
+}
+
+const bulkSchema = z.object({
+  rates: z.array(z.object({ observedAt: z.string(), fundingRate: z.number() })),
+  nextAfter: z.string().nullable(),
+});
+
+/** BULK: fraction per hour; RFC 3339 timestamps. */
+export function parseBulkRates(json: unknown): HistoryPoint[] {
+  return bulkSchema.parse(json).rates.map((r) => ({
+    hour: toHour(Date.parse(r.observedAt) / 1000),
+    ratePerHour: r.fundingRate,
+  }));
+}
+
+const backpackSchema = z.array(z.object({ fundingRate: z.string(), intervalEndTimestamp: z.string() }));
+
+/**
+ * Backpack: fraction per hour, newest first; timestamps are UTC without a "Z".
+ * The first row is the hour still in progress, so rows ending after `nowSeconds` are dropped.
+ */
+export function parseBackpackRates(json: unknown, nowSeconds: number): HistoryPoint[] {
+  return backpackSchema
+    .parse(json)
+    .map((r) => ({ end: Date.parse(r.intervalEndTimestamp.endsWith("Z") ? r.intervalEndTimestamp : `${r.intervalEndTimestamp}Z`) / 1000, rate: Number(r.fundingRate) }))
+    .filter((r) => Number.isFinite(r.end) && r.end <= nowSeconds)
+    .map((r) => ({ hour: toHour(r.end), ratePerHour: r.rate }));
+}
+
+/** A venue answered with an error status; `retryAfterSeconds` from its Retry-After header. */
 export class HistoryHttpError extends Error {
   constructor(
+    venueId: string,
     readonly status: number,
     readonly retryAfterSeconds: number | null
   ) {
-    super(`Phoenix history returned ${status}`);
+    super(`${venueId} history returned ${status}`);
   }
 }
 
-/** Funding history for one Phoenix market since `sinceHour` (unix seconds), straight from Phoenix. */
-export async function fetchPhoenixHistory(coingeckoSymbol: string, sinceHour: number, intervalHours: number): Promise<HistoryPoint[]> {
-  const url = `https://perp-api.phoenix.trade/v1/funding/${encodeURIComponent(phoenixSymbol(coingeckoSymbol))}/rates?startTime=${sinceHour * 1000}`;
-  const res = await fetch(url, { signal: AbortSignal.timeout(10_000) });
-  if (!res.ok) {
-    const retryAfter = Number(res.headers.get("retry-after"));
-    throw new HistoryHttpError(res.status, Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter : null);
+/** Funding history for one market since `sinceHour` (unix seconds), straight from the venue. */
+export async function fetchVenueHistory(
+  venueId: VenueId,
+  coingeckoSymbol: string,
+  sinceHour: number,
+  intervalHours: number
+): Promise<HistoryPoint[]> {
+  const symbol = historySymbol(venueId, coingeckoSymbol);
+  const get = async (url: string) => {
+    const res = await fetch(url, { signal: AbortSignal.timeout(10_000) });
+    if (!res.ok) {
+      const retryAfter = Number(res.headers.get("retry-after"));
+      throw new HistoryHttpError(venueId, res.status, Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter : null);
+    }
+    return res.json();
+  };
+  const hoursWanted = Math.ceil((Date.now() / 1000 - sinceHour) / HOUR) + 2;
+  switch (venueId) {
+    case "phoenix":
+      return parsePhoenixRates(
+        await get(`https://perp-api.phoenix.trade/v1/funding/${encodeURIComponent(symbol)}/rates?startTime=${sinceHour * 1000}`),
+        intervalHours
+      );
+    case "pacifica":
+      return parsePacificaRates(
+        await get(
+          `https://api.pacifica.fi/api/v1/funding_rate/history?symbol=${encodeURIComponent(symbol)}&limit=${Math.min(4000, hoursWanted)}`
+        )
+      );
+    case "bulk":
+      return parseBulkRates(
+        await get(
+          `https://portfolio-api.bulk.trade/v1/markets/${encodeURIComponent(symbol)}/funding-rates?from=${new Date(sinceHour * 1000).toISOString()}&limit=1000`
+        )
+      );
+    case "backpack-futures":
+      return parseBackpackRates(
+        await get(`https://api.backpack.exchange/api/v1/fundingRates?symbol=${encodeURIComponent(symbol)}&limit=${Math.min(1000, hoursWanted + 1)}`),
+        Date.now() / 1000
+      );
+    default:
+      throw new Error(`${venueId} has no funding history API in FundFlow`);
   }
-  return parsePhoenixRates(await res.json(), intervalHours);
 }
 
 // ---------------------------------------------------------------------------
@@ -104,6 +179,17 @@ export async function latestHours(db: Client): Promise<Record<string, number>> {
   return Object.fromEntries(rows.rows.map((r) => [historyKey(String(r.venue_id), String(r.symbol)), Number(r.hour)]));
 }
 
+/** The 168 hours ending at `currentHour`, oldest first; hours without a point are null. */
+export function weekSlots(points: readonly HistoryPoint[], currentHour: number): (number | null)[] {
+  const start = currentHour - (HISTORY_HOURS - 1) * HOUR;
+  const slots: (number | null)[] = Array(HISTORY_HOURS).fill(null);
+  for (const p of points) {
+    const i = (p.hour - start) / HOUR;
+    if (Number.isInteger(i) && i >= 0 && i < HISTORY_HOURS) slots[i] = p.ratePerHour;
+  }
+  return slots;
+}
+
 async function loadPoints(db: Client, currentHour: number): Promise<Map<string, HistoryPoint[]>> {
   const rows = await db.execute({
     sql: "SELECT venue_id, symbol, hour, rate_per_hour FROM funding_history WHERE hour > ? ORDER BY hour",
@@ -117,6 +203,12 @@ async function loadPoints(db: Client, currentHour: number): Promise<Map<string, 
     points.set(key, list);
   }
   return points;
+}
+
+/** Every stored Solana market's last 168 hours, hour by hour (see weekSlots), keyed by historyKey; for pair grades. */
+export async function loadHistorySlots(db: Client, currentHour: number): Promise<Record<string, (number | null)[]>> {
+  const points = await loadPoints(db, currentHour);
+  return Object.fromEntries([...points].map(([key, list]) => [key, weekSlots(list, currentHour)]));
 }
 
 /** Every stored market's last 7 days (see weekFrom), keyed by historyKey; null while still building. */

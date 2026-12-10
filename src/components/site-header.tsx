@@ -8,17 +8,20 @@ import { MainNav } from "@/components/site-nav";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { UpdatedAgo } from "@/components/updated-ago";
 import { WalletButton, type WalletPrices } from "@/components/wallet/wallet-button";
-import { getPhoenixPerpTickers, getUsdPrices } from "@/lib/coingecko";
+import { getOtherPerpTickers, getSolanaPerpTickers, getUsdPrices } from "@/lib/coingecko";
+import { formatInteger } from "@/lib/math";
+import { VENUES } from "@/lib/venues";
 
-/** "Phoenix live" and the data age; a dash while loading, "Phoenix unavailable" when CoinGecko has no Phoenix markets. */
-function DataStatus({ live, fetchedAt }: { live: boolean | null; fetchedAt: number | null }) {
+/** Venue count and data age; dashes while loading or when CoinGecko is unavailable. */
+function DataStatus({ venuesLive, fetchedAt }: { venuesLive: number | null; fetchedAt: number | null }) {
+  const live = venuesLive !== null && fetchedAt !== null;
   return (
     <p className="flex items-center gap-2 text-[13px] text-muted-foreground max-sm:hidden">
-      <LiveDot live={live === true} />
+      <LiveDot live={live} />
       <span>
         <span className="sr-only">Data status: </span>
-        <b className="font-medium text-foreground">Phoenix</b> {live === null ? "—" : live ? "live" : "unavailable"} ·
-        updated {fetchedAt === null ? "—" : <UpdatedAgo fetchedAt={fetchedAt} />}
+        <b className="font-medium text-foreground">{venuesLive === null ? "—" : formatInteger(venuesLive)}</b>{" "}
+        venues live · updated {fetchedAt === null ? "—" : <UpdatedAgo fetchedAt={fetchedAt} />}
       </span>
     </p>
   );
@@ -26,12 +29,19 @@ function DataStatus({ live, fetchedAt }: { live: boolean | null; fetchedAt: numb
 
 async function LiveDataStatus() {
   await connection();
-  const status = await getPhoenixPerpTickers().then(
-    ({ tickers, fetchedAt }) => ({ live: tickers.length > 0, fetchedAt }),
-    // CoinGecko unavailable: no age to show.
-    () => ({ live: false, fetchedAt: null })
-  );
-  return <DataStatus live={status.live} fetchedAt={status.fetchedAt} />;
+  let status: { venuesLive: number; fetchedAt: number } | null = null;
+  try {
+    const [{ tickers, fetchedAt }, other] = await Promise.all([
+      getSolanaPerpTickers(),
+      // Without the other venues, the Solana ones still count.
+      getOtherPerpTickers().catch(() => ({ tickers: [] })),
+    ]);
+    const live = new Set([...tickers, ...other.tickers].map((t) => t.venueId));
+    status = { venuesLive: VENUES.filter((v) => live.has(v.id)).length, fetchedAt };
+  } catch {
+    // CoinGecko unavailable: keep the dashes.
+  }
+  return <DataStatus venuesLive={status?.venuesLive ?? null} fetchedAt={status?.fetchedAt ?? null} />;
 }
 
 /** The wallet button with SOL and USDC prices from CoinGecko, for valuing balances. */
@@ -74,7 +84,7 @@ export function SiteHeader() {
         </Link>
         <MainNav />
         <div className="flex-1" />
-        <Suspense fallback={<DataStatus live={null} fetchedAt={null} />}>
+        <Suspense fallback={<DataStatus venuesLive={null} fetchedAt={null} />}>
           <LiveDataStatus />
         </Suspense>
         <ThemeToggle />

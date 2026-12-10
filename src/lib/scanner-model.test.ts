@@ -3,18 +3,24 @@ import type { AssetInfo, RwaInfo } from "./coingecko";
 import type { IntervalTicker } from "./funding-intervals";
 import { toMarkets } from "./discover-model";
 import {
+  bestPairs,
   buildSpotRows,
   DATA_DELAYED_AFTER_MS,
   filterRows,
   isDataDelayed,
   isSpotLegVerified,
+  pairCandidates,
   SPOT_PRICE_MAX_DEVIATION,
+  topPair,
   topSpotRow,
   xstockCoinId,
+  type PairMarket,
+  type PairUniverse,
+  type PairVenue,
   type RowFilters,
 } from "./scanner-model";
 import { SPOT_QUOTE_MAX_AGE_SECONDS, type SpotQuote } from "./spot-quotes";
-import { historyKey } from "./venues";
+import { historyKey, isSolanaVenue, venueById, VENUES } from "./venues";
 
 // Test inputs shaped like CoinGecko responses; values chosen for hand-checkable sums.
 const DEEP = { openInterestUsd: 5_000_000, volume24hUsd: 5_000_000 };
@@ -29,7 +35,7 @@ function ticker(venueId: string, symbol: string, ids: { coinId?: string; rwaId?:
     spreadPercent: null,
     priceUsd: 1,
     fundingIntervalHours: 1,
-    takerFeeBps: null,
+    takerFeeBps: venueById(venueId)?.takerFeeBps ?? 0,
     ...DEEP,
     ...extra,
   };
@@ -79,7 +85,7 @@ const row = (symbol: string) => rows.find((r) => r.symbol === symbol)!;
 
 describe("buildSpotRows", () => {
   it("lists only Phoenix markets whose Jupiter token passed the checks, best net APR first", () => {
-    // Pacifica's JUP and BULK's SOL: not Phoenix. SOL: stale mint. BONK: no Solana token.
+    // Pacifica's JUP: not Phoenix. SOL: stale mint. BONK: no Solana token.
     expect(rows.map((r) => `${r.venue.id}:${r.symbol}`)).toEqual(["phoenix:JUP", "phoenix:NVDA"]);
   });
 
@@ -123,18 +129,6 @@ describe("buildSpotRows", () => {
 
   it("links Phoenix's market page", () => {
     expect(row("JUP").marketUrl).toBe("https://www.phoenix.trade/JUP");
-  });
-
-  it("shows the market median and how far Phoenix is above or below it, in points", () => {
-    const benchmarked = buildSpotRows({
-      ...input,
-      benchmarks: { "coin:jup": { medianApr: 0.2, venues: 4 }, "rwa:nvidia": { medianApr: 0.3, venues: 3 } },
-    });
-    // JUP pays 52.56% on Phoenix against a 20% median: 32.56 points above.
-    expect(benchmarked.find((r) => r.symbol === "JUP")!.benchmark).toEqual({ medianApr: 0.2, venues: 4, gapPoints: expect.closeTo(32.56, 9) });
-    // NVDA pays 17.52%: 12.48 points below.
-    expect(benchmarked.find((r) => r.symbol === "NVDA")!.benchmark!.gapPoints).toBeCloseTo(-12.48, 9);
-    expect(row("JUP").benchmark).toBeNull();
   });
 });
 
@@ -202,6 +196,141 @@ describe("filterRows", () => {
   it("keeps only starred coins when watchlist-only is on", () => {
     expect(filterRows(rows, { ...all, watchlist: ["rwa:nvidia"] }).map((r) => r.asset.symbol)).toEqual(["NVDA"]);
     expect(filterRows(rows, { ...all, watchlist: [] })).toEqual([]);
+  });
+});
+
+describe("perp + perp pairs", () => {
+  // Hourly rates as fractions; every market $5M deep unless said otherwise.
+  const universe = (markets: PairMarket[], weeks: Record<string, (number | null)[]> = {}): PairUniverse => ({
+    assets: {
+      "coin:solana": { key: "coin:solana", kind: "coin", symbol: "SOL", name: "Solana", image: "https://img/sol.png", marketClosed: null },
+      "coin:jup": { key: "coin:jup", kind: "coin", symbol: "JUP", name: "Jupiter", image: "https://img/jup.png", marketClosed: null },
+    },
+    markets,
+    candidates: pairCandidates(markets, isSolanaVenue, weeks),
+  });
+  const market = (venue: string, asset: string, hourlyRate: number, extra: Partial<PairMarket> = {}): PairMarket => ({
+    asset,
+    venue,
+    symbol: `${asset}-${venue}`,
+    hourlyRate,
+    openInterestUsd: 5_000_000,
+    volume24hUsd: 5_000_000,
+    spreadPercent: null,
+    priceUsd: 100,
+    lowPrecision: false,
+    takerFeeBps: 5,
+    ...extra,
+  });
+  const venues = Object.fromEntries(
+    VENUES.map((v) => [v.id, { id: v.id, name: v.name, type: v.type, logo: null, takerFeeBps: v.takerFeeBps }])
+  ) as Record<string, PairVenue>;
+  const all = () => true;
+
+  it("only pairs markets where at least one leg is on a Solana venue", () => {
+    const u = universe([
+      market("binance_futures", "coin:solana", 0.0001),
+      market("bybit", "coin:solana", -0.0001),
+      market("hyperliquid", "coin:solana", 0.00005),
+      market("phoenix", "coin:solana", 0.00002),
+    ]);
+    const solanaLegs = u.candidates.map(([short, long]) => [u.markets[short].venue, u.markets[long].venue]);
+    expect(solanaLegs.every((legs) => legs.some(isSolanaVenue))).toBe(true);
+    // Binance–Bybit is the widest spread (0.0002 an hour), but has no Solana leg.
+    expect(solanaLegs).not.toContainEqual(["binance_futures", "bybit"]);
+    // The best pair with a Solana leg: short Phoenix, long Bybit (0.00012 an hour).
+    const [row] = bestPairs(u, venues, all);
+    expect([row.short.venue.id, row.long.venue.id]).toEqual(["phoenix", "bybit"]);
+  });
+
+  it("allows a pair of two Solana venues", () => {
+    const u = universe([market("pacifica", "coin:solana", 0.0001), market("bulk", "coin:solana", 0.00001)]);
+    const [row] = bestPairs(u, venues, all);
+    expect([row.short.venue.type, row.long.venue.type]).toEqual(["solana", "solana"]);
+  });
+
+  it("never pairs a venue with itself and skips coins on one venue", () => {
+    const u = universe([
+      market("aster", "coin:solana", 0.0002, { symbol: "SOLUSDT" }),
+      market("aster", "coin:solana", 0.00001, { symbol: "SOLUSD1" }),
+      market("phoenix", "coin:jup", 0.0001),
+    ]);
+    expect(u.candidates).toEqual([]);
+  });
+
+  it("ranks by net APR after both legs' taker fees, short where funding is higher", () => {
+    // Spread 0.00005 an hour (43.8% APR); fees 2 × (3.5 + 5) = 17 bps on $10,000.
+    const u = universe([market("phoenix", "coin:solana", 0.00001, { takerFeeBps: 3.5 }), market("binance_futures", "coin:solana", 0.00006)]);
+    const [row] = bestPairs(u, venues, all);
+    expect(row.short.venue.id).toBe("binance_futures");
+    expect(row.spreadApr).toBeCloseTo(0.438, 10);
+    expect(row.feesBps).toBe(17);
+    expect(row.netApr).toBeCloseTo(((0.00005 * 24 * 7 * 10_000 - 17) / 10_000) * (365 / 7), 10);
+  });
+
+  it("re-pairs within the ticked venues, always keeping a Solana leg", () => {
+    const u = universe([
+      market("phoenix", "coin:solana", 0.00001),
+      market("bybit", "coin:solana", 0.0002),
+      market("okex_swap", "coin:solana", 0.0001),
+    ]);
+    expect(bestPairs(u, venues, all)[0].short.venue.id).toBe("bybit");
+    expect(bestPairs(u, venues, (id) => id !== "bybit")[0].short.venue.id).toBe("okex_swap");
+    expect(bestPairs(u, venues, (id) => id !== "phoenix")).toEqual([]);
+  });
+
+  it("puts deep, precise pairs first, then thin ones, and venue-rounded ones last", () => {
+    const u = universe([
+      market("phoenix", "coin:solana", 0.00001),
+      market("lighter", "coin:solana", 0.00009, { lowPrecision: true }),
+      market("phoenix", "coin:jup", 0.00001),
+      market("bybit", "coin:jup", 0.00008, { openInterestUsd: 20_000 }),
+    ]);
+    const rows = bestPairs(u, venues, all);
+    expect(rows.map((r) => [r.asset.symbol, r.flags])).toEqual([
+      ["JUP", ["thinBook"]],
+      ["SOL", ["lowPrecision"]],
+    ]);
+    // A coin's precise pair beats its wider rounded one.
+    const withPrecise = universe([...u.markets.slice(0, 2), market("bybit", "coin:solana", 0.00005)]);
+    expect(bestPairs(withPrecise, venues, all)[0].short.venue.id).toBe("bybit");
+  });
+
+  it("never picks a pair to check for Discover", () => {
+    const rows = bestPairs(
+      universe([market("phoenix", "coin:solana", 0.00001), market("bybit", "coin:solana", 0.0002), market("phoenix", "coin:jup", 0.00001), market("bybit", "coin:jup", 0.00005)]),
+      venues,
+      all
+    );
+    expect(rows[0].flags).toContain("checkBeforeTrading");
+    expect(topPair(rows)?.asset.symbol).toBe("JUP");
+    expect(topPair(rows.slice(0, 1))).toBeNull();
+  });
+
+  it("asks to check pairs whose spread is over 100% APR", () => {
+    // 0.00012 an hour apart = 105.1% APR; 0.0001 = 87.6%.
+    const wide = bestPairs(universe([market("phoenix", "coin:solana", 0.00001), market("bybit", "coin:solana", 0.00013)]), venues, all)[0];
+    expect(wide.spreadApr).toBeCloseTo(1.0512, 4);
+    expect(wide.flags).toContain("checkBeforeTrading");
+    const normal = bestPairs(universe([market("phoenix", "coin:solana", 0.00001), market("bybit", "coin:solana", 0.00011)]), venues, all)[0];
+    expect(normal.flags).not.toContain("checkBeforeTrading");
+  });
+
+  it("leaves out the price difference when the legs quote different contract sizes", () => {
+    const u = universe([market("phoenix", "coin:solana", 0.00001, { priceUsd: 0.0101 }), market("binance_futures", "coin:solana", 0.0001, { priceUsd: 10.1 })]);
+    expect(bestPairs(u, venues, all)[0].priceDifference).toBeNull();
+  });
+
+  it("grades a pair from the legs' aligned hourly history", () => {
+    const shortWeek = Array<number | null>(168).fill(0.00006);
+    const longWeek = Array<number | null>(168).fill(0.00001);
+    const markets = [market("phoenix", "coin:solana", 0.00001), market("binance_futures", "coin:solana", 0.00006)];
+    const u = universe(markets, {
+      [historyKey("phoenix", markets[0].symbol)]: longWeek,
+      [historyKey("binance_futures", markets[1].symbol)]: shortWeek,
+    });
+    expect(bestPairs(u, venues, all)[0].grade).toMatchObject({ grade: "A", hours: 168 });
+    expect(bestPairs(universe(markets), venues, all)[0].grade.grade).toBeNull();
   });
 });
 

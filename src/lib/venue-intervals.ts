@@ -78,10 +78,20 @@ export function parseGate(json: unknown): MarketIntervals {
   return collect(rows, (r) => [r.name, r.funding_interval / HOUR]);
 }
 
-// MEXC: GET https://contract.mexc.com/api/v1/contract/funding_rate, collectCycle in hours.
-export function parseMexc(json: unknown): MarketIntervals {
-  const { data } = z.object({ data: z.array(z.object({ symbol: z.string(), collectCycle: num })) }).parse(json);
-  return collect(data, (r) => [r.symbol, r.collectCycle]);
+// MEXC: GET https://contract.mexc.com/api/v1/contract/funding_rate (collectCycle, hours)
+// and /contract/detail (takerFeeRate, a fraction; MEXC sets fees per market).
+export function parseMexc(fundingJson: unknown, detailJson: unknown): MarketIntervals {
+  const funding = z.object({ data: z.array(z.object({ symbol: z.string(), collectCycle: num })) }).parse(fundingJson);
+  const detail = z.object({ data: z.array(z.object({ symbol: z.string(), takerFeeRate: num })) }).parse(detailJson);
+  const fees = new Map(detail.data.map((d) => [d.symbol, d.takerFeeRate * 10_000]));
+  const out = collect(funding.data, (r) => [r.symbol, r.collectCycle]);
+  for (const [symbol, interval] of Object.entries(out)) {
+    const fee = fees.get(symbol);
+    // Without its own fee the market can't be costed.
+    if (fee === undefined) delete out[symbol];
+    else interval.takerFeeBps = fee;
+  }
+  return out;
 }
 
 // KuCoin Futures: GET https://api-futures.kucoin.com/api/v1/contracts/active, fundingRateGranularity in ms.
@@ -200,7 +210,13 @@ export const INTERVAL_FETCHERS: Partial<Record<VenueId, () => Promise<MarketInte
   bitget_futures: async () =>
     parseBitget(await getJson("https://api.bitget.com/api/v2/mix/market/current-fund-rate?productType=usdt-futures")),
   gate_futures: async () => parseGate(await getJson("https://api.gateio.ws/api/v4/futures/usdt/contracts")),
-  mxc_futures: async () => parseMexc(await getJson("https://contract.mexc.com/api/v1/contract/funding_rate")),
+  mxc_futures: async () => {
+    const [funding, detail] = await Promise.all([
+      getJson("https://contract.mexc.com/api/v1/contract/funding_rate"),
+      getJson("https://contract.mexc.com/api/v1/contract/detail"),
+    ]);
+    return parseMexc(funding, detail);
+  },
   kumex: async () => parseKucoin(await getJson("https://api-futures.kucoin.com/api/v1/contracts/active")),
   huobi_dm: async () => parseHtx(await getJson("https://api.hbdm.com/linear-swap-api/v1/swap_contract_info")),
   bingx_futures: async () => parseBingx(await getJson("https://open-api.bingx.com/openApi/swap/v2/quote/premiumIndex")),

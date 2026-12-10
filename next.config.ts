@@ -5,7 +5,7 @@ const nextConfig: NextConfig = {
   cacheComponents: true,
   // Pages cut from the app; temporary (307) so browsers don't cache them.
   redirects() {
-    return ["/perp-perp", "/alerts", "/venues"].map((source) => ({ source, destination: "/spot-perp", permanent: false }));
+    return ["/alerts", "/venues"].map((source) => ({ source, destination: "/spot-perp", permanent: false }));
   },
   partialPrefetching: true,
   turbopack: {

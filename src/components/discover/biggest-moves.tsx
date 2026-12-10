@@ -2,14 +2,13 @@ import { connection } from "next/server";
 import Link from "next/link";
 import { cn } from "cn";
 
-import { BenchmarkNote } from "@/components/benchmark-note";
 import { RemoteLogo } from "@/components/remote-logo";
 import { buttonVariants } from "@/components/ui/button";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
 import { Skeleton } from "@/components/ui/skeleton";
 import { getBiggestMoves } from "@/lib/discover";
 import type { Move } from "@/lib/discover-model";
-import { aprDifferencePoints, formatPercent, formatPoints } from "@/lib/math";
+import { formatPercent, formatPoints } from "@/lib/math";
 
 /** "shorts are paid 58% a year" or "shorts pay 12% a year". */
 function whoPays(apr: number): string {
@@ -74,10 +73,6 @@ export async function BiggestMovesList() {
               <b>{move.market.asset.symbol}</b>{" "}
               <span className={cn("text-[13px] font-medium", tone)}>· {label}</span>
               <div className="text-[13px] text-muted-foreground">{text}</div>
-              <BenchmarkNote
-                benchmark={move.benchmark}
-                gapPoints={move.benchmark ? aprDifferencePoints(move.market.apr, move.benchmark.medianApr) : null}
-              />
             </div>
           </li>
         );

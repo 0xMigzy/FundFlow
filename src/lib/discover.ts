@@ -2,13 +2,13 @@ import "server-only";
 
 import { cacheLife } from "next/cache";
 
-import type { Benchmark } from "@/lib/benchmark";
 import { getCategoryCoins } from "@/lib/coingecko";
 import { getDb } from "@/lib/db";
 import {
   biggestMoves,
   howItWorksFigures,
   summarizeCategories,
+  summarizeVenues,
   toSpotPerpPick,
   type CategoryDef,
   type CategorySummary,
@@ -16,10 +16,11 @@ import {
   type Market,
   type Move,
   type SpotPerpPick,
+  type VenueSummary,
 } from "@/lib/discover-model";
 import type { FailedCheck, Grade } from "@/lib/grades";
-import { getBenchmarks, getMarketData, getSpotRows } from "@/lib/market-data";
-import { topSpotRow, type SpotRow } from "@/lib/scanner-model";
+import { getMarketData, getPairData, getSpotRows } from "@/lib/market-data";
+import { bestPairs, topPair, topSpotRow, type PairRow, type SpotRow } from "@/lib/scanner-model";
 import { snapshotNear, type Snapshot } from "@/lib/snapshot-store";
 import { historyKey } from "@/lib/venues";
 
@@ -38,15 +39,14 @@ export type SpotPickGrade = { grade: Grade | null; status: "graded" | "building"
 export type DiscoverData = {
   fetchedAt: number;
   markets: Market[];
-  /** Phoenix's CoinGecko logo, keyed by venue id. */
-  logos: Record<string, string>;
-  /** Market median per asset key, where at least three other venues list the asset. */
-  benchmarks: Record<string, Benchmark>;
+  venues: VenueSummary[];
   /** Spot + perp's first coin that pays after fees. */
   spotPerp: SpotPerpPick | null;
   spotPerpGrade: SpotPickGrade | null;
   /** No Phoenix market has a spot token that passed the Jupiter checks yet, so no fees can be worked out. */
   spotRowsEmpty: boolean;
+  /** Perp + perp's first pair. */
+  perpPerp: PairRow | null;
   /** Spot + perp's first TradFi market that pays after fees. */
   tradfi: SpotRow | null;
   categories: CategorySummary[];
@@ -58,11 +58,14 @@ export async function getDiscoverData(): Promise<DiscoverData> {
   "use cache";
   cacheLife({ stale: 60, revalidate: 120, expire: 3600 });
 
-  const [{ fetchedAt, markets, logos }, spot, categoryCoins, benchmarks] = await Promise.all([
+  const [{ fetchedAt, markets, logos }, spot, categoryCoins, pairs] = await Promise.all([
     getMarketData(),
     getSpotRows(),
     Promise.allSettled(COIN_CATEGORIES.map((c) => getCategoryCoins(c.id))),
-    getBenchmarks(),
+    getPairData().catch((error: unknown) => {
+      console.error("Perp + perp pick unavailable:", error);
+      return null;
+    }),
   ]);
 
   const categoryDefs: CategoryDef[] = COIN_CATEGORIES.flatMap((c, i) => {
@@ -83,14 +86,14 @@ export async function getDiscoverData(): Promise<DiscoverData> {
   return {
     fetchedAt,
     markets,
-    logos,
-    benchmarks,
+    venues: summarizeVenues(markets, logos),
     spotPerp,
     spotPerpGrade: row && spotPerp ? { grade: row.grade, status: row.status, failed: row.failed } : null,
     spotRowsEmpty: spot.rows.length === 0,
+    perpPerp: pairs ? topPair(bestPairs(pairs.universe, Object.fromEntries(pairs.venues.map((v) => [v.id, v])), () => true)) : null,
     tradfi: topSpotRow(spot.rows, "rwa"),
     categories: summarizeCategories(markets, categoryDefs),
-    how: spotPerp ? howItWorksFigures(spotPerp, benchmarks[spotPerp.market.asset.key] ?? null) : null,
+    how: spotPerp ? howItWorksFigures(spotPerp, markets) : null,
   };
 }
 
@@ -98,9 +101,8 @@ const DAY_SECONDS = 24 * 3600;
 const DAY_TOLERANCE_SECONDS = 2 * 3600;
 
 /**
- * Phoenix funding rates that changed most since the snapshot nearest 24 hours
- * ago, each with its market median. Null until Turso holds a snapshot from
- * about a day ago.
+ * Funding rates that changed most since the snapshot nearest 24 hours ago.
+ * Null until Turso holds a snapshot from about a day ago.
  */
 export async function getBiggestMoves(): Promise<Move[] | null> {
   "use cache";
@@ -117,6 +119,6 @@ export async function getBiggestMoves(): Promise<Move[] | null> {
     throw error;
   }
   if (!dayAgo) return null;
-  const [{ markets }, benchmarks] = await Promise.all([getMarketData(), getBenchmarks()]);
-  return biggestMoves(markets, dayAgo.hourlyRates, 3, benchmarks);
+  const { markets } = await getMarketData();
+  return biggestMoves(markets, dayAgo.hourlyRates, 3);
 }

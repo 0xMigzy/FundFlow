@@ -1,6 +1,7 @@
 // Risk grades: four checks, the grade is how many pass (design methodology).
 // Every threshold is a named constant; /methodology shows them.
 import {
+  alignedSpreads,
   formatCompactUsd,
   formatDays,
   formatPercent,
@@ -101,4 +102,90 @@ export function gradeMarket(input: GradeInput): GradeResult {
   ].filter((f): f is FailedCheck => f !== null);
   if (!input.history) return { grade: null, failed };
   return { grade: failed.length === 0 ? "A" : failed.length === 1 ? "B" : "C", failed };
+}
+
+// ---------------------------------------------------------------------------
+// Perp + perp pairs
+
+/** Hours of aligned history a pair needs before it gets a grade at all. */
+export const PAIR_MIN_GRADE_HOURS = 24;
+/** Hours of aligned history an A needs: never an A on under 3 days. */
+export const PAIR_A_MIN_HOURS = 72;
+
+/** The spread's last (up to) 7 days, hour by hour where both legs have a rate. */
+export type PairHistory = { hours: number; positiveShare: number; aprStdDev: number };
+
+/**
+ * Hourly spread statistics for a pair from each leg's 168 hourly rates
+ * (fractions per hour, aligned by hour, null where missing); null when no hour
+ * has both.
+ */
+export function pairHistory(short: readonly (number | null)[], long: readonly (number | null)[]): PairHistory | null {
+  const spreads = alignedSpreads(short, long);
+  if (spreads.length === 0) return null;
+  return {
+    hours: spreads.length,
+    positiveShare: positiveShare(spreads) ?? 0,
+    aprStdDev: standardDeviation(spreads.map(fundingAprFromHourlyRate)) ?? 0,
+  };
+}
+
+export type PairLegLiquidity = { role: "Short" | "Long"; openInterestUsd: number; volume24hUsd: number; spreadPercent: number | null };
+
+export type PairGradeInput = {
+  history: PairHistory | null;
+  legs: readonly PairLegLiquidity[];
+  breakEvenDays: number | null;
+  marketClosed: boolean | null;
+};
+
+/** A pair's grade; `hours` is the aligned history it was graded on, `capped` when an A was held to B for want of 3 days. */
+export type PairGrade = GradeResult & { hours: number; capped: boolean };
+
+function steadySpread(h: PairHistory): FailedCheck | null {
+  const problems: string[] = [];
+  const days = Math.max(1, Math.floor(h.hours / 24));
+  if (h.positiveShare < STEADY_MIN_POSITIVE_SHARE) {
+    problems.push(
+      `The spread paid in ${formatPercent(h.positiveShare, { decimals: 0 })} of the last ${days === 1 ? "day" : `${days} days`}' hours (needs ${formatPercent(STEADY_MIN_POSITIVE_SHARE, { decimals: 0 })}).`
+    );
+  }
+  if (h.aprStdDev > STEADY_MAX_APR_STDDEV) {
+    problems.push(
+      `The spread swings by ${formatPercent(h.aprStdDev, { decimals: 0 })} APR (limit ${formatPercent(STEADY_MAX_APR_STDDEV, { decimals: 0 })}).`
+    );
+  }
+  return problems.length ? { check: "steady", reason: problems.join(" ") } : null;
+}
+
+/**
+ * The four checks for a pair: a steady spread over its aligned history, both
+ * legs liquid, fees paid back quickly, no warning flags. No grade under 24
+ * hours of history; never an A under 72.
+ */
+export function gradePair(input: PairGradeInput): PairGrade {
+  const legProblems = input.legs.flatMap((leg) => {
+    const f = liquidity({ ...leg, history: null, breakEvenDays: null, marketClosed: null });
+    return f ? [`${leg.role} leg: ${f.reason}`] : [];
+  });
+  const history = input.history && input.history.hours >= PAIR_MIN_GRADE_HOURS ? input.history : null;
+  const failed = [
+    history ? steadySpread(history) : null,
+    legProblems.length ? { check: "liquidity" as const, reason: legProblems.join(" ") } : null,
+    breakEven(input.breakEvenDays),
+    flags({ marketClosed: input.marketClosed, history: null, openInterestUsd: 0, volume24hUsd: 0, spreadPercent: null, breakEvenDays: null }),
+  ].filter((f): f is FailedCheck => f !== null);
+  const hours = input.history?.hours ?? 0;
+  if (!history) return { grade: null, failed, hours, capped: false };
+  const graded: Grade = failed.length === 0 ? "A" : failed.length === 1 ? "B" : "C";
+  const capped = graded === "A" && hours < PAIR_A_MIN_HOURS;
+  return { grade: capped ? "B" : graded, failed, hours, capped };
+}
+
+/** "Grade from 2 days of data" while a pair has under 7 days of aligned history; null once it has them all. */
+export function gradeDataNote(hours: number, capped: boolean): string | null {
+  if (hours >= STEADY_HISTORY_HOURS || hours < PAIR_MIN_GRADE_HOURS) return null;
+  const days = Math.floor(hours / 24);
+  const note = `Grade from ${days} ${days === 1 ? "day" : "days"} of data`;
+  return capped ? `${note}; an A needs 3 days.` : `${note}.`;
 }

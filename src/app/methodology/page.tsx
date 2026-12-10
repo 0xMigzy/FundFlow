@@ -3,13 +3,14 @@ import { Suspense } from "react";
 
 import { VenueTable, VenueTableWithLogos } from "@/components/methodology/venue-table";
 import { PageHeading } from "@/components/page-heading";
-import { BENCHMARK_MIN_VENUES } from "@/lib/benchmark";
 import {
   BREAK_EVEN_MAX_DAYS,
   GRADE_LABEL,
   LIQUIDITY_MAX_SPREAD_PERCENT,
   LIQUIDITY_MIN_OPEN_INTEREST_USD,
   LIQUIDITY_MIN_VOLUME_24H_USD,
+  PAIR_A_MIN_HOURS,
+  PAIR_MIN_GRADE_HOURS,
   STEADY_HISTORY_HOURS,
   STEADY_MAX_APR_STDDEV,
   STEADY_MIN_POSITIVE_SHARE,
@@ -17,7 +18,6 @@ import {
 import { HISTORY_HOURS, HISTORY_MIN_HOURS } from "@/lib/history";
 import { HEDGE_SLIPPAGE_BPS, MAX_TRANSACTION_ACCOUNTS, MAX_TRANSACTION_BYTES } from "@/lib/hedge-tx";
 import {
-  aprDifferencePoints,
   bpsOfUsd,
   breakEvenDays,
   dailyFundingUsd,
@@ -26,17 +26,20 @@ import {
   formatDecimalDays,
   formatInteger,
   formatPercent,
-  formatPoints,
   formatUsd,
   fundingAprFromHourlyRate,
   fundingOverDaysUsd,
   hourlyRateFromPercent,
-  median,
   netApr,
+  pairFeesBps,
+  priceDifference,
+  spreadApr,
+  spreadPerDayUsd,
 } from "@/lib/math";
 import { SPOT_PRICE_MAX_DEVIATION } from "@/lib/scanner-model";
 import { SPOT_QUOTE_MAX_AGE_SECONDS } from "@/lib/spot-quotes";
-import { BENCHMARK_VENUES, HOLD_DAYS, SPOT_PERP_SIZE_USD } from "@/lib/venues";
+import { FUNDING_ROUNDING_PERCENT } from "@/lib/pair-data";
+import { HOLD_DAYS, PERP_PERP_SIZE_USD, SOLANA_VENUES, SPOT_PERP_SIZE_USD, VENUES } from "@/lib/venues";
 
 export const metadata: Metadata = { title: "Data & methodology" };
 
@@ -48,33 +51,30 @@ const LEAD = "mb-4 text-sm text-muted-foreground";
 const EXAMPLE = {
   hourlyRate: 0.00006,
   feesBps: 43,
-  /** Other venues' funding APRs on the same coin. */
-  otherAprs: [0.0876, 0.1752, 0.2628, 0.3504],
+  shortApr: 0.438,
+  longApr: 0.092,
+  shortPrice: 100.1,
+  longPrice: 100,
 };
 
-/** The step Lighter, Lighter (Robinhood Chain) and Extended round their own hourly funding rates to, in percent. */
-const VENUE_ROUNDING_PERCENT = 0.0001;
-
 function workedExamples() {
-  const { hourlyRate, feesBps, otherAprs } = EXAMPLE;
+  const { hourlyRate, feesBps, shortApr, longApr, shortPrice, longPrice } = EXAMPLE;
   const amount = SPOT_PERP_SIZE_USD;
   const daily = dailyFundingUsd(amount, hourlyRate);
   const fees = bpsOfUsd(amount, feesBps);
   const days = breakEvenDays(fees, daily) ?? 0;
   const week = fundingOverDaysUsd(amount, hourlyRate, HOLD_DAYS);
+  const spread = spreadApr(shortApr, longApr);
   const rate = formatPercent(hourlyRate, { decimals: 4 });
   const hold = formatInteger(HOLD_DAYS);
   const intervalHours = 8;
   const perInterval = hourlyRate * 100 * intervalHours;
-  const phoenixApr = fundingAprFromHourlyRate(hourlyRate);
-  const medianApr = median(otherAprs) ?? 0;
-  const gap = aprDifferencePoints(phoenixApr, medianApr);
   return [
     {
       term: "Hourly rate",
       formula: "rate per funding interval ÷ hours in the interval",
       plain:
-        "Each venue quotes funding per its own funding interval: 1, 4 or 8 hours, sometimes different for each market. FundFlow turns every rate into an hourly rate with that market's own interval before comparing it with Phoenix's. Where a venue sets the interval per market, FundFlow reads it from the venue every hour and leaves a market out until it's known.",
+        "Each venue quotes funding per its own funding interval: 1, 4 or 8 hours, sometimes different for each market. FundFlow turns every rate into an hourly rate with that market's own interval before comparing two venues. Where a venue sets the interval per market, FundFlow reads it from the venue every hour and leaves a market out until it's known.",
       example: `${formatPercent(perInterval / 100, { decimals: 4 })} per ${formatInteger(intervalHours)}h ÷ ${formatInteger(intervalHours)} = ${formatPercent(
         hourlyRateFromPercent(perInterval, intervalHours),
         { decimals: 4 }
@@ -84,19 +84,7 @@ function workedExamples() {
       term: "Funding APR",
       formula: "hourly rate × 24 × 365",
       plain: "The hourly funding rate shown as a yearly figure.",
-      example: `${rate} × 24 × 365 ≈ ${formatPercent(phoenixApr)} a year`,
-    },
-    {
-      term: "Market median",
-      formula: "median of the other venues' funding APRs",
-      plain: `The middle of what the other venues pay shorts on the same coin, one market per venue (its deepest), from CoinGecko. Shown only with at least ${formatInteger(BENCHMARK_MIN_VENUES)} venues.`,
-      example: `${otherAprs.map((a) => formatPercent(a)).join(", ")} → ${formatPercent(medianApr)}`,
-    },
-    {
-      term: "Phoenix against the median",
-      formula: "Phoenix funding APR − market median, in percentage points",
-      plain: "How much more (or less) Phoenix pays shorts than the typical venue right now.",
-      example: `${formatPercent(phoenixApr)} − ${formatPercent(medianApr)} = ${formatPoints(gap)} ${gap >= 0 ? "above" : "below"}`,
+      example: `${rate} × 24 × 365 ≈ ${formatPercent(fundingAprFromHourlyRate(hourlyRate))} a year`,
     },
     {
       term: "You earn per day",
@@ -125,41 +113,76 @@ function workedExamples() {
         netApr({ amountUsd: amount, hourlyRate, feesUsd: fees, holdDays: HOLD_DAYS })
       )}`,
     },
+    {
+      term: "Spread (Perp + perp)",
+      formula: "short venue rate − long venue rate",
+      plain: "The gap between what two venues pay for the same coin.",
+      example: `${formatPercent(shortApr)} − ${formatPercent(longApr)} = ${formatPercent(spread)} a year`,
+    },
+    {
+      term: "Net APR (Perp + perp)",
+      formula: `(${hold} days of spread − both legs' taker fees to open and close) ÷ size × 365 ÷ ${hold}`,
+      plain: `What a pair keeps over a ${hold}-day hold on the size per side, after each venue's taker fee on the way in and out.`,
+      example: `fees 2 × (3.5 + 5) = ${formatInteger(pairFeesBps(3.5, 5))} bps of ${formatUsd(PERP_PERP_SIZE_USD)} = ${formatUsd(
+        bpsOfUsd(PERP_PERP_SIZE_USD, pairFeesBps(3.5, 5))
+      )}; (${formatUsd(spreadPerDayUsd(PERP_PERP_SIZE_USD, spread) * HOLD_DAYS)} − ${formatUsd(bpsOfUsd(PERP_PERP_SIZE_USD, pairFeesBps(3.5, 5)))}) ÷ ${formatUsd(
+        PERP_PERP_SIZE_USD
+      )} × 365 ÷ ${hold} ≈ ${formatPercent(
+        netApr({
+          amountUsd: PERP_PERP_SIZE_USD,
+          hourlyRate: spread / (24 * 365),
+          feesUsd: bpsOfUsd(PERP_PERP_SIZE_USD, pairFeesBps(3.5, 5)),
+          holdDays: HOLD_DAYS,
+        })
+      )}`,
+    },
+    {
+      term: "Spread per day",
+      formula: "size × spread APR ÷ 365",
+      plain: "What the spread pays each day on each side.",
+      example: `${formatUsd(PERP_PERP_SIZE_USD)} × ${formatPercent(spread)} ÷ 365 ≈ ${formatUsd(
+        spreadPerDayUsd(PERP_PERP_SIZE_USD, spread)
+      )}`,
+    },
+    {
+      term: "Price difference",
+      formula: "(short venue price − long venue price) ÷ long venue price",
+      plain: "How far apart the two perps trade. It closes by the time you exit, for better or worse.",
+      example: `(${formatUsd(shortPrice)} − ${formatUsd(longPrice)}) ÷ ${formatUsd(longPrice)} = ${formatPercent(
+        priceDifference(shortPrice, longPrice),
+        { signed: true, decimals: 2 }
+      )}`,
+    },
   ];
 }
 
-const benchmarkVenueCount = formatInteger(BENCHMARK_VENUES.length);
+const venueCount = formatInteger(VENUES.length);
+const solanaVenueNames = SOLANA_VENUES.map((v) => v.name).join(", ").replace(/, ([^,]+)$/, " and $1");
 /** One-click hedges are on once FundFlow's Phoenix lookup table is configured. */
 const ONE_CLICK = Boolean(process.env.NEXT_PUBLIC_PHOENIX_LUT);
 const SOURCES = [
   {
-    name: "Phoenix API",
-    endpoint: "/v1/markets/stats/latest",
-    use: "The current funding rate of every Phoenix market, at Phoenix's full precision",
-    refresh: "Every 2 minutes",
+    name: "CoinGecko API",
+    endpoint: "/derivatives",
+    use: `Funding rates of the 30 non-Solana venues (Analyst plan, full precision for most venues), and prices, open interest, 24h volume and spread for every perp on all ${venueCount}`,
+    refresh: "Every 2 minutes (Solana venues), 10 minutes (others)",
   },
   {
-    name: "CoinGecko API",
-    endpoint: "/derivatives (Phoenix)",
-    use: "Every Phoenix perp: price, open interest, 24h volume and bid-ask spread (and its funding rate if Phoenix's API doesn't answer)",
+    name: "Solana venues' APIs",
+    endpoint: "Phoenix · Pacifica · BULK · Backpack",
+    use: "The current funding rate of every market on the four Solana venues (CoinGecko supplies the other 30 venues' rates)",
     refresh: "Every 2 minutes",
-  },
-  {
-    name: "CoinGecko API",
-    endpoint: `/derivatives (${benchmarkVenueCount} other venues)`,
-    use: "The other venues' funding rates behind the market median (Analyst plan, full precision for most venues)",
-    refresh: "Every 10 minutes",
   },
   {
     name: "Venue APIs",
-    endpoint: "Funding interval lists (Phoenix and 17 other venues)",
-    use: "Each market's funding interval where a venue sets it per market, and Phoenix's per-market taker fee",
+    endpoint: "Funding interval lists (18 venues)",
+    use: "Each market's funding interval where a venue sets it per market, and MEXC's and Phoenix's per-market taker fees",
     refresh: "Hourly",
   },
   {
     name: "CoinGecko API",
     endpoint: "/derivatives/exchanges",
-    use: "Venue logos",
+    use: "Venue names and logos",
     refresh: "Daily",
   },
   {
@@ -173,6 +196,12 @@ const SOURCES = [
     endpoint: "/coins/list",
     use: "Each coin's Solana mint for the spot side; stocks and ETFs use their xStocks token",
     refresh: "Daily",
+  },
+  {
+    name: "Phoenix API",
+    endpoint: "/exchange/markets",
+    use: "Each Phoenix market's funding interval, to turn its rate into an hourly rate",
+    refresh: "Hourly",
   },
   {
     name: "Jupiter",
@@ -209,8 +238,8 @@ const SOURCES = [
       ]
     : []),
   {
-    name: "Phoenix API",
-    endpoint: "/v1/funding/{symbol}/rates",
+    name: "Venue APIs",
+    endpoint: "Phoenix · Pacifica · BULK · Backpack",
     use: `Hourly funding for the last ${formatInteger(HISTORY_HOURS / 24)} days, for risk grades (CoinGecko has no funding history)`,
     refresh: "Hourly",
   },
@@ -228,8 +257,8 @@ const SOURCES = [
   },
   {
     name: "FundFlow snapshots",
-    endpoint: "Phoenix and CoinGecko rates, stored hourly",
-    use: "24-hour funding changes and the Funding flipped flag; and each other venue's hourly rate on the coins Phoenix lists, the market median's inputs",
+    endpoint: "CoinGecko /derivatives, stored hourly",
+    use: "24-hour funding changes and the Funding flipped flag; for every other venue's market that can pair with a Solana venue, the hourly rates Perp + perp grades come from",
     refresh: "Hourly",
   },
 ];
@@ -270,45 +299,43 @@ export default function MethodologyPage() {
         </p>
       </div>
 
-      <section aria-labelledby="method-flow" className={CARD}>
-        <h2 id="method-flow" className={H2}>
-          Find, hedge, track
+      <section aria-labelledby="method-strategies" className={CARD}>
+        <h2 id="method-strategies" className={H2}>
+          Two ways to earn funding
         </h2>
-        <p className={LEAD}>
-          One strategy: buy a coin on Jupiter and short the same amount on Phoenix. Price moves cancel out, so what&apos;s
-          left is the funding shorts are paid every hour.
-        </p>
-        <ol className="grid grid-cols-[repeat(auto-fit,minmax(min(260px,100%),1fr))] gap-3">
-          <li className="flex flex-col gap-1.5 rounded-[10px] border px-4 py-3.5">
-            <h3 className="font-semibold">1. Find: CoinGecko + Phoenix</h3>
+        <p className={LEAD}>Both are hedges: one position cancels the other&apos;s price moves, so what&apos;s left is the funding.</p>
+        <div className="grid grid-cols-[repeat(auto-fit,minmax(min(380px,100%),1fr))] gap-3">
+          <div className="flex flex-col gap-1.5 rounded-[10px] border px-4 py-3.5">
+            <h3 className="font-semibold">Spot + perp: Phoenix and Jupiter</h3>
             <p className="text-sm text-muted-foreground">
-              Phoenix&apos;s funding on every market, next to the market median from CoinGecko across up to{" "}
-              {benchmarkVenueCount} other venues. Spot + perp ranks hedges by net APR after fees for a{" "}
-              {formatInteger(HOLD_DAYS)} day hold, with a risk grade.
+              Buy a coin&apos;s Solana token on Jupiter and short the same amount as a perpetual on Phoenix. While
+              shorts are paid, you collect funding every hour. Hedges are ranked by net APR after fees for a{" "}
+              {formatInteger(HOLD_DAYS)} day hold.
             </p>
-          </li>
-          <li className="flex flex-col gap-1.5 rounded-[10px] border px-4 py-3.5">
-            <h3 className="font-semibold">2. Hedge: Jupiter + Phoenix, one transaction</h3>
+          </div>
+          <div className="flex flex-col gap-1.5 rounded-[10px] border px-4 py-3.5">
+            <h3 className="font-semibold">Perp + perp: {venueCount} venues, one leg on Solana</h3>
             <p className="text-sm text-muted-foreground">
-              The spot buy on Jupiter, the margin deposit and the short on Phoenix go in one transaction your wallet signs
-              once. It lands whole or not at all.
+              Short a coin where funding pays the most and long it where it pays the least, on two different venues, one of
+              them a Solana venue ({solanaVenueNames}). Each coin gets one pair: the highest net APR after both
+              venues&apos; taker fees between markets with at least {formatCompactUsd(LIQUIDITY_MIN_OPEN_INTEREST_USD)} open
+              interest and {formatCompactUsd(LIQUIDITY_MIN_VOLUME_24H_USD)} of 24h volume, or else its best pair, flagged
+              Thin book. Pick the venues to pair with the Venues filter.
             </p>
-          </li>
-          <li className="flex flex-col gap-1.5 rounded-[10px] border px-4 py-3.5">
-            <h3 className="font-semibold">3. Track: Portfolio</h3>
-            <p className="text-sm text-muted-foreground">
-              Funding earned, fees, net PnL, net delta and margin health for each hedge, and Close hedge to unwind both
-              legs in one transaction.
-            </p>
-          </li>
-        </ol>
+          </div>
+        </div>
       </section>
 
       <section aria-labelledby="method-markets" className={CARD}>
         <h2 id="method-markets" className={H2}>
           Supported markets and token eligibility
         </h2>
-        <p className={LEAD}>Spot + perp shows a Phoenix market, crypto or TradFi, only when all of these hold:</p>
+        <p className={LEAD}>
+          Perp + perp covers every perpetual CoinGecko reports on the {venueCount} venues below, crypto and TradFi, for coins a
+          Solana venue also lists (a pair always has a Solana leg). Two markets pair only when CoinGecko gives them the same
+          coin id, or the same RWA id for stocks; a ticker match alone is never enough. Spot + perp shows a Phoenix market
+          only when all of these hold:
+        </p>
         <ul className="mb-4 flex list-disc flex-col gap-1.5 pl-5">
           <li>Shorts are being paid: the market&apos;s funding rate is positive.</li>
           <li>
@@ -328,38 +355,40 @@ export default function MethodologyPage() {
         <p className="text-sm text-muted-foreground">Markets that fail a check are left out, not estimated.</p>
       </section>
 
-      <section aria-labelledby="method-median" className={CARD}>
-        <h2 id="method-median" className={H2}>
-          Market median
+      <section aria-labelledby="method-venues" className={CARD}>
+        <h2 id="method-venues" className={H2}>
+          Venues
         </h2>
         <p className={LEAD}>
-          Next to Phoenix&apos;s rate, FundFlow shows what the rest of the market pays shorts on the same coin: &ldquo;Market
-          median X% APR across N venues · CoinGecko&rdquo;, and how many points Phoenix is above or below it.
+          Each venue&apos;s funding interval and base taker fee (no volume or token discount), checked against the venue&apos;s own
+          docs or API.
         </p>
         <ul className="mb-4 flex list-disc flex-col gap-1.5 pl-5 text-sm">
           <li>
-            <b className="font-semibold">Source.</b> The CoinGecko API (Analyst plan, full precision for most venues) gives the
-            funding of every perp on the {benchmarkVenueCount} venues below, refreshed every 10 minutes. Phoenix&apos;s own rate
-            comes from Phoenix&apos;s API every 2 minutes and isn&apos;t part of the median.
+            <b className="font-semibold">Pair rule.</b> Every pair has at least one leg on a Solana venue; the other leg can be
+            on any venue, another Solana venue included. Pairs without a Solana leg are never shown.
           </li>
           <li>
-            <b className="font-semibold">Same unit.</b> Every rate is turned into an hourly rate with its market&apos;s own funding
-            interval before the median is taken. A market whose interval FundFlow can&apos;t verify is left out, never assumed.
+            <b className="font-semibold">Ranking.</b> Each coin shows its best pair among the venues you tick. Pairs between deep
+            books with precise rates come first, then by net APR after both venues&apos; taker fees; thin books next; low-precision
+            pairs last.
           </li>
           <li>
-            <b className="font-semibold">One venue, one rate.</b> Where a venue lists the coin more than once, its deepest market
-            (highest open interest) counts. Stocks are matched by CoinGecko&apos;s asset id, or by their base symbol where a venue
-            writes it differently (AAPL.US is AAPL).
-          </li>
-          <li>
-            <b className="font-semibold">Enough venues.</b> The median needs at least {formatInteger(BENCHMARK_MIN_VENUES)} venues;
-            with fewer it isn&apos;t shown.
+            <b className="font-semibold">Data.</b> The four Solana venues&apos; own APIs give their current funding, refreshed every
+            2 minutes, and their 7-day hourly history for grades; CoinGecko has no funding history. The CoinGecko API (Analyst
+            plan, full precision for most venues) gives the other 30 venues&apos; funding, and every venue&apos;s markets, open
+            interest, volume, logos and prices.
           </li>
           <li>
             <b className="font-semibold">Precision.</b> Lighter, Lighter (Robinhood Chain) and Extended round their own hourly
-            funding rates to {formatPercent(VENUE_ROUNDING_PERCENT / 100, { decimals: 4 })} (±
-            {formatPercent((VENUE_ROUNDING_PERCENT / 100 / 2) * 24 * 365, { decimals: 2 })} APR); the median uses their rates as
-            they report them.
+            funding rates to {formatPercent(FUNDING_ROUNDING_PERCENT / 100, { decimals: 4 })} (±
+            {formatPercent((FUNDING_ROUNDING_PERCENT / 100 / 2) * 24 * 365, { decimals: 2 })} APR), so their markets are tagged Low
+            precision (venue rounding) and never ranked at the top; so are other venues&apos; hourly markets with rates on that
+            grid.
+          </li>
+          <li>
+            <b className="font-semibold">Not ranked.</b> A market whose funding interval or taker fee FundFlow can&apos;t verify is
+            left out of pairs (Not ranked: interval unverified), never assumed.
           </li>
         </ul>
         <Suspense fallback={<VenueTable logos={{}} />}>
@@ -372,8 +401,8 @@ export default function MethodologyPage() {
           Where the data comes from
         </h2>
         <p className={LEAD}>
-          Market data is from the CoinGecko API and Phoenix, with spot costs from Jupiter and funding intervals from the
-          venues. Your balances come from your wallet&apos;s public address.
+          Market data is from the CoinGecko API, with fees and funding history from Jupiter and the venues. Your balances
+          come from your wallet&apos;s public address.
         </p>
         <div role="region" aria-label="Data sources" tabIndex={0} className="relative overflow-x-auto">
           <table className="table-cards table-cards-flat w-full min-w-[640px] border-collapse text-sm">
@@ -455,8 +484,15 @@ export default function MethodologyPage() {
         <p className="text-sm text-muted-foreground">
           <b className="font-semibold text-foreground">Building history.</b> A market needs at least{" "}
           {formatInteger(HISTORY_MIN_HOURS)} of the last {formatInteger(HISTORY_HOURS)} hourly rates before it gets a
-          grade; nothing is filled in or estimated. Phoenix publishes its funding history, and FundFlow tops it up every
-          hour.
+          grade; nothing is filled in or estimated. The Solana venues publish their funding history, and FundFlow tops
+          it up every hour.
+        </p>
+        <p className="mt-2 text-sm text-muted-foreground">
+          <b className="font-semibold text-foreground">Perp + perp pairs.</b> The steady-funding check looks at the spread, hour
+          by hour where both legs have a rate: Solana legs from the venue&apos;s own history, other legs from FundFlow&apos;s hourly
+          snapshots. Liquidity is checked on both legs. A pair gets a grade after {formatInteger(PAIR_MIN_GRADE_HOURS)} hours of
+          history, shows &ldquo;Grade from N days of data&rdquo; until it has {formatInteger(STEADY_HISTORY_HOURS / 24)} days, and
+          never gets an A on under {formatInteger(PAIR_A_MIN_HOURS / 24)} days.
         </p>
       </section>
 
@@ -466,7 +502,7 @@ export default function MethodologyPage() {
         </h2>
         <ul className="mt-2 flex list-disc flex-col gap-2 pl-5 text-sm text-muted-foreground">
           <li>
-            <b className="font-semibold text-foreground">Find and compare hedges.</b> Spot + perp and Discover update
+            <b className="font-semibold text-foreground">Find and compare hedges.</b> Both scanners and Discover update
             from live market data every few minutes.
           </li>
           {ONE_CLICK && (
@@ -493,9 +529,10 @@ export default function MethodologyPage() {
             </li>
           )}
           <li>
-            <b className="font-semibold text-foreground">Open the trade on Phoenix.</b> Trade ↗ opens the market on Phoenix in
-            a new tab, where you place the short with your own wallet.
-            {ONE_CLICK ? "" : " You buy the spot leg on Jupiter yourself."}
+            <b className="font-semibold text-foreground">Open the trade on the venue.</b> Trade ↗ opens the market on the
+            venue in a new tab, where you place the order with your own account or wallet (Orderly has no trading page of its
+            own; its link opens Orderly&apos;s market dashboard).
+            {ONE_CLICK ? " Perp + perp is always two trades you place yourself." : " For Spot + perp you buy the spot leg on Jupiter yourself."}
           </li>
           <li>
             <b className="font-semibold text-foreground">See your balances.</b> Connecting a wallet shows its SOL and USDC
@@ -529,7 +566,7 @@ export default function MethodologyPage() {
               {formatUsd(SPOT_PERP_SIZE_USD)}, so larger trades on them can cost more than shown.
             </li>
             <li>
-              <b className="font-semibold text-foreground">Venue risk.</b> Phoenix or Jupiter can pause, change fees or go down.
+              <b className="font-semibold text-foreground">Venue risk.</b> Each venue can pause, change fees or go down.
             </li>
           </ul>
         </section>

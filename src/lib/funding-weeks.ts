@@ -1,7 +1,7 @@
-// The other venues' hourly funding on the assets Phoenix lists (the markets
-// behind the market median), recorded by the hourly cron from CoinGecko, which
-// has no funding history of its own. One row per market keeps its last 168
-// hours.
+// Hourly funding for markets on venues without a history API in FundFlow
+// (every venue but the Solana ones), recorded by the hourly cron from
+// CoinGecko. One row per market keeps its last 168 hours, so grading reads one
+// row per market instead of 168.
 import type { Client } from "@libsql/client";
 
 import { historyKey } from "@/lib/venues";
@@ -87,4 +87,10 @@ export async function saveFundingHour(
   for (let i = 0; i < statements.length; i += BATCH) await db.batch(statements.slice(i, i + BATCH), "write");
   await db.execute({ sql: "DELETE FROM funding_weeks WHERE updated_hour < ?", args: [currentHour - STALE_SECONDS] });
   return statements.length;
+}
+
+/** Every stored market's 168 hours ending at `currentHour`, keyed by historyKey. */
+export async function loadFundingWeeks(db: Client, currentHour: number): Promise<Record<string, (number | null)[]>> {
+  const rows = await loadRows(db);
+  return Object.fromEntries([...rows].map(([key, row]) => [key, alignWeek(row, currentHour)]));
 }
