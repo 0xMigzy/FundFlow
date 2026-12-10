@@ -7,6 +7,7 @@ import { Copy, LogOut } from "lucide-react";
 import { toast } from "sonner";
 import { cn } from "cn";
 
+import { CoinGeckoCredit } from "@/components/coingecko-credit";
 import { Button, buttonVariants } from "@/components/ui/button";
 import {
   Dialog,
@@ -148,6 +149,7 @@ function ConnectedWallet({ address, walletName, prices }: { address: string; wal
             {line}
           </p>
         )}
+        {balances.status === "ready" && (solUsd !== null || usdcUsd !== null) && <CoinGeckoCredit>Dollar values via</CoinGeckoCredit>}
         <div className="flex flex-col gap-2">
           <Button variant="outline" className="max-sm:h-11" onClick={copy}>
             <Copy aria-hidden="true" />

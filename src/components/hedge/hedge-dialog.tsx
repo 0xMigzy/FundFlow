@@ -1,13 +1,15 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { Check, Minus, TriangleAlert } from "lucide-react";
 import { cn } from "cn";
 
 import { GradeBadge } from "@/components/grade-badge";
 import { Leg, Row, Sub, TransactionDialog } from "@/components/hedge/transaction-dialog";
 import { CHECK_STATE_WORD, hedgeCheckList, type CheckState } from "@/components/scanner/check-list";
-import { Segmented } from "@/components/scanner/segmented";
+import { FIELD, MarginSelect } from "@/components/scanner/parts";
+import { CoinGeckoCredit } from "@/components/coingecko-credit";
+import { RiskLine } from "@/components/risk-line";
 import { Badge } from "@/components/ui/badge";
 import type { HedgeQuote } from "@/lib/hedge";
 import type { Built } from "@/lib/hedge-flow";
@@ -30,13 +32,15 @@ import {
   formatUsdFine,
   hedgeFeesBps,
   hedgeReturn,
+  networkFeesUsd,
   priceDifference,
+  recommendedMinimumUsd,
   standardCapitalUsd,
   sumTokenUnits,
   unhedgedUnits,
   valueUsd,
 } from "@/lib/math";
-import type { SpotRow } from "@/lib/scanner-model";
+import { marginChoiceLabel, MINIMUM_MAX_FEE_SHARE, MINIMUM_WINDOW_DAYS, type SpotRow } from "@/lib/scanner-model";
 import { HOLD_DAYS } from "@/lib/venues";
 
 const USDC = "USDC";
@@ -100,17 +104,40 @@ function estimate(row: SpotRow, option: MarginOption | null, amountUsd: number, 
   };
 }
 
-/** One-click hedge: margin choice and estimates → live quote and checks → preview → one wallet signature → send → confirm. */
+/** "1,000" → 1000; null unless a positive amount up to $10M. */
+export function parseAmountUsd(text: string): number | null {
+  const n = Number(text.replace(/[$,\s]/g, ""));
+  return Number.isFinite(n) && n > 0 && n <= MAX_AMOUNT_USD ? n : null;
+}
+
+const MAX_AMOUNT_USD = 10_000_000;
+/** A new size re-quotes once typing pauses this long. */
+const REQUOTE_AFTER_MS = 600;
+const FEES_CANCEL_YIELD = "At this size, fees cancel most of the yield.";
+
+/** The recommended minimum for these fees: under a quarter of 30 days of funding + staking. */
+function minimumFor(row: SpotRow, feesBps: number, fixedFeesUsd: number, stakingYield: number | null): number | null {
+  return recommendedMinimumUsd({
+    feesBps,
+    fixedFeesUsd,
+    hourlyRate: row.hourlyRate,
+    stakingYield,
+    windowDays: MINIMUM_WINDOW_DAYS,
+    maxFeeShare: MINIMUM_MAX_FEE_SHARE,
+  });
+}
+
+/** One-click hedge: size and margin with estimates → live quote and checks → preview → one wallet signature → send → confirm. */
 export function HedgeDialog({
   row,
-  amountUsd,
+  amountUsd: initialAmountUsd,
   margin: initialMargin,
   hold,
   open,
   onOpenChange,
 }: {
   row: SpotRow;
-  /** The hedge size; holding tokens, their value. */
+  /** The starting hedge size; holding tokens, their value (fixed). */
   amountUsd: number;
   /** "USDC" or a margin token: the margin chosen when the dialog opens. */
   margin: string;
@@ -120,11 +147,35 @@ export function HedgeDialog({
 }) {
   const choices = marginChoices(row, hold);
   const [chosen, setChosen] = useState(initialMargin);
+  const [sizeText, setSizeText] = useState(formatInteger(initialAmountUsd));
+  const typed = hold ? initialAmountUsd : parseAmountUsd(sizeText);
+  // The size the quote is for: the typed one once typing pauses.
+  const [quotedUsd, setQuotedUsd] = useState(initialAmountUsd);
+  useEffect(() => {
+    if (typed === null || typed === quotedUsd) return;
+    const timer = setTimeout(() => setQuotedUsd(typed), REQUOTE_AFTER_MS);
+    return () => clearTimeout(timer);
+  }, [typed, quotedUsd]);
+  const amountUsd = typed ?? quotedUsd;
+
   const option = choices.options.find((o) => o.margin === chosen) ?? (choices.usdc ? null : choices.options[0]);
   const margin = option?.margin ?? USDC;
   const est = estimate(row, option, amountUsd, hold);
   const symbol = row.asset.symbol;
   const kind = option?.kind ?? "standard";
+  // Recommended: the best return on capital among the margins that can be built now (USDC always can).
+  const all = [...(choices.usdc ? [null] : []), ...choices.options];
+  const recommended = all
+    .filter((o) => o === null || o.buildable)
+    .reduce<{ margin: string; roc: number } | null>((best, o) => {
+      const roc = estimate(row, o, amountUsd, hold).returnOnCapital ?? -Infinity;
+      return !best || roc > best.roc ? { margin: o?.margin ?? USDC, roc } : best;
+    }, null)?.margin;
+  const marginOptions = all.map((o) =>
+    o === null
+      ? { value: USDC, label: marginChoiceLabel({ margin: USDC, buildable: true, row: { kind: "standard" } }, recommended === USDC) }
+      : { value: o.margin, label: marginChoiceLabel({ margin: o.margin, buildable: o.buildable, row: { kind: o.kind } }, recommended === o.margin) }
+  );
 
   const description = hold
     ? option
@@ -144,10 +195,17 @@ export function HedgeDialog({
       endpoint="/api/hedge"
       body={{
         symbol: row.symbol,
-        amountUsd,
+        amountUsd: quotedUsd,
         margin: option ? option.margin : "usdc",
         ...(hold ? { hold: { mint: hold.mint, units: hold.units } } : {}),
       }}
+      unavailable={
+        option && !option.buildable
+          ? `${option.margin} margin opens after mainnet test. These figures are estimates; it can't be signed yet.`
+          : typed === null
+            ? "Enter a size up to $10,000,000."
+            : null
+      }
       header={(step) =>
         step === "done" ? null : (
           <Estimates
@@ -155,9 +213,12 @@ export function HedgeDialog({
             amountUsd={amountUsd}
             hold={hold}
             est={est}
-            margins={[...(choices.usdc ? [USDC] : []), ...choices.options.map((o) => o.margin)]}
+            marginOptions={marginOptions}
             margin={margin}
             onMargin={setChosen}
+            sizeText={sizeText}
+            sizeValid={typed !== null}
+            onSize={setSizeText}
             locked={step === "checking" || step === "signing" || step === "confirming"}
           />
         )
@@ -174,27 +235,34 @@ export function HedgeDialog({
   );
 }
 
-/** Everything known before the quote: margin, four figures, the CoinGecko checks, the steps and the fees. */
+/** Everything known before the quote: size, margin, four figures, why it's safe, the steps and the fees. */
 function Estimates({
   row,
   amountUsd,
   hold,
   est,
-  margins,
+  marginOptions,
   margin,
   onMargin,
+  sizeText,
+  sizeValid,
+  onSize,
   locked,
 }: {
   row: SpotRow;
   amountUsd: number;
   hold: HeldTokens | undefined;
   est: Estimate;
-  margins: string[];
+  marginOptions: { value: string; label: string }[];
   margin: string;
   onMargin: (margin: string) => void;
-  /** The wallet is open or the transaction is on its way: the margin can't change now. */
+  sizeText: string;
+  sizeValid: boolean;
+  onSize: (text: string) => void;
+  /** The wallet is open or the transaction is on its way: size and margin can't change now. */
   locked: boolean;
 }) {
+  const ids = useId();
   const { option } = est;
   const tokenised = row.asset.kind === "rwa";
   const checks = hedgeChecks({
@@ -222,44 +290,66 @@ function Estimates({
         `Deposit ${usd} USDC on Phoenix as margin${hold ? `; your ${hold.symbol} stays in your wallet` : ""}`,
         short,
       ];
-  const staking =
+  const staking: { value: string; sub: React.ReactNode } =
     option === null
       ? { value: "None", sub: "USDC doesn't stake" }
       : option.stakingYield !== null
-        ? { value: formatPercent(option.stakingYield, { signed: true }), sub: "30-day, via CoinGecko" }
+        ? { value: formatPercent(option.stakingYield, { signed: true }), sub: <CoinGeckoCredit className="inline">30-day, via</CoinGeckoCredit> }
         : option.exchangeRate === null
           ? { value: "None", sub: `${option.margin} doesn't stake` }
-          : { value: "No data", sub: "via CoinGecko" };
+          : { value: "No data", sub: <CoinGeckoCredit className="inline">via</CoinGeckoCredit> };
 
   return (
     <div className="flex flex-col gap-3">
-      {margins.length > 1 ? (
-        <fieldset disabled={locked} className="flex flex-wrap items-center gap-2 disabled:opacity-60">
-          <legend className="sr-only">Margin</legend>
-          <span aria-hidden="true" className="text-[13px] text-muted-foreground">
-            Margin
-          </span>
-          <Segmented label="Margin" value={margin} options={margins.map((m) => ({ value: m, label: m }))} onChange={onMargin} />
-        </fieldset>
-      ) : (
-        <p className="text-[13px] text-muted-foreground">
-          Margin: <b className="font-medium text-foreground">{margin}</b>
-        </p>
-      )}
+      <fieldset disabled={locked} className="flex flex-col gap-2 disabled:opacity-60">
+        <legend className="sr-only">Size and margin</legend>
+        {!hold && (
+          <div className="flex flex-wrap items-center gap-2 text-[13px] text-muted-foreground">
+            <label htmlFor={`${ids}-size`}>Size</label>
+            <div className="relative">
+              <span aria-hidden="true" className="pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 font-mono text-foreground">
+                $
+              </span>
+              <input
+                id={`${ids}-size`}
+                inputMode="decimal"
+                value={sizeText}
+                onChange={(e) => onSize(e.target.value)}
+                aria-invalid={!sizeValid}
+                aria-describedby={sizeValid ? undefined : `${ids}-size-error`}
+                className={cn(
+                  FIELD,
+                  "h-9 w-[130px] pr-2.5 pl-6 font-mono text-[15px] text-foreground outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 aria-invalid:border-destructive max-sm:h-11"
+                )}
+              />
+            </div>
+            {!sizeValid && (
+              <span id={`${ids}-size-error`} className="text-destructive">
+                Enter an amount up to $10,000,000
+              </span>
+            )}
+          </div>
+        )}
+        {marginOptions.length > 1 ? (
+          <MarginSelect id={`${ids}-margin`} value={margin} options={marginOptions} onChange={onMargin} />
+        ) : (
+          <p className="text-[13px] text-muted-foreground">
+            Margin: <b className="font-medium text-foreground">{marginOptions[0]?.label ?? margin}</b>
+          </p>
+        )}
+      </fieldset>
 
       <dl className="grid grid-cols-2 gap-2">
-        <Tile label="Return on capital" sub={est.returnOnCapital === null ? "Needs the fees figure" : `${formatInteger(HOLD_DAYS)}-day hold, after fees`}>
+        <Tile
+          label="Return on capital"
+          sub={est.returnOnCapital === null ? "Needs the fees figure" : `${formatInteger(HOLD_DAYS)}-day hold, after fees`}
+          className="col-span-2"
+        >
           {est.returnOnCapital === null ? (
             "—"
           ) : (
             <span className={est.returnOnCapital < 0 ? "text-destructive" : "text-positive"}>{formatPercent(est.returnOnCapital, { signed: true })}</span>
           )}
-        </Tile>
-        <Tile
-          label="Capital needed"
-          sub={option ? `${hold ? "Your" : "The"} ${option.margin} + ${topUp} USDC` : `${hold ? `Your ${hold.symbol}` : "The spot"} + ${usd} USDC margin`}
-        >
-          {formatUsd(est.capitalUsd)}
         </Tile>
         <Tile label="Funding APR (Phoenix)" sub={`Short ${est.perp}, right now`}>
           {formatPercent(row.apr, { signed: true })}
@@ -267,12 +357,19 @@ function Estimates({
         <Tile label="Staking" sub={staking.sub}>
           <span className={option?.stakingYield != null ? "text-positive" : undefined}>{staking.value}</span>
         </Tile>
+        <Tile
+          label="Capital needed"
+          sub={option ? `${hold ? "Your" : "The"} ${option.margin} + ${topUp} USDC` : `${hold ? `Your ${hold.symbol}` : "The spot"} + ${usd} USDC margin`}
+          className="col-span-2"
+        >
+          {formatUsd(est.capitalUsd)}
+        </Tile>
       </dl>
 
-      <section aria-labelledby="cg-checks" className="rounded-lg border p-3">
+      <section aria-labelledby={`${ids}-safe`} className="rounded-lg border p-3">
         <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-          <h3 id="cg-checks" className="text-sm font-semibold">
-            CoinGecko checks
+          <h3 id={`${ids}-safe`} className="text-sm font-semibold">
+            Why this is safe
           </h3>
           <GradeBadge state={row} />
         </div>
@@ -290,11 +387,13 @@ function Estimates({
             </li>
           ))}
         </ul>
-        <p className="mt-2 text-xs text-muted-foreground">via CoinGecko</p>
+        <CoinGeckoCredit className="mt-2">Checks via</CoinGeckoCredit>
       </section>
 
-      <section aria-labelledby="in-one-tx" className="rounded-lg border p-3">
-        <h3 id="in-one-tx" className="mb-2 text-sm font-semibold">
+      <RiskLine />
+
+      <section aria-labelledby={`${ids}-steps`} className="rounded-lg border p-3">
+        <h3 id={`${ids}-steps`} className="mb-2 text-sm font-semibold">
           In one transaction
         </h3>
         <ol className="flex flex-col gap-1.5">
@@ -331,6 +430,30 @@ function Estimates({
   );
 }
 
+/** "Recommended minimum: $X", and the warning when the size is under it or no size gets there. */
+function MinimumLine({ minimumUsd, amountUsd }: { minimumUsd: number | null; amountUsd: number }) {
+  const low = minimumUsd === null || amountUsd < minimumUsd;
+  return (
+    <div className="text-[13px]">
+      <p className="text-muted-foreground">
+        {minimumUsd === null ? (
+          "No size keeps fees under a quarter of 30 days' earnings"
+        ) : (
+          <>
+            Recommended minimum: <span className="font-mono text-foreground">{formatUsd(Math.ceil(minimumUsd))}</span>
+          </>
+        )}
+      </p>
+      {low && (
+        <p role="note" className="mt-1 flex items-center gap-1.5 text-warning">
+          <TriangleAlert aria-hidden="true" className="size-3.5 flex-none" strokeWidth={2.5} />
+          {FEES_CANCEL_YIELD}
+        </p>
+      )}
+    </div>
+  );
+}
+
 const STATE_VARIANT = { pass: "positive", warn: "warning", none: "secondary" } as const;
 
 function StateIcon({ state }: { state: CheckState }) {
@@ -338,9 +461,9 @@ function StateIcon({ state }: { state: CheckState }) {
   return <Icon aria-hidden="true" strokeWidth={2.5} />;
 }
 
-function Tile({ label, sub, children }: { label: string; sub: string; children: React.ReactNode }) {
+function Tile({ label, sub, children, className }: { label: string; sub: React.ReactNode; children: React.ReactNode; className?: string }) {
   return (
-    <div className="rounded-lg border px-3 py-2.5">
+    <div className={cn("rounded-lg border px-3 py-2.5", className)}>
       <dt className="text-xs text-muted-foreground">{label}</dt>
       <dd className="mt-0.5 font-mono text-lg font-semibold">{children}</dd>
       <dd className="text-xs text-muted-foreground">{sub}</dd>
@@ -367,6 +490,11 @@ function Preview({ row, build, est, hold }: { row: SpotRow; build: Built<HedgeQu
       ? null
       : hedgeReturn({ amountUsd, hourlyRate: row.hourlyRate, stakingYield, feesUsd: est.feesUsd, capitalUsd: est.capitalUsd, holdDays: HOLD_DAYS });
   const apr = parts?.netApr ?? null;
+  // The quote's real network fee, once to open and once to close, at the SOL price the row was priced at.
+  const minimum =
+    est.feesBps === null || row.solUsd === null
+      ? undefined
+      : minimumFor(row, est.feesBps, networkFeesUsd(quote.networkFeeLamports, 2, row.solUsd), stakingYield);
   const shortUnits = Number(quote.short.baseUnits);
   const shortUsd = valueUsd(shortUnits, quote.short.markPriceUsd);
   // Phoenix trades in whole lots: what the rounded short leaves of the spot (in the perp's units: LST × exchange rate).
@@ -390,6 +518,7 @@ function Preview({ row, build, est, hold }: { row: SpotRow; build: Built<HedgeQu
 
   return (
     <div className="flex flex-col gap-3">
+      {minimum !== undefined && <MinimumLine minimumUsd={minimum} amountUsd={amountUsd} />}
       <dl className="flex flex-col gap-2.5 rounded-lg border p-3">
         {hold ? (
           <Leg term="From your wallet">

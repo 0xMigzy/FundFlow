@@ -1,7 +1,8 @@
-// Pure functions that turn CoinGecko tickers into what Discover shows.
+// Pure functions that turn CoinGecko tickers into what Earn shows.
 // No network access here; src/lib/discover.ts loads the inputs.
 import type { AssetInfo, RwaInfo } from "@/lib/coingecko";
 import type { IntervalTicker } from "@/lib/funding-intervals";
+import type { HedgeKind } from "@/lib/hedge-row";
 import {
   aprChangePoints,
   bpsOfUsd,
@@ -124,7 +125,7 @@ export function summarizeVenues(markets: readonly Market[], logos: Record<string
 }
 
 // ---------------------------------------------------------------------------
-// Spot + perp: buy the coin on Jupiter, short its perp on Phoenix
+// Hedges: buy the coin on Jupiter, short its perp on Phoenix
 
 export type SpotPerpPick = {
   market: Market;
@@ -207,7 +208,7 @@ export function biggestMoves(
 }
 
 // ---------------------------------------------------------------------------
-// How it works, filled in from the top spot + perp hedge
+// How it works, filled in from the top USDC-margin hedge
 
 export type HowItWorksFigures = {
   asset: Asset;
@@ -240,4 +241,27 @@ export function howItWorksFigures(pick: SpotPerpPick, markets: readonly Market[]
     },
     week: { cumulativeUsd, earnedUsd, feesUsd: pick.feesUsd, netUsd: earnedUsd - pick.feesUsd },
   };
+}
+
+// ---------------------------------------------------------------------------
+// Earn's hero: the best staked hedge
+
+/** What the hero pick reads from a hedge row (a SpotRow). */
+type HeroCandidate = { kind: HedgeKind; returnOnCapital: number | null; marginOption: { buildable: boolean } | null };
+
+/**
+ * The staked hedge (JitoSOL, hSOL… as margin) Earn leads with: the highest
+ * return on capital among those that pay after fees and FundFlow can build;
+ * when none can be built yet, the highest among those that pay. Null when no
+ * staked hedge pays.
+ */
+export function earnHeroRow<R extends HeroCandidate>(rows: readonly R[]): R | null {
+  let best: R | null = null;
+  let bestBuildable: R | null = null;
+  for (const r of rows) {
+    if (r.kind !== "staked" || r.returnOnCapital === null || r.returnOnCapital <= 0) continue;
+    if (!best || r.returnOnCapital > best.returnOnCapital!) best = r;
+    if (r.marginOption?.buildable && (!bestBuildable || r.returnOnCapital > bestBuildable.returnOnCapital!)) bestBuildable = r;
+  }
+  return bestBuildable ?? best;
 }

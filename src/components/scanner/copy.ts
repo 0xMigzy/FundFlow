@@ -10,16 +10,15 @@ export type ScannerCopy = {
   tight?: boolean;
 };
 
-export const SPOT_COPY: ScannerCopy = {
-  title: "Spot + perp",
-  text: "Buy on Jupiter, short on Phoenix, collect funding every hour.",
-  note: `Returns are after fees, assuming a ${formatInteger(HOLD_DAYS)}-day hold.`,
+export const HEDGES_COPY: ScannerCopy = {
+  title: "Hedges",
+  text: "Hold the coin and short the same amount on Phoenix: price moves cancel out, and the short is paid funding every hour.",
+  note: `The margin backs the short: a staking token also earns staking, the coin itself ties up less, USDC works on every market. Returns are after fees, assuming a ${formatInteger(HOLD_DAYS)}-day hold.`,
 };
 
 export const PAIR_COPY: ScannerCopy = {
-  title: "Perp + perp funding scanner",
+  title: "Advanced",
   tight: true,
-  text:
-    "The same coin can pay different funding on two venues. Short it where the pay is high and long it where it is low, with one leg always on a Solana venue. " +
-    "You place both trades yourself; FundFlow only finds them.",
+  text: "Funding spreads · for experienced traders. You place both trades yourself.",
+  note: "The same coin can pay different funding on two venues: short it where the pay is high, long it where it is low, with one leg always on a Solana venue. Market data via CoinGecko.",
 };

@@ -36,7 +36,9 @@ import {
 import type { CheckInputs } from "@/lib/hedge-checks";
 import type { MarginOption } from "@/lib/hedge-row";
 import { spotRoundTrip } from "@/lib/jupiter";
-import { roundTripCostBps } from "@/lib/math";
+import { median, networkFeeLamports, networkFeesUsd, roundTripCostBps } from "@/lib/math";
+import { rpcCall } from "@/lib/solana-rpc";
+import { z } from "zod";
 import { fetchCollateralAssets, type MarginAsset } from "@/lib/phoenix-collateral";
 import { fetchStakePoolRate } from "@/lib/stake-pool";
 import { fetchPhoenixMarks, fetchSolanaFunding, withVenueFunding } from "@/lib/solana-funding";
@@ -175,6 +177,8 @@ function missingTable<T>(empty: T) {
 
 export type SpotData = {
   fetchedAt: number;
+  /** Estimated network fees to open and close a hedge, in USD; null when unknown. */
+  fixedFeesUsd: number | null;
   /** Standard hedges (USDC margin), each with the margin tokens its perp takes. */
   rows: SpotRow[];
   /** Staked and efficient hedges: one per Phoenix market × margin token, best return on capital first. */
@@ -290,6 +294,35 @@ async function loadMarginOptions(registry: readonly MarginAsset[], data: MarketD
 }
 
 /**
+ * Compute-unit limit of a one-click open or close: the most a simulated open used (336k CU, Jupiter swap +
+ * Phoenix deposit and order, in the efficient-hedge simulations) padded ×1.5 like computeUnitLimitFor.
+ */
+const TYPICAL_HEDGE_COMPUTE_UNITS = 504_000;
+/** One transaction to open, one to close. */
+const OPEN_AND_CLOSE = 2;
+const prioritizationSchema = z.array(z.object({ prioritizationFee: z.number() }));
+
+/**
+ * Network fees to open and close a hedge, in USD: base fee + the median recent
+ * priority fee × typical compute units, at CoinGecko's SOL price. Refreshed
+ * every 2 minutes, server only; null when the RPC or the price is unavailable.
+ * Also returns the SOL price, so a quote's real network fee can be priced the same way.
+ */
+async function getHedgeNetworkFees(): Promise<{ fixedFeesUsd: number | null; solUsd: number | null }> {
+  "use cache";
+  cacheLife({ stale: 60, revalidate: 120, expire: 3600 });
+  const [fees, prices] = await Promise.all([
+    rpcCall("getRecentPrioritizationFees", [[]], prioritizationSchema).catch(orEmpty("Priority fees", null)),
+    getCheckPrices(["solana"]).catch(orEmpty("SOL price", {} as Record<string, number>)),
+  ]);
+  const solUsd = prices.solana ?? null;
+  if (!fees || solUsd === null) return { fixedFeesUsd: null, solUsd };
+  const price = Math.ceil(median(fees.map((f) => f.prioritizationFee)) ?? 0);
+  const lamports = networkFeeLamports({ signatures: 1, computeUnitPriceMicroLamports: price, computeUnitLimit: TYPICAL_HEDGE_COMPUTE_UNITS });
+  return { fixedFeesUsd: networkFeesUsd(lamports, OPEN_AND_CLOSE, solUsd), solUsd };
+}
+
+/**
  * Spot + perp rows: standard hedges on Phoenix markets whose spot token passed
  * the Jupiter checks, and staked and efficient hedges on every Phoenix market
  * a margin token backs, with fees, CoinGecko checks and grades.
@@ -297,11 +330,12 @@ async function loadMarginOptions(registry: readonly MarginAsset[], data: MarketD
 export async function getSpotRows(): Promise<SpotData> {
   "use cache";
   cacheLife({ stale: 60, revalidate: 120, expire: 3600 });
-  const [data, stored, pairs, registry] = await Promise.all([
+  const [data, stored, pairs, registry, network] = await Promise.all([
     getMarketData(),
     getStored(),
     getPairData().catch(orEmpty("Market median", null)),
     fetchCollateralAssets().catch(orEmpty("Phoenix collateral registry", [] as MarginAsset[])),
+    getHedgeNetworkFees(),
   ]);
   const input = { markets: data.markets, spotMints: data.spotMints, ...stored, now: new Date() };
   const standard: CheckTarget[] = buildSpotRows(input).map((r) => ({
@@ -323,8 +357,9 @@ export async function getSpotRows(): Promise<SpotData> {
   const [checkInputs, marginOptions] = await Promise.all([loadCheckInputs([...standard, ...backed], pairs), loadMarginOptions(registry, data, stored.quotes)]);
   return {
     fetchedAt: data.fetchedAt,
-    rows: buildSpotRows({ ...input, checkInputs, marginOptions }),
-    efficientRows: buildEfficientRows({ markets: data.markets, weeks: stored.weeks, dayAgoRates: stored.dayAgoRates, now: input.now, marginOptions, checkInputs }),
+    fixedFeesUsd: network.fixedFeesUsd,
+    rows: buildSpotRows({ ...input, checkInputs, marginOptions, ...network }),
+    efficientRows: buildEfficientRows({ markets: data.markets, weeks: stored.weeks, dayAgoRates: stored.dayAgoRates, now: input.now, marginOptions, checkInputs, ...network }),
     logos: data.logos,
   };
 }

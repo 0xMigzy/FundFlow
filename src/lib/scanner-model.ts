@@ -29,6 +29,7 @@ import {
   paidDays,
   pairFeesBps,
   priceDifference,
+  recommendedMinimumUsd,
   spotPerpFeesBps,
   spreadApr,
   spreadPerDayUsd,
@@ -76,6 +77,14 @@ export type SpotRow = HedgeRowFigures & {
   /** The Phoenix part of feesBps: taker fee twice and its spread. A margin token's fees are this plus its spotCostBps. */
   perpFeesBps: number;
   breakEvenDays: number | null;
+  /**
+   * Smallest size where the fees actually paid (feesBps, plus the open and
+   * close network fees) stay under a quarter of 30 days of funding + staking;
+   * null when no size gets there or the network fee isn't known.
+   */
+  recommendedMinimumUsd: number | null;
+  /** SOL's price (via CoinGecko) the network fees were converted at, so the dialog can price a quote's real fee; null when unknown. */
+  solUsd: number | null;
   netApr: number;
   /** Net yearly return (staking included) on everything the hedge ties up: capitalPer1000Usd per $1,000. */
   returnOnCapital: number | null;
@@ -113,16 +122,30 @@ export function isSpotLegVerified(quote: SpotQuote | undefined, mint: string | u
 /** The hedge every row's figures are worked out on, and the $1,000 capitalPer1000Usd is quoted for. */
 const PER_1000_USD = 1_000;
 
+/** The recommended minimum keeps fees under this share of this many days' earnings. */
+export const MINIMUM_WINDOW_DAYS = 30;
+export const MINIMUM_MAX_FEE_SHARE = 0.25;
+
 type RowContext = {
   weeks: Record<string, number[] | null>;
   dayAgoRates?: Record<string, number>;
   usOpen: boolean;
+  fixedFeesUsd: number | null;
+  solUsd: number | null;
 };
 
-const rowContext = (input: { weeks: Record<string, number[] | null>; dayAgoRates?: Record<string, number>; now: Date }): RowContext => ({
+const rowContext = (input: {
+  weeks: Record<string, number[] | null>;
+  dayAgoRates?: Record<string, number>;
+  now: Date;
+  fixedFeesUsd?: number | null;
+  solUsd?: number | null;
+}): RowContext => ({
   weeks: input.weeks,
   dayAgoRates: input.dayAgoRates,
   usOpen: isUsStockMarketOpen(input.now),
+  fixedFeesUsd: input.fixedFeesUsd ?? null,
+  solUsd: input.solUsd ?? null,
 });
 
 /** One Spot + perp row on a Phoenix market: fees, break-even, net APR and return on capital (staking included), checks and grade. */
@@ -176,6 +199,18 @@ function hedgeRow(
     feesBps,
     perpFeesBps: spotPerpFeesBps({ ...perp, spotCostBps: 0 }),
     breakEvenDays: days,
+    recommendedMinimumUsd:
+      ctx.fixedFeesUsd === null
+        ? null
+        : recommendedMinimumUsd({
+            feesBps,
+            fixedFeesUsd: ctx.fixedFeesUsd,
+            hourlyRate: m.hourlyRate,
+            stakingYield: row.figures.stakingYield,
+            windowDays: MINIMUM_WINDOW_DAYS,
+            maxFeeShare: MINIMUM_MAX_FEE_SHARE,
+          }),
+    solUsd: ctx.solUsd,
     netApr: projected.netApr,
     returnOnCapital: projected.returnOnCapital,
     checks: row.checks,
@@ -208,6 +243,9 @@ export function buildSpotRows(input: {
   checkInputs?: Record<string, CheckInputs>;
   /** Every margin token Phoenix's registry maps to a perp (src/lib/efficient-option.ts marginOption). */
   marginOptions?: readonly MarginOption[];
+  /** Estimated network fees to open and close a hedge, in USD; null when unknown. */
+  fixedFeesUsd?: number | null;
+  solUsd?: number | null;
 }): SpotRow[] {
   const ctx = rowContext(input);
   const nowSeconds = input.now.getTime() / 1000;
@@ -261,6 +299,8 @@ export function buildEfficientRows(input: {
   marginOptions: readonly MarginOption[];
   /** CoinGecko check inputs per asset key: the market median, Phoenix's mark and the coin's price. */
   checkInputs?: Record<string, CheckInputs>;
+  fixedFeesUsd?: number | null;
+  solUsd?: number | null;
 }): SpotRow[] {
   const ctx = rowContext(input);
   const rows: SpotRow[] = [];
@@ -298,6 +338,51 @@ export function buildEfficientRows(input: {
   return rows.sort((a, b) => (b.returnOnCapital ?? -Infinity) - (a.returnOnCapital ?? -Infinity) || b.netApr - a.netApr);
 }
 
+/** One margin a Hedges row offers: the row it makes and whether FundFlow can build it now. */
+export type MarginChoice = { margin: string; row: SpotRow; buildable: boolean };
+
+/** One market on the Hedges page: its margins (LSTs best return first, the coin, USDC last) and the one recommended. */
+export type HedgeMarket = { key: string; choices: MarginChoice[]; recommended: MarginChoice };
+
+const roc = (r: SpotRow) => r.returnOnCapital ?? -Infinity;
+
+/**
+ * Standard rows (USDC) and margin-token rows grouped per Phoenix market. The
+ * recommended margin has the highest return on capital among those that can
+ * be built (USDC always can); markets rank by it, best first.
+ */
+export function hedgeMarkets(rows: readonly SpotRow[], efficientRows: readonly SpotRow[]): HedgeMarket[] {
+  const byMarket = new Map<string, MarginChoice[]>();
+  for (const row of [...efficientRows, ...rows]) {
+    const key = historyKey(row.venue.id, row.symbol);
+    const list = byMarket.get(key) ?? [];
+    if (list.some((c) => c.margin === row.margin)) continue;
+    list.push({ margin: row.margin, row, buildable: row.marginOption?.buildable ?? true });
+    byMarket.set(key, list);
+  }
+  const order = (c: MarginChoice) => (c.row.kind === "staked" ? 0 : c.row.kind === "efficient" ? 1 : 2);
+  const markets = [...byMarket].map(([key, list]): HedgeMarket => {
+    const choices = list.sort((a, b) => order(a) - order(b) || roc(b.row) - roc(a.row));
+    const buildable = choices.filter((c) => c.buildable);
+    const pool = buildable.length > 0 ? buildable : choices;
+    const recommended = pool.reduce((best, c) => (roc(c.row) > roc(best.row) ? c : best));
+    return { key, choices, recommended };
+  });
+  return markets.sort((a, b) => roc(b.recommended.row) - roc(a.recommended.row) || b.recommended.row.netApr - a.recommended.row.netApr);
+}
+
+/** "JitoSOL · recommended · earns staking", "SOL · opens after mainnet test", "USDC". */
+export function marginChoiceLabel(choice: Pick<MarginChoice, "margin" | "buildable"> & { row: Pick<SpotRow, "kind"> }, recommended: boolean): string {
+  return [
+    choice.margin,
+    recommended ? "recommended" : null,
+    choice.row.kind === "staked" ? "earns staking" : null,
+    choice.buildable ? null : "opens after mainnet test",
+  ]
+    .filter(Boolean)
+    .join(" · ");
+}
+
 /** "B: funding paid 6 of 7 days, exit liquidity $2.1M" or "Building history: exit liquidity $2.1M". */
 export function gradeSummary(grade: Grade | null, facts: readonly string[]): string {
   const head = grade ?? "Building history";
@@ -310,15 +395,6 @@ export function gradeSummary(grade: Grade | null, facts: readonly string[]): str
  */
 export function topSpotRow(rows: readonly SpotRow[], kind: ScannerAsset["kind"]): SpotRow | null {
   return rows.find((r) => r.asset.kind === kind && r.netApr > 0) ?? null;
-}
-
-/** Discover's staked pick: the staked row with the best return on capital, among those that pay after fees. */
-export function bestStakedRow(rows: readonly SpotRow[]): SpotRow | null {
-  return rows.reduce<SpotRow | null>(
-    (best, r) =>
-      r.kind === "staked" && r.netApr > 0 && r.returnOnCapital !== null && (!best || r.returnOnCapital > (best.returnOnCapital ?? -Infinity)) ? r : best,
-    null
-  );
 }
 
 // ---------------------------------------------------------------------------

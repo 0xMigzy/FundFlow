@@ -1,6 +1,6 @@
 // "Hedge what you hold": which of a wallet's tokens Phoenix can hedge without
 // buying anything, and what that hedge returns. Pure: /api/holdings loads the
-// wallet (CoinGecko), Phoenix's live collateral registry and the Spot + perp rows.
+// wallet (CoinGecko), Phoenix's live collateral registry and the hedge rows.
 import type { WalletBalance } from "@/lib/coingecko";
 import { HEDGE_KIND_LABEL, type HedgeKind } from "@/lib/hedge-row";
 import { heldHedgeCapitalUsd, heldHedgeReturnOnCapital, heldHedgeUsdcUsd, scaledUiAmount } from "@/lib/math";
@@ -21,7 +21,7 @@ export type HoldingHedge = {
   kind: HedgeKind;
   /** "Staked hedge · use as margin, short SOL-PERP". */
   text: string;
-  /** The Spot + perp row of the Phoenix market shorted. */
+  /** The Hedges row of the Phoenix market shorted. */
   rowKey: string;
   /** "JitoSOL", "SOL"… or "USDC" (xStocks). */
   margin: string;
@@ -53,10 +53,10 @@ export type Holding = {
 
 export const NOT_HEDGEABLE = "Not hedgeable on Phoenix";
 
-/** /api/holdings' answer: the holdings and the Spot + perp rows their hedges short (for the hedge dialog). */
+/** /api/holdings' answer: the holdings and the Hedges rows their hedges short (for the hedge dialog). */
 export type HoldingsView = { holdings: Holding[]; rows: Record<string, SpotRow> };
 
-/** What a hedge of held tokens reads from a Spot + perp row. */
+/** What a hedge of held tokens reads from a Hedges row. */
 export type HedgeableRow = Pick<SpotRow, "key" | "symbol" | "asset" | "hourlyRate" | "perpFeesBps" | "marginOptions">;
 
 function hedgeFor(input: {
@@ -134,7 +134,7 @@ export function holdingsWithHedges(input: {
   balances: readonly WalletBalance[];
   /** Phoenix's live collateral registry. */
   registry: readonly MarginAsset[];
-  /** Standard Spot + perp rows (they carry each perp's margin options). */
+  /** Standard Hedges rows (they carry each perp's margin options). */
   rows: readonly HedgeableRow[];
   /** CoinGecko's xstocks-ecosystem category. */
   xstocks: readonly { id: string; symbol: string }[];

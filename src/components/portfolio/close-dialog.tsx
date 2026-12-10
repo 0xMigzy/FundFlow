@@ -85,8 +85,8 @@ function ClosePreview({ symbol, build }: { symbol: string; build: Built<CloseQuo
           {held ? `${efficient ? `${spot} and ` : ""}≈ ${usd(withdraw)} USDC` : `≈ ${usd(out + withdraw)} USDC (at least ${usd(minOut + withdraw)})`}
         </Row>
         <Row term="Phoenix withdrawal fee on close">
-          {formatUsd(quote.withdrawalFeeUsd)}
-          <Sub>not charged (FundFlow uses Phoenix&apos;s fee-free withdrawal)</Sub>
+          {formatUsd(quote.withdrawalFeeUsd)} · not charged
+          <Sub>FundFlow uses Phoenix&apos;s fee-free withdrawal</Sub>
         </Row>
         <Row term="Network fee">{formatUnits(BigInt(quote.networkFeeLamports), SOL_DECIMALS)} SOL</Row>
       </dl>

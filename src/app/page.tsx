@@ -1,29 +1,38 @@
 import { Suspense } from "react";
 
 import {
-  DiscoverMarket,
-  DiscoverMarketSkeleton,
+  EarnHero,
+  EarnHeroSkeleton,
+  EarnMarket,
+  EarnMarketSkeleton,
   VenueChips,
   VenueChipsSkeleton,
-} from "@/components/discover/discover-market";
-import { HedgeHoldings } from "@/components/discover/hedge-holdings";
+} from "@/components/earn/earn-market";
+import { HedgeHoldings } from "@/components/earn/hedge-holdings";
 import { PageHeading } from "@/components/page-heading";
+import { RiskLine } from "@/components/risk-line";
 
-export default function DiscoverPage() {
+export default function EarnPage() {
   return (
-    <section aria-labelledby="discover-title" className="flex flex-col gap-5">
+    <section aria-labelledby="earn-title" className="flex flex-col gap-5">
       <div className="flex flex-col gap-1.5">
-        <PageHeading id="discover-title">Discover</PageHeading>
+        <PageHeading id="earn-title">Earn</PageHeading>
         <p className="max-w-[880px] text-pretty text-muted-foreground">
-          <b className="font-semibold text-foreground">Get paid funding on Solana, without betting on price.</b>
+          Find, open and track price-neutral yield from funding and staking. CoinGecko checks every opportunity.
         </p>
         <Suspense fallback={<VenueChipsSkeleton />}>
           <VenueChips />
         </Suspense>
       </div>
+      <div className="flex flex-col gap-3">
+        <Suspense fallback={<EarnHeroSkeleton />}>
+          <EarnHero />
+        </Suspense>
+        <RiskLine />
+      </div>
       <HedgeHoldings />
-      <Suspense fallback={<DiscoverMarketSkeleton />}>
-        <DiscoverMarket />
+      <Suspense fallback={<EarnMarketSkeleton />}>
+        <EarnMarket />
       </Suspense>
     </section>
   );

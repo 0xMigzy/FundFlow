@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { AssetInfo, RwaInfo } from "./coingecko";
 import {
   biggestMoves,
+  earnHeroRow,
   howItWorksFigures,
   summarizeCategories,
   summarizeVenues,
@@ -167,5 +168,36 @@ describe("howItWorksFigures", () => {
     expect(figures.week.cumulativeUsd[0]).toBeCloseTo(1.44, 9);
     expect(figures.week.earnedUsd).toBeCloseTo(10.08, 9);
     expect(figures.week.netUsd).toBeCloseTo(10.08 - 2.55, 9);
+  });
+});
+
+describe("earnHeroRow", () => {
+  const row = (margin: string, kind: "standard" | "staked" | "efficient", returnOnCapital: number | null, buildable: boolean) => ({
+    margin,
+    kind,
+    returnOnCapital,
+    marginOption: kind === "standard" ? null : { buildable },
+  });
+
+  it("picks the buildable staked hedge with the best return on capital, over a better one that can't be built yet", () => {
+    const rows = [row("hSOL", "staked", 0.12, false), row("JitoSOL", "staked", 0.08, true), row("SOL", "efficient", 0.2, true), row("USDC", "standard", 0.3, false)];
+    expect(earnHeroRow(rows)?.margin).toBe("JitoSOL");
+  });
+
+  it("picks between buildable ones by return on capital", () => {
+    expect(earnHeroRow([row("JitoSOL", "staked", 0.08, true), row("hSOL", "staked", 0.09, true)])?.margin).toBe("hSOL");
+  });
+
+  it("falls back to the best return on capital when none can be built", () => {
+    expect(earnHeroRow([row("JitoSOL", "staked", 0.08, false), row("hSOL", "staked", 0.09, false)])?.margin).toBe("hSOL");
+  });
+
+  it("skips staked hedges that don't pay after fees or have no figure", () => {
+    expect(earnHeroRow([row("JitoSOL", "staked", -0.01, true), row("hSOL", "staked", null, true)])).toBeNull();
+    expect(earnHeroRow([row("JitoSOL", "staked", -0.01, true), row("hSOL", "staked", 0.02, false)])?.margin).toBe("hSOL");
+  });
+
+  it("is null without staked rows", () => {
+    expect(earnHeroRow([row("SOL", "efficient", 0.2, true)])).toBeNull();
   });
 });

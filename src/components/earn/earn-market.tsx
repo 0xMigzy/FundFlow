@@ -1,23 +1,25 @@
 import { Suspense } from "react";
 import { connection } from "next/server";
 
-import { BiggestMovesList, BiggestMovesSkeleton } from "@/components/discover/biggest-moves";
-import { CategoryTabs, type CategoryTab } from "@/components/discover/category-tabs";
-import { HowItWorks } from "@/components/discover/how-it-works";
-import { MarketDataUnavailable } from "@/components/discover/market-data-unavailable";
-import { PickCards } from "@/components/discover/pick-cards";
+import { CoinGeckoCredit } from "@/components/coingecko-credit";
+import { BiggestMovesList, BiggestMovesSkeleton } from "@/components/earn/biggest-moves";
+import { CategoryTabs, type CategoryTab } from "@/components/earn/category-tabs";
+import { HowItWorks } from "@/components/earn/how-it-works";
+import { MarketDataUnavailable } from "@/components/earn/market-data-unavailable";
+import { PickCards } from "@/components/earn/pick-cards";
+import { NoStakedHero, StakedHero } from "@/components/earn/staked-hero";
 import { RemoteLogo } from "@/components/remote-logo";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { getDiscoverData, type DiscoverData } from "@/lib/discover";
 import { formatInteger } from "@/lib/math";
 
-async function loadDiscover(): Promise<DiscoverData | null> {
+async function loadEarn(): Promise<DiscoverData | null> {
   await connection();
   try {
     return await getDiscoverData();
   } catch (error) {
-    console.error("Discover data unavailable:", error);
+    console.error("Earn data unavailable:", error);
     return null;
   }
 }
@@ -28,7 +30,7 @@ function venueLogos(data: DiscoverData): Record<string, string> {
 
 /** "Earn funding on 3 Solana venues:" with CoinGecko logos. Hidden without data. */
 export async function VenueChips() {
-  const data = await loadDiscover();
+  const data = await loadEarn();
   const live = data?.venues.filter((v) => v.live) ?? [];
   if (live.length === 0) return null;
   return (
@@ -72,17 +74,38 @@ function toCategoryTabs(data: DiscoverData): CategoryTab[] {
   }));
 }
 
-/** Picks, categories, moves and the filled-in how-it-works figures. */
-export async function DiscoverMarket() {
-  const data = await loadDiscover();
-  if (!data) {
-    return (
-      <>
-        <MarketDataUnavailable />
-        <HowItWorks figures={null} venueLogos={{}} />
-      </>
-    );
-  }
+/** The best staked hedge; the market-data notice when CoinGecko fails (EarnMarket then shows only How it works). */
+export async function EarnHero() {
+  const data = await loadEarn();
+  if (!data) return <MarketDataUnavailable />;
+  return data.hero ? <StakedHero row={data.hero} /> : <NoStakedHero />;
+}
+
+export function EarnHeroSkeleton() {
+  return (
+    <div aria-busy="true" className="flex">
+      <span className="sr-only" role="status">
+        Loading the best staked hedge…
+      </span>
+      <Card aria-hidden="true" variant="featured" className="flex-1 gap-3 px-6">
+        <Skeleton className="h-4 w-36" />
+        <div className="flex items-center gap-3">
+          <Skeleton className="size-10 rounded-full" />
+          <Skeleton className="h-8 w-[min(520px,80%)]" />
+        </div>
+        <Skeleton className="h-5 w-72 max-w-full" />
+        <Skeleton className="h-9 w-56 max-w-full" />
+        <Skeleton className="h-4 w-full max-w-[640px]" />
+        <Skeleton className="h-9 w-64 max-w-full" />
+      </Card>
+    </div>
+  );
+}
+
+/** The other picks, categories, moves and the filled-in how-it-works figures. */
+export async function EarnMarket() {
+  const data = await loadEarn();
+  if (!data) return <HowItWorks figures={null} venueLogos={{}} />;
   return (
     <>
       <PickCards
@@ -90,7 +113,6 @@ export async function DiscoverMarket() {
         spotPerpGrade={data.spotPerpGrade}
         spotRowsEmpty={data.spotRowsEmpty}
         perpPerp={data.perpPerp}
-        bestStaked={data.bestStaked}
       />
       <div className="grid grid-cols-[repeat(auto-fit,minmax(min(320px,100%),1fr))] gap-4">
         <section aria-labelledby="categories-title" className="flex">
@@ -98,6 +120,7 @@ export async function DiscoverMarket() {
             <CardHeader>
               <CardTitle render={<h2 id="categories-title" />}>Where funding is highest</CardTitle>
               <CardDescription>Yearly rate shorts are paid, by type of coin. Highest first.</CardDescription>
+              <CoinGeckoCredit>Rates and categories via</CoinGeckoCredit>
             </CardHeader>
             <CardContent>
               <CategoryTabs categories={toCategoryTabs(data)} />
@@ -109,6 +132,7 @@ export async function DiscoverMarket() {
             <CardHeader>
               <CardTitle render={<h2 id="moves-title" />}>Biggest moves today</CardTitle>
               <CardDescription>Funding rates that changed the most in the last 24 hours.</CardDescription>
+              <CoinGeckoCredit>Rates via</CoinGeckoCredit>
             </CardHeader>
             <CardContent>
               <Suspense fallback={<BiggestMovesSkeleton />}>
@@ -142,15 +166,15 @@ function SectionSkeleton({ rows }: { rows: number }) {
   );
 }
 
-/** Same shape as DiscoverMarket while the data loads. */
-export function DiscoverMarketSkeleton() {
+/** Same shape as EarnMarket while the data loads. */
+export function EarnMarketSkeleton() {
   return (
     <div aria-busy="true" className="contents">
       <span className="sr-only" role="status">
         Loading funding rates…
       </span>
       <ul aria-hidden="true" className="grid grid-cols-[repeat(auto-fit,minmax(min(280px,100%),1fr))] gap-4">
-        {[0, 1, 2].map((i) => (
+        {[0, 1].map((i) => (
           <li key={i} className="flex">
             <Card variant="featured" className="flex-1 gap-3 px-6">
               <Skeleton className="h-4 w-28" />

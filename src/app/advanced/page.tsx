@@ -8,9 +8,9 @@ import { ScannerLoading, ScannerUnavailable } from "@/components/scanner/scanner
 import { getPairData } from "@/lib/market-data";
 import type { PairData } from "@/lib/pair-data";
 
-export const metadata: Metadata = { title: "Perp + perp" };
+export const metadata: Metadata = { title: "Advanced" };
 
-export default function PerpPerpPage() {
+export default function AdvancedPage() {
   return (
     <Suspense
       fallback={
@@ -19,18 +19,18 @@ export default function PerpPerpPage() {
         </section>
       }
     >
-      <PerpPerpResults />
+      <AdvancedResults />
     </Suspense>
   );
 }
 
-async function PerpPerpResults() {
+async function AdvancedResults() {
   await connection();
   let data: PairData;
   try {
     data = await getPairData();
   } catch (error) {
-    console.error("Perp + perp data unavailable:", error);
+    console.error("Advanced data unavailable:", error);
     return (
       <section aria-labelledby="pair-title" className="flex flex-col gap-4">
         <ScannerUnavailable id="pair-title" copy={PAIR_COPY} />

@@ -760,3 +760,64 @@ describe("hedgeReturn for each margin (USDC and every Phoenix margin token)", ()
     );
   });
 });
+
+import { recommendedMinimumUsd, networkFeesUsd } from "@/lib/math";
+
+describe("recommendedMinimumUsd", () => {
+  const base = { windowDays: 30, maxFeeShare: 0.25 };
+  // 0.01% an hour ≈ 87.6% APR: 7.2% of the size over 30 days.
+  const hourlyRate = 0.0001;
+
+  it("USDC margin: fixed ÷ (25% × 30 days of funding − fee rate)", () => {
+    const m = recommendedMinimumUsd({ ...base, feesBps: 40, fixedFeesUsd: 0.5, hourlyRate, stakingYield: null })!;
+    expect(m).toBeCloseTo(0.5 / (0.25 * 0.072 - 0.004), 9);
+    // At that size the fees are exactly a quarter of the earnings.
+    expect(bpsOfUsd(m, 40) + 0.5).toBeCloseTo(0.25 * fundingOverDaysUsd(m, hourlyRate, 30), 9);
+  });
+
+  it("staked margin: staking counts toward the earnings and lowers the minimum", () => {
+    const withStaking = recommendedMinimumUsd({ ...base, feesBps: 40, fixedFeesUsd: 0.5, hourlyRate, stakingYield: 0.073 })!;
+    expect(withStaking).toBeCloseTo(0.5 / (0.25 * (0.072 + (0.073 * 30) / 365) - 0.004), 9);
+    expect(withStaking).toBeLessThan(recommendedMinimumUsd({ ...base, feesBps: 40, fixedFeesUsd: 0.5, hourlyRate, stakingYield: null })!);
+  });
+
+  it("efficient margin (no staking): same as funding alone with its own fee rate", () => {
+    expect(recommendedMinimumUsd({ ...base, feesBps: 25, fixedFeesUsd: 0.2, hourlyRate, stakingYield: null })).toBeCloseTo(0.2 / (0.018 - 0.0025), 9);
+  });
+
+  it("null when proportional fees eat a quarter of the earnings at any size", () => {
+    expect(recommendedMinimumUsd({ ...base, feesBps: 200, fixedFeesUsd: 0.5, hourlyRate, stakingYield: null })).toBeNull();
+    expect(recommendedMinimumUsd({ ...base, feesBps: 10, fixedFeesUsd: 0.5, hourlyRate: -0.0001, stakingYield: null })).toBeNull();
+  });
+
+  it("no fixed fees: any size works", () => {
+    expect(recommendedMinimumUsd({ ...base, feesBps: 10, fixedFeesUsd: 0, hourlyRate, stakingYield: null })).toBe(0);
+  });
+});
+
+describe("networkFeesUsd", () => {
+  it("lamports → SOL × transactions × SOL price", () => {
+    expect(networkFeesUsd(105_000, 2, 200)).toBeCloseTo(0.000105 * 2 * 200, 12);
+  });
+});
+
+import { startingHedgeSizeUsd } from "@/lib/math";
+
+describe("startingHedgeSizeUsd", () => {
+  it("rounds the recommended minimum up to a whole $10", () => {
+    expect(startingHedgeSizeUsd(231.4, 1_000)).toBe(240);
+    expect(startingHedgeSizeUsd(0.5, 1_000)).toBe(10);
+  });
+
+  it("keeps a minimum that is already a whole $10", () => {
+    expect(startingHedgeSizeUsd(250, 1_000)).toBe(250);
+  });
+
+  it("never opens below $10", () => {
+    expect(startingHedgeSizeUsd(0, 1_000)).toBe(10);
+  });
+
+  it("falls back without a recommended minimum", () => {
+    expect(startingHedgeSizeUsd(null, 1_000)).toBe(1_000);
+  });
+});

@@ -4,9 +4,9 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useLayoutEffect, useRef } from "react";
 import {
-  ArrowRightLeft,
   ChartLine,
-  Compass,
+  Coins,
+  ShieldCheck,
   Wallet,
   type LucideIcon,
 } from "lucide-react";
@@ -14,11 +14,12 @@ import { cn } from "cn";
 
 import { buttonVariants } from "@/components/ui/button";
 
-const TABS: { href: string; label: string; icon: LucideIcon }[] = [
-  { href: "/", label: "Discover", icon: Compass },
-  { href: "/spot-perp", label: "Spot + perp", icon: ArrowRightLeft },
-  { href: "/perp-perp", label: "Perp + perp", icon: ChartLine },
+// Advanced is last and secondary: set apart and muted until it's the current page.
+const TABS: { href: string; label: string; icon: LucideIcon; secondary?: boolean }[] = [
+  { href: "/", label: "Earn", icon: Coins },
+  { href: "/hedges", label: "Hedges", icon: ShieldCheck },
   { href: "/portfolio", label: "Portfolio", icon: Wallet },
+  { href: "/advanced", label: "Advanced", icon: ChartLine, secondary: true },
 ];
 
 /**
@@ -96,7 +97,7 @@ export function MainNav() {
         aria-hidden="true"
         className="pointer-events-none absolute top-0 left-0 size-0 origin-top-left rounded-md bg-card opacity-0 shadow-sm transition-transform duration-200 ease-[cubic-bezier(0.2,0.8,0.2,1)] max-sm:hidden"
       />
-      {TABS.map(({ href, label, icon: Icon }) => {
+      {TABS.map(({ href, label, icon: Icon, secondary }) => {
         const current = pathname === href;
         return (
           <Link
@@ -106,6 +107,8 @@ export function MainNav() {
             className={cn(
               buttonVariants({ variant: "segment", size: "segment" }),
               "relative z-10",
+              secondary &&
+                "font-normal sm:ml-3 sm:before:pointer-events-none sm:before:absolute sm:before:top-1/2 sm:before:-left-2 sm:before:h-4 sm:before:w-px sm:before:-translate-y-1/2 sm:before:bg-border max-sm:border-l",
               "sm:aria-[current=page]:not-group-data-ready/seg:bg-card sm:aria-[current=page]:not-group-data-ready/seg:shadow-sm",
               "max-sm:min-h-[52px] max-sm:flex-col max-sm:gap-[3px] max-sm:px-0.5 max-sm:py-1 max-sm:text-center max-sm:text-[11px] max-sm:leading-[1.15] max-sm:whitespace-normal max-sm:aria-[current=page]:bg-muted"
             )}

@@ -756,3 +756,34 @@ export function hedgeReturn(input: {
     stakingUsd,
   };
 }
+
+/**
+ * The smallest hedge whose fees actually paid stay under `maxFeeShare` of what
+ * it earns over `windowDays` (funding + staking). Proportional fees (bps of the
+ * size: Jupiter round trip, both Phoenix taker legs, spread) grow with the
+ * size; fixed ones (network fees to open and close) don't:
+ * fixed ÷ (share × earnings per $ over the window − fee rate). Null when no
+ * size gets there (the denominator is 0 or below).
+ */
+export function recommendedMinimumUsd(input: {
+  feesBps: number;
+  fixedFeesUsd: number;
+  hourlyRate: number;
+  stakingYield: number | null;
+  windowDays: number;
+  maxFeeShare: number;
+}): number | null {
+  const earnedPerUsd = fundingOverDaysUsd(1, input.hourlyRate, input.windowDays) + stakingOverDaysUsd(1, input.stakingYield ?? 0, input.windowDays);
+  const room = input.maxFeeShare * earnedPerUsd - bpsOfUsd(1, input.feesBps);
+  return room > 0 ? input.fixedFeesUsd / room : null;
+}
+
+/** Network fees in USD for `transactions` transactions of `lamports` each, at the SOL price. */
+export function networkFeesUsd(lamports: number, transactions: number, solUsd: number): number {
+  return lamportsToSol(lamports) * transactions * solUsd;
+}
+
+/** The hedge size Earn's "Start earning" opens with: the recommended minimum rounded up to a whole $10 (at least $10), or `fallbackUsd` without one. */
+export function startingHedgeSizeUsd(recommendedMinimumUsd: number | null, fallbackUsd: number): number {
+  return recommendedMinimumUsd === null ? fallbackUsd : Math.max(10, Math.ceil(recommendedMinimumUsd / 10) * 10);
+}

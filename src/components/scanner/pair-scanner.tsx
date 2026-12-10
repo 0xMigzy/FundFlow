@@ -156,10 +156,10 @@ export function PairScanner({ data }: { data: PairData }) {
                 : "No pairs match these filters."}
         </EmptyResults>
       ) : (
-        <div role="region" aria-label="Perp + perp funding pairs" tabIndex={0} className="relative overflow-x-auto rounded-[14px] border bg-card shadow-sm">
+        <div role="region" aria-label="Funding spread pairs" tabIndex={0} className="relative overflow-x-auto rounded-[14px] border bg-card shadow-sm">
           <table className="table-cards w-full min-w-[1120px] border-collapse text-[15px]">
             <caption className="sr-only">
-              Perp + perp funding pairs, each with a Solana leg: pairs between deep books with precise rates first, then by net
+              Funding spread pairs, each with a Solana leg: pairs between deep books with precise rates first, then by net
               APR after both venues&apos; taker fees, highest first.
             </caption>
             <thead>

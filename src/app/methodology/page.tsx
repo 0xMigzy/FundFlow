@@ -113,7 +113,7 @@ function workedExamples() {
       term: "Fees",
       formula: "Phoenix taker fee × 2 + Phoenix spread + Jupiter round trip",
       plain:
-        "Everything a Spot + perp hedge costs to get in and out, in basis points: Phoenix's taker fee to open and close, its bid-ask spread, and what buying and selling the coin on Jupiter loses.",
+        "Everything a hedge on Hedges costs to get in and out, in basis points: Phoenix's taker fee to open and close, its bid-ask spread, and what buying and selling the coin on Jupiter loses.",
       example: `${formatInteger(feesBps)} bps on ${formatUsd(amount)} = ${formatUsd(fees)}`,
     },
     {
@@ -134,7 +134,7 @@ function workedExamples() {
       term: "Return on capital",
       formula: `(${hold} days of funding + staking − fees) ÷ capital × 365 ÷ ${hold}`,
       plain:
-        "Net APR divides by the hedge size; this divides by everything the hedge ties up: the spot plus the same in USDC margin for a standard hedge, the spot plus the haircut top-up for an efficient one, and the size on each leg for Perp + perp.",
+        "Net APR divides by the hedge size; this divides by everything the hedge ties up: the spot plus the same in USDC margin for a standard hedge, the spot plus the haircut top-up for an efficient one, and the size on each leg for Advanced.",
       example: `(${formatUsd(week)} − ${formatUsd(fees)}) ÷ ${formatUsd(standardCapitalUsd(amount))} × 365 ÷ ${hold} ≈ ${formatPercent(
         returnOnCapital({ fundingUsd: week, stakingUsd: 0, feesUsd: fees, capitalUsd: standardCapitalUsd(amount), holdDays: HOLD_DAYS }) ?? 0
       )} (standard)`,
@@ -158,13 +158,13 @@ function workedExamples() {
       )}`,
     },
     {
-      term: "Spread (Perp + perp)",
+      term: "Spread (Advanced)",
       formula: "short venue rate − long venue rate",
       plain: "The gap between what two venues pay for the same coin.",
       example: `${formatPercent(shortApr)} − ${formatPercent(longApr)} = ${formatPercent(spread)} a year`,
     },
     {
-      term: "Net APR (Perp + perp)",
+      term: "Net APR (Advanced)",
       formula: `(${hold} days of spread − both legs' taker fees to open and close) ÷ size × 365 ÷ ${hold}`,
       plain: `What a pair keeps over a ${hold}-day hold on the size per side, after each venue's taker fee on the way in and out.`,
       example: `fees 2 × (3.5 + 5) = ${formatInteger(pairFeesBps(3.5, 5))} bps of ${formatUsd(PERP_PERP_SIZE_USD)} = ${formatUsd(
@@ -344,7 +344,7 @@ const SOURCES = [
   {
     name: "FundFlow snapshots",
     endpoint: "CoinGecko /derivatives, stored hourly",
-    use: "24-hour funding changes and the Funding flipped flag; for every other venue's market that can pair with a Solana venue, the hourly rates Perp + perp grades come from",
+    use: "24-hour funding changes and the Funding flipped flag; for every other venue's market that can pair with a Solana venue, the hourly rates Advanced grades come from",
     refresh: "Hourly",
   },
 ];
@@ -366,7 +366,7 @@ const CHECKS = [
   },
 ];
 
-/** Spot + perp hedges get four more checks from CoinGecko, cached 10 minutes (src/lib/hedge-checks.ts). */
+/** hedges on Hedges get four more checks from CoinGecko, cached 10 minutes (src/lib/hedge-checks.ts). */
 const COINGECKO_CHECKS = [
   {
     name: "Will it last",
@@ -412,7 +412,7 @@ export default function MethodologyPage() {
         <p className={LEAD}>Both are hedges: one position cancels the other&apos;s price moves, so what&apos;s left is the funding.</p>
         <div className="grid grid-cols-[repeat(auto-fit,minmax(min(380px,100%),1fr))] gap-3">
           <div className="flex flex-col gap-1.5 rounded-[10px] border px-4 py-3.5">
-            <h3 className="font-semibold">Spot + perp: Phoenix and Jupiter</h3>
+            <h3 className="font-semibold">Hedges: Phoenix and Jupiter</h3>
             <p className="text-sm text-muted-foreground">
               Buy a coin&apos;s Solana token on Jupiter and short the same amount as a perpetual on Phoenix. While
               shorts are paid, you collect funding every hour. Hedges are ranked by net APR after fees for a{" "}
@@ -431,7 +431,7 @@ export default function MethodologyPage() {
             </p>
           </div>
           <div className="flex flex-col gap-1.5 rounded-[10px] border px-4 py-3.5">
-            <h3 className="font-semibold">Perp + perp: {venueCount} venues, one leg on Solana</h3>
+            <h3 className="font-semibold">Advanced: {venueCount} venues, one leg on Solana</h3>
             <p className="text-sm text-muted-foreground">
               Short a coin where funding pays the most and long it where it pays the least, on two different venues, one of
               them a Solana venue ({solanaVenueNames}). Each coin gets one pair: the highest net APR after both
@@ -448,9 +448,9 @@ export default function MethodologyPage() {
           Supported markets and token eligibility
         </h2>
         <p className={LEAD}>
-          Perp + perp covers every perpetual CoinGecko reports on the {venueCount} venues below, crypto and TradFi, for coins a
+          Advanced covers every perpetual CoinGecko reports on the {venueCount} venues below, crypto and TradFi, for coins a
           Solana venue also lists (a pair always has a Solana leg). Two markets pair only when CoinGecko gives them the same
-          coin id, or the same RWA id for stocks; a ticker match alone is never enough. Spot + perp shows a Phoenix market
+          coin id, or the same RWA id for stocks; a ticker match alone is never enough. Hedges shows a Phoenix market
           only when all of these hold:
         </p>
         <ul className="mb-4 flex list-disc flex-col gap-1.5 pl-5">
@@ -586,7 +586,7 @@ export default function MethodologyPage() {
           Risk grades
         </h2>
         <p className={LEAD}>
-          Every hedge gets four checks; Spot + perp hedges get four more from CoinGecko. The grade counts the failures, and
+          Every hedge gets four checks; hedges on Hedges get four more from CoinGecko. The grade counts the failures, and
           its tooltip says it in plain words, e.g. &ldquo;B: funding paid 6 of 7 days, exit liquidity $2.1M, peg gap
           0.3%&rdquo;. A failed check warns you before you sign; it never blocks a hedge.
         </p>
@@ -597,7 +597,7 @@ export default function MethodologyPage() {
             </li>
           ))}
         </ul>
-        <p className="mb-2 text-sm font-semibold">Spot + perp, via CoinGecko</p>
+        <p className="mb-2 text-sm font-semibold">Hedges, via CoinGecko</p>
         <ul className="mb-4 flex list-disc flex-col gap-1.5 pl-5">
           {COINGECKO_CHECKS.map((c) => (
             <li key={c.name}>
@@ -619,7 +619,7 @@ export default function MethodologyPage() {
           it up every hour.
         </p>
         <p className="mt-2 text-sm text-muted-foreground">
-          <b className="font-semibold text-foreground">Perp + perp pairs.</b> The steady-funding check looks at the spread, hour
+          <b className="font-semibold text-foreground">Advanced pairs.</b> The steady-funding check looks at the spread, hour
           by hour where both legs have a rate: Solana legs from the venue&apos;s own history, other legs from FundFlow&apos;s hourly
           snapshots. Liquidity is checked on both legs. A pair gets a grade after {formatInteger(PAIR_MIN_GRADE_HOURS)} hours of
           history, shows &ldquo;Grade from N days of data&rdquo; until it has {formatInteger(STEADY_HISTORY_HOURS / 24)} days, and
@@ -633,7 +633,7 @@ export default function MethodologyPage() {
         </h2>
         <ul className="mt-2 flex list-disc flex-col gap-2 pl-5 text-sm text-muted-foreground">
           <li>
-            <b className="font-semibold text-foreground">Find and compare hedges.</b> Both scanners and Discover update
+            <b className="font-semibold text-foreground">Find and compare hedges.</b> Both scanners and Earn update
             from live market data every few minutes.
           </li>
           {ONE_CLICK && (
@@ -666,7 +666,7 @@ export default function MethodologyPage() {
             <b className="font-semibold text-foreground">Open the trade on the venue.</b> Trade ↗ opens the market on the
             venue in a new tab, where you place the order with your own account or wallet (Orderly has no trading page of its
             own; its link opens Orderly&apos;s market dashboard).
-            {ONE_CLICK ? " Perp + perp is always two trades you place yourself." : " For Spot + perp you buy the spot leg on Jupiter yourself."}
+            {ONE_CLICK ? " Advanced is always two trades you place yourself." : " On Hedges you buy the spot leg on Jupiter yourself."}
           </li>
           <li>
             <b className="font-semibold text-foreground">See your balances.</b> Connecting a wallet shows its SOL and USDC

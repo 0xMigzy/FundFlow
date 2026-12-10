@@ -126,6 +126,48 @@ export function StarButton({ starred, symbol, onToggle }: { starred: boolean; sy
   );
 }
 
+/** A compact margin picker: the design's field look on a native select (keyboard, screen reader and phone pickers for free). */
+export function MarginSelect({
+  id,
+  value,
+  options,
+  onChange,
+  disabled,
+  className,
+}: {
+  id: string;
+  value: string;
+  options: readonly { value: string; label: string }[];
+  onChange: (value: string) => void;
+  disabled?: boolean;
+  className?: string;
+}) {
+  return (
+    <div className={cn("flex items-center gap-2 text-[13px] text-muted-foreground", className)}>
+      <label htmlFor={id}>Margin</label>
+      <div className="relative max-w-[300px] min-w-0 flex-1 max-sm:max-w-none">
+        <select
+          id={id}
+          value={value}
+          disabled={disabled}
+          onChange={(e) => onChange(e.target.value)}
+          className={cn(
+            FIELD,
+            "h-9 w-full min-w-0 appearance-none truncate pr-8 pl-2.5 text-[13px] text-foreground outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 disabled:opacity-60 max-sm:h-11"
+          )}
+        >
+          {options.map((o) => (
+            <option key={o.value} value={o.value}>
+              {o.label}
+            </option>
+          ))}
+        </select>
+        <ChevronDown aria-hidden="true" className="pointer-events-none absolute top-1/2 right-2.5 size-4 -translate-y-1/2" />
+      </div>
+    </div>
+  );
+}
+
 export function CoinCell({
   image,
   symbol,

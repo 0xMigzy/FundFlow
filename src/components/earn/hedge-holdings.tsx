@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { useWallet } from "@solana/wallet-adapter-react";
 import { cn } from "cn";
 
+import { CoinGeckoCredit } from "@/components/coingecko-credit";
 import { HedgeButton, ONE_CLICK_READY } from "@/components/hedge/hedge-button";
 import { HedgeDialog } from "@/components/hedge/hedge-dialog";
 import { usePhoenixActivation } from "@/components/hedge/use-phoenix-activation";
@@ -76,7 +77,7 @@ export function HedgeHoldings() {
             Tokens in your wallet Phoenix can hedge without buying anything: keep them and short their perp. Return on capital is
             yearly, after Phoenix fees, over a {formatInteger(HOLD_DAYS)}-day hold.
           </CardDescription>
-          <p className="text-xs text-muted-foreground">Wallet data via CoinGecko</p>
+          <CoinGeckoCredit>Wallet data via</CoinGeckoCredit>
         </CardHeader>
         <CardContent className="px-0">
           {!current ? (
@@ -143,6 +144,9 @@ function HoldingsTable({ view }: { view: HoldingsView }) {
                 Token
               </th>
               <th scope="col" className={cn(TH, "text-right")}>
+                Return on capital
+              </th>
+              <th scope="col" className={cn(TH, "text-right")}>
                 Amount
               </th>
               <th scope="col" className={cn(TH, "text-right")}>
@@ -153,9 +157,6 @@ function HoldingsTable({ view }: { view: HoldingsView }) {
               </th>
               <th scope="col" className={TH}>
                 Suggested hedge
-              </th>
-              <th scope="col" className={cn(TH, "text-right")}>
-                Return on capital
               </th>
               <th scope="col" className={cn(TH, "pr-6 text-right")}>
                 <span className="sr-only">Action</span>
@@ -184,6 +185,21 @@ function HoldingsTable({ view }: { view: HoldingsView }) {
                         <div className="truncate text-xs text-muted-foreground">{h.name}</div>
                       </div>
                     </div>
+                  </td>
+                  <td data-label="Return on capital" className={cn(TD, "text-right")}>
+                    {h.hedge?.returnOnCapital == null ? (
+                      <span className="text-muted-foreground">
+                        <span aria-hidden="true">—</span>
+                        <span className="sr-only">None</span>
+                      </span>
+                    ) : (
+                      <>
+                        <div className={cn("font-mono font-semibold", h.hedge.returnOnCapital < 0 ? "text-destructive" : "text-positive")}>
+                          {formatPercent(h.hedge.returnOnCapital, { signed: true })}
+                        </div>
+                        <div className="text-xs text-muted-foreground">on {formatUsd(h.hedge.capitalUsd)}</div>
+                      </>
+                    )}
                   </td>
                   <td data-label="Amount" className={cn(TD, "text-right font-mono")}>
                     {formatTokenAmountShort(h.amount)}
@@ -216,21 +232,6 @@ function HoldingsTable({ view }: { view: HoldingsView }) {
                       </>
                     ) : (
                       <span className="text-muted-foreground">{h.reason}</span>
-                    )}
-                  </td>
-                  <td data-label="Return on capital" className={cn(TD, "text-right")}>
-                    {h.hedge?.returnOnCapital == null ? (
-                      <span className="text-muted-foreground">
-                        <span aria-hidden="true">—</span>
-                        <span className="sr-only">None</span>
-                      </span>
-                    ) : (
-                      <>
-                        <div className={cn("font-mono font-semibold", h.hedge.returnOnCapital < 0 ? "text-destructive" : "text-positive")}>
-                          {formatPercent(h.hedge.returnOnCapital, { signed: true })}
-                        </div>
-                        <div className="text-xs text-muted-foreground">on {formatUsd(h.hedge.capitalUsd)}</div>
-                      </>
                     )}
                   </td>
                   <td className="row-full row-action py-3.5 pr-6 text-right">

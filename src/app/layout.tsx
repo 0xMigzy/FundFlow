@@ -27,11 +27,11 @@ const jetbrainsMono = JetBrains_Mono({
 
 export const metadata: Metadata = {
   title: {
-    default: "FundFlow",
+    default: "FundFlow · Earn on SOL without betting on price",
     template: "%s · FundFlow",
   },
   description:
-    "Scan Solana perp venues for funding-rate hedges: spot-perp and perp-perp carry, ranked by net yield.",
+    "Earn on SOL without betting on price. Find, open and track price-neutral yield from funding and staking. CoinGecko checks every opportunity.",
 };
 
 export const viewport: Viewport = {

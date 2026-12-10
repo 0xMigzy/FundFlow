@@ -3,9 +3,14 @@ import type { NextConfig } from "next";
 const nextConfig: NextConfig = {
   /* config options here */
   cacheComponents: true,
-  // Pages cut from the app; temporary (307) so browsers don't cache them.
+  // Renamed pages and pages cut from the app, permanently (308) to their new home.
   redirects() {
-    return ["/alerts", "/venues"].map((source) => ({ source, destination: "/spot-perp", permanent: false }));
+    return [
+      { source: "/spot-perp", destination: "/hedges", permanent: true },
+      { source: "/perp-perp", destination: "/advanced", permanent: true },
+      { source: "/alerts", destination: "/hedges", permanent: true },
+      { source: "/venues", destination: "/hedges", permanent: true },
+    ];
   },
   partialPrefetching: true,
   turbopack: {

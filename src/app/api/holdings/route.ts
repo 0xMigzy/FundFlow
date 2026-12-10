@@ -13,7 +13,7 @@ import { HOLD_DAYS } from "@/lib/venues";
 
 // POST /api/holdings { wallet } → the wallet's tokens (CoinGecko) with the
 // hedge Phoenix offers on each (src/lib/holdings.ts). 503 { plan: true } when
-// the CoinGecko key or plan doesn't cover wallet data: Discover hides the section.
+// the CoinGecko key or plan doesn't cover wallet data: Earn hides the section.
 
 const rateLimit = routeRateLimiter(LOOKUP_RATE_LIMIT, "holdings");
 const bodySchema = z.object({ wallet: z.string().refine(isAddress) });

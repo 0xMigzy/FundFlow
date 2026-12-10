@@ -8,6 +8,7 @@ import { Check, TriangleAlert } from "lucide-react";
 import { cn } from "cn";
 
 import { PageHeading } from "@/components/page-heading";
+import { RiskLine } from "@/components/risk-line";
 import { CloseDialog } from "@/components/portfolio/close-dialog";
 import { Segmented } from "@/components/scanner/segmented";
 import { Badge } from "@/components/ui/badge";
@@ -122,6 +123,11 @@ function PortfolioBody({ view, onClose }: { view: PortfolioView; onClose: (symbo
     <>
       <Equity view={view} />
       <dl className="grid grid-cols-[repeat(auto-fit,minmax(180px,1fr))] gap-3">
+        <Stat
+          label="Return on capital"
+          value={view.returnOnCapital === null ? <Missing reason="Shown after a full day" /> : formatPercent(view.returnOnCapital)}
+          className={view.returnOnCapital !== null && view.returnOnCapital > 0 ? "text-positive" : undefined}
+        />
         <Stat label="In hedges" value={formatUsd(view.inHedgesUsd)} />
         <Stat
           label="Funding earned"
@@ -133,18 +139,15 @@ function PortfolioBody({ view, onClose }: { view: PortfolioView; onClose: (symbo
           value={view.stakingEarnedUsd === null ? <Missing reason="The stake pool isn't answering right now" /> : formatUsdFine(view.stakingEarnedUsd, { signed: true })}
           className={view.stakingEarnedUsd !== null && view.stakingEarnedUsd > 0 ? "text-positive" : undefined}
         />
-        <Stat
-          label="Return on capital"
-          value={view.returnOnCapital === null ? <Missing reason="Shown after a full day" /> : formatPercent(view.returnOnCapital)}
-        />
       </dl>
+      <RiskLine />
 
       <h2 className="mt-2 text-lg font-semibold">Open hedges</h2>
       {view.cards.length === 0 ? (
         <p className={cn(CARD, "p-6 text-muted-foreground")}>
           No open hedges. Open one from{" "}
-          <Link href="/spot-perp" className="font-medium text-foreground underline underline-offset-4">
-            Spot + perp
+          <Link href="/hedges" className="inline-flex min-h-11 items-center font-medium text-foreground underline underline-offset-4">
+            Hedges
           </Link>
           .
         </p>
@@ -271,6 +274,18 @@ function HedgeCardView({ card, onClose }: { card: HedgeCard; onClose: () => void
           {short ? `${tokens(short.size)} ${symbol}-PERP short` : "no Phoenix short"} · opened {formatDateTime(card.openedAt)}
         </p>
       </div>
+      <div className="flex-[1_1_160px]">
+        <div className="text-[13px] text-muted-foreground">Return on capital</div>
+        <div
+          className={cn(
+            "font-mono text-[22px] font-semibold",
+            card.returnOnCapital !== null && card.returnOnCapital > 0 && "text-positive"
+          )}
+        >
+          {card.returnOnCapital === null ? <Missing reason="Shown after a full day" /> : formatPercent(card.returnOnCapital)}
+        </div>
+        <div className="text-xs text-muted-foreground">On {formatUsd(card.capitalUsd)} put in</div>
+      </div>
       <div className="flex-[1_1_180px]">
         <div className="text-[13px] text-muted-foreground">Margin health</div>
         {short?.riskState ? (
@@ -322,11 +337,7 @@ function HedgeCardView({ card, onClose }: { card: HedgeCard; onClose: () => void
         )}
         <Detail term="Fees paid">
           {formatUsdFine(-card.feesUsd)}
-          <Note>Phoenix withdrawal fee on close: not charged (FundFlow uses Phoenix&apos;s fee-free withdrawal)</Note>
-        </Detail>
-        <Detail term="Return on capital">
-          {card.returnOnCapital === null ? <Missing reason="Shown after a full day" /> : formatPercent(card.returnOnCapital)}
-          <Note>On {formatUsd(card.capitalUsd)} put in</Note>
+          <Note>Phoenix withdrawal fee: $0 · not charged (FundFlow uses Phoenix&apos;s fee-free withdrawal)</Note>
         </Detail>
         <Detail term="Net PnL" tone={card.netPnlUsd === null ? undefined : card.netPnlUsd >= 0 ? "positive" : "negative"}>
           {card.netPnlUsd === null ? "—" : formatUsdFine(card.netPnlUsd, { signed: true })}

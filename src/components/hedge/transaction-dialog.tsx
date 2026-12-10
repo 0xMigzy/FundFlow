@@ -65,6 +65,7 @@ export function TransactionDialog<Q>({
   done,
   onRecorded,
   header,
+  unavailable,
   className,
 }: {
   title: string;
@@ -78,6 +79,8 @@ export function TransactionDialog<Q>({
   onRecorded?: () => void;
   /** Shown above the flow at every step: choices that change `body` re-quote. */
   header?: (step: HedgeFlowState<Q>["step"]) => React.ReactNode;
+  /** Why this request can't be quoted or signed right now (a margin that isn't open yet, say): shown instead of the flow. */
+  unavailable?: string | null;
   className?: string;
 }) {
   const [state, dispatch] = useReducer(hedgeFlow<Q>, { step: "quoting" });
@@ -104,7 +107,15 @@ export function TransactionDialog<Q>({
           <DialogDescription>{description}</DialogDescription>
         </DialogHeader>
         {open && header?.(state.step)}
-        {open && (
+        {open && unavailable && (
+          <>
+            <p role="status" className="rounded-lg bg-muted px-3 py-2.5 text-pretty">
+              {unavailable}
+            </p>
+            <Footer />
+          </>
+        )}
+        {open && !unavailable && (
           <Steps endpoint={endpoint} body={body} state={state} dispatch={dispatch} preview={preview} done={done} onRecorded={onRecorded} />
         )}
       </DialogContent>

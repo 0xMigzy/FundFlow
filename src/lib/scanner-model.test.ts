@@ -8,9 +8,10 @@ import type { MarginOption } from "./hedge-row";
 import { parseCollateralAssets } from "./phoenix-collateral";
 import {
   bestPairs,
-  bestStakedRow,
   buildEfficientRows,
   buildSpotRows,
+  hedgeMarkets,
+  marginChoiceLabel,
   DATA_DELAYED_AFTER_MS,
   filterRows,
   isDataDelayed,
@@ -25,6 +26,7 @@ import {
   type PairVenue,
   type RowFilters,
 } from "./scanner-model";
+import { recommendedMinimumUsd } from "./math";
 import { SPOT_QUOTE_MAX_AGE_SECONDS, type SpotQuote } from "./spot-quotes";
 import { historyKey, isSolanaVenue, venueById, VENUES } from "./venues";
 
@@ -469,9 +471,32 @@ describe("hedges with a margin token", () => {
     expect(standard.find((r) => r.symbol === "JUP")!.marginOptions).toEqual([]);
   });
 
-  it("picks Discover's staked hedge by return on capital among those that pay after fees", () => {
-    expect(bestStakedRow(efficient)?.margin).toBe("JitoSOL");
-    expect(bestStakedRow(efficient.filter((r) => r.margin !== "JitoSOL"))?.margin).toBe("hSOL");
-    expect(bestStakedRow(efficient.map((r) => ({ ...r, netApr: -0.01 })))).toBeNull();
+  it("carries a recommended minimum per row from its own fees, staking and the network fees", () => {
+    const priced = buildEfficientRows({ markets: phoenix, weeks, now: TUESDAY_NOON_ET, marginOptions: options, checkInputs, fixedFeesUsd: 0.1 });
+    const jito = priced.find((r) => r.margin === "JitoSOL")!;
+    expect(jito.recommendedMinimumUsd).toBeCloseTo(
+      recommendedMinimumUsd({ feesBps: 15, fixedFeesUsd: 0.1, hourlyRate: jito.hourlyRate, stakingYield: 0.06, windowDays: 30, maxFeeShare: 0.25 })!,
+      9
+    );
+    // Unknown network fee: no minimum shown.
+    expect(efficient.every((r) => r.recommendedMinimumUsd === null)).toBe(true);
+  });
+
+  it("groups one market per Phoenix perp, recommends the best buildable margin and labels each", () => {
+    const standard = buildSpotRows({ ...input, quotes: { ...QUOTES, "coin:sol": quote("SOLmint", 10, 60, 60) }, marginOptions: options });
+    const markets = hedgeMarkets(standard, efficient);
+    const sol = markets.find((m) => m.key === historyKey("phoenix", "SOL"))!;
+    // Staked first (best return on capital first), then the coin, USDC last.
+    expect(sol.choices.map((c) => c.margin)).toEqual(["JitoSOL", "hSOL", "SOL", "USDC"]);
+    // Only JitoSOL and USDC can be built; JitoSOL returns more on capital.
+    expect(sol.recommended.margin).toBe("JitoSOL");
+    expect(marginChoiceLabel(sol.recommended, true)).toBe("JitoSOL · recommended · earns staking");
+    expect(marginChoiceLabel(sol.choices[1], false)).toBe("hSOL · earns staking · opens after mainnet test");
+    expect(marginChoiceLabel(sol.choices[3], false)).toBe("USDC");
+    // BTC has only cbBTC, not buildable: it is still the row's figure.
+    expect(markets.find((m) => m.key === historyKey("phoenix", "BTC"))!.recommended.margin).toBe("cbBTC");
+    // Ranked by the recommended margin's return on capital.
+    const rocs = markets.map((m) => m.recommended.row.returnOnCapital ?? -Infinity);
+    expect(rocs).toEqual([...rocs].sort((a, b) => b - a));
   });
 });
