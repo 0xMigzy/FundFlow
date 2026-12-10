@@ -14,6 +14,7 @@ const open: HedgeOpen = {
   signature: "2mcGkoXrABhMEgTu6qCvJ8gdam49hXA3XqVHYCTsXsK6ekc7qU51fbGKtTjQeL6WhKCUgH2Ef29QY2ccayz3525U",
   wallet: WALLET,
   symbol: "SOL",
+  margin: "usdc",
   spotMint: SOL_MINT,
   spotDecimals: 9,
   spotUnits: "161500645",
@@ -24,6 +25,7 @@ const open: HedgeOpen = {
   feesUsd: 0.00394,
   networkFeeLamports: 7_558,
   openedAt: 1_796_825_849,
+  stakeRate: null,
 };
 
 const input = (overrides: Partial<PortfolioInput> = {}): PortfolioInput => ({
@@ -34,6 +36,7 @@ const input = (overrides: Partial<PortfolioInput> = {}): PortfolioInput => ({
   lotDecimals: { SOL: 2 },
   markPrices: { SOL: 61.89 },
   spotPrices: { [SOL_MINT]: 62 },
+  stakeRates: {},
   // 0.0013% an hour
   hourlyRates: { SOL: 0.000013 },
   cashUsd: 6.334824,
@@ -146,6 +149,50 @@ describe("buildPortfolio", () => {
       { takenAt: NOW - 3_600, equityUsd: 30 },
       { takenAt: NOW, equityUsd: expect.closeTo(30.01917, 5) },
     ]);
+  });
+});
+
+describe("buildPortfolio, efficient hedge", () => {
+  // The same 0.16 SOL short, backed by 0.126885578 JitoSOL held on Phoenix as margin, bought at a stake-pool rate of 1.30.
+  const JITOSOL = "J1toso1uCk3RLmjorhTtrVwY9HJ7X8V9yYac6Y7kGCPn";
+  const efficient: HedgeOpen = { ...open, margin: "JitoSOL", spotMint: JITOSOL, spotUnits: "126885578", marginUnits: "2000000", stakeRate: 1.3 };
+  const withJitoSol = (balance: string) => {
+    const state = structuredClone(traderState);
+    Object.assign(state.snapshot.subaccounts[0], { spotCollaterals: [{ assetIndex: 4294885475, symbol: "JitoSOL", balance, decimals: 9 }] });
+    return state;
+  };
+  const efficientInput = (balance = "126885578") =>
+    input({ open: [efficient], traderState: withJitoSol(balance), spotPrices: { [JITOSOL]: 81 }, stakeRates: { JitoSOL: 1.31 } });
+
+  it("shows the JitoSOL on Phoenix as the spot leg, its staking apart from funding, and the delta in SOL", () => {
+    const [card] = buildPortfolio(efficientInput()).cards;
+    expect(card.margin).toBe("JitoSOL");
+    expect(card.spot).toMatchObject({ units: 0.126885578, costUsd: 10, priceUsd: 81 });
+    // 0.126885578 JitoSOL × (1.31 − 1.30) SOL × $61.89
+    expect(card.stakingUsd).toBeCloseTo(0.0785295, 6);
+    // 0.126885578 × 1.31 = 0.16622 SOL against the 0.16 short
+    expect(card.netDeltaUnits).toBeCloseTo(0.0062201, 6);
+    expect(card.netDeltaUsd).toBeCloseTo(0.0062201 * 61.89, 5);
+    expect(card.marginUsd).toBe(2);
+  });
+
+  it("counts the JitoSOL once in equity: Phoenix's portfolio value already holds it", () => {
+    expect(buildPortfolio(efficientInput()).equityUsd).toBeCloseTo(20.00613, 5);
+  });
+
+  it("shows only what Phoenix still holds after it sold some JitoSOL in a liquidation", () => {
+    const [card] = buildPortfolio(efficientInput("100000000")).cards;
+    expect(card.spot.units).toBe(0.1);
+  });
+
+  it("names the token traded on Jupiter in the history", () => {
+    const view = buildPortfolio(efficientInput());
+    expect(view.history).toMatchObject([{ kind: "opened", symbol: "SOL", spotToken: "JitoSOL", spotUnits: 0.126885578 }]);
+    expect(buildPortfolio(input()).history).toMatchObject([{ kind: "opened", spotToken: "SOL" }]);
+  });
+
+  it("has no staking for a standard hedge", () => {
+    expect(buildPortfolio(input()).cards[0].stakingUsd).toBeNull();
   });
 });
 

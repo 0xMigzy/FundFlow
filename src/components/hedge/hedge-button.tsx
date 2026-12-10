@@ -23,11 +23,17 @@ export function HedgeButton({
   activation,
   disabled,
   onHedge,
+  label = "Hedge",
+  detail,
 }: {
   symbol: string;
   activation: Activation;
   disabled: boolean;
   onHedge: () => void;
+  /** "Hedge", or "Standard hedge" / "Efficient hedge" where a market offers both. */
+  label?: string;
+  /** A second, smaller line: "USDC margin" or "margin: JitoSOL". */
+  detail?: string;
 }) {
   const { setVisible } = useWalletModal();
   if (activation === "inactive") {
@@ -50,9 +56,13 @@ export function HedgeButton({
       disabled={disabled || activation === "checking"}
       aria-busy={activation === "checking"}
       onClick={activation === "disconnected" ? () => setVisible(true) : onHedge}
-      className={cn(ACTION, "bg-primary text-primary-foreground hover:bg-primary/90 disabled:opacity-50")}
+      className={cn(ACTION, "bg-primary text-primary-foreground hover:bg-primary/90 disabled:opacity-50", detail && "flex-col gap-0 py-1 leading-tight")}
     >
-      Hedge<span className="sr-only"> {symbol} in one click{activation === "disconnected" ? ", connect a wallet first" : ""}</span>
+      <span>
+        {label}
+        <span className="sr-only"> {symbol} in one click{activation === "disconnected" ? ", connect a wallet first" : ""}</span>
+      </span>
+      {detail && <span className="text-xs font-normal">{detail}</span>}
     </button>
   );
 }

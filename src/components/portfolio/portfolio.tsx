@@ -234,6 +234,8 @@ const riskLabel = (state: string) => {
 
 function HedgeCardView({ card, onClose }: { card: HedgeCard; onClose: () => void }) {
   const { symbol, short } = card;
+  // An efficient hedge's spot leg is its margin token, held on Phoenix as margin for the short.
+  const efficient = card.margin !== "usdc";
   const healthy = short?.riskState === "healthy";
   const tokens = (n: number) => formatTokenAmount(n, TOKEN_DECIMALS_SHOWN);
   return (
@@ -241,7 +243,8 @@ function HedgeCardView({ card, onClose }: { card: HedgeCard; onClose: () => void
       <div className="flex-[1_1_240px]">
         <h3 className="text-base font-semibold">{symbol} hedge · Phoenix</h3>
         <p className="mt-0.5 text-[13px] text-muted-foreground">
-          {tokens(card.spot.units)} {symbol} spot + {short ? `${tokens(short.size)} ${symbol}-PERP short` : "no Phoenix short"} · opened{" "}
+          {tokens(card.spot.units)} {efficient ? `${card.margin} on Phoenix` : `${symbol} spot`} +{" "}
+          {short ? `${tokens(short.size)} ${symbol}-PERP short` : "no Phoenix short"} · opened{" "}
           {formatDateTime(card.openedAt)}
         </p>
       </div>
@@ -271,6 +274,11 @@ function HedgeCardView({ card, onClose }: { card: HedgeCard; onClose: () => void
         <Detail term="Funding earned" tone={short && short.fundingUsd > 0 ? "positive" : undefined}>
           {short ? formatUsdFine(short.fundingUsd, { signed: true }) : "—"}
         </Detail>
+        {efficient && (
+          <Detail term="Staking earned" tone={card.stakingUsd !== null && card.stakingUsd > 0 ? "positive" : undefined}>
+            {card.stakingUsd === null ? "—" : formatUsdFine(card.stakingUsd, { signed: true })}
+          </Detail>
+        )}
         <Detail term="Fees paid">{formatUsdFine(-card.feesUsd)}</Detail>
         <Detail term="Net PnL" tone={card.netPnlUsd === null ? undefined : card.netPnlUsd >= 0 ? "positive" : "negative"}>
           {card.netPnlUsd === null ? "—" : formatUsdFine(card.netPnlUsd, { signed: true })}
@@ -283,7 +291,7 @@ function HedgeCardView({ card, onClose }: { card: HedgeCard; onClose: () => void
         <Detail term="Fees paid back in">
           {card.breakEvenDays === null ? "Not at today's rate" : card.breakEvenDays === 0 ? "Paid back" : formatDecimalDays(card.breakEvenDays)}
         </Detail>
-        <Detail term="Spot (Jupiter)">
+        <Detail term={efficient ? `${card.margin} (Phoenix margin)` : "Spot (Jupiter)"}>
           {formatUsd(card.spot.costUsd)} → {card.spot.valueUsd === null ? "—" : formatUsdFine(card.spot.valueUsd)}
         </Detail>
         {short && (
@@ -316,10 +324,10 @@ function detail(row: HistoryRow): string {
   const tokens = (n: number) => formatTokenAmount(n, TOKEN_DECIMALS_SHOWN);
   if (row.kind === "funding") return `${row.symbol}-PERP ${row.side} on Phoenix`;
   if (row.kind === "opened") {
-    return `Bought ${tokens(row.spotUnits)} ${row.symbol} on Jupiter, shorted ${tokens(row.shortSize)} ${row.symbol}-PERP on Phoenix at ${formatUsd(row.priceUsd)} · fees ${formatUsdFine(row.feesUsd)}`;
+    return `Bought ${tokens(row.spotUnits)} ${row.spotToken} on Jupiter, shorted ${tokens(row.shortSize)} ${row.symbol}-PERP on Phoenix at ${formatUsd(row.priceUsd)} · fees ${formatUsdFine(row.feesUsd)}`;
   }
   const funding = row.fundingUsd === null ? "" : ` · funding ${formatUsdFine(row.fundingUsd, { signed: true })}`;
-  return `Sold ${tokens(row.spotUnits)} ${row.symbol} on Jupiter, bought back ${tokens(row.shortSize)} ${row.symbol}-PERP at ${formatUsd(row.priceUsd)}${funding} · fees ${formatUsdFine(row.feesUsd)}`;
+  return `Sold ${tokens(row.spotUnits)} ${row.spotToken} on Jupiter, bought back ${tokens(row.shortSize)} ${row.symbol}-PERP at ${formatUsd(row.priceUsd)}${funding} · fees ${formatUsdFine(row.feesUsd)}`;
 }
 
 function History({ rows }: { rows: HistoryRow[] }) {

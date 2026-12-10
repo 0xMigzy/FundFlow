@@ -1,5 +1,18 @@
 import { describe, expect, it } from "vitest";
 import {
+  maintenanceMarginFraction,
+  stakingEarnedUsd,
+  takerFeeUsd,
+  capHeadroom,
+  efficientCapitalUsd,
+  haircutTopUpUsd,
+  lstShortBaseUnits,
+  pegGap,
+  returnOnCapital,
+  stakingOverDaysUsd,
+  stakingYield,
+  standardCapitalUsd,
+  usdcOnlyLiquidationPriceUsd,
   basisFundingDays,
   fundingRatio,
   shareOf,
@@ -73,6 +86,58 @@ import {
 // The worked examples on the design's methodology page: JUP hedge on Phoenix,
 // $1,000 per side, funding 0.0060% an hour.
 const HOURLY = 0.00006;
+
+describe("efficient hedge", () => {
+  it("tops up the haircut in USDC and ties up less capital than a standard hedge", () => {
+    // $1,000 of JitoSOL at a 20% haircut: $200 top-up, $1,200 of capital against $2,000.
+    expect(haircutTopUpUsd(1_000, 2_000)).toBe(200);
+    expect(efficientCapitalUsd(1_000, 2_000)).toBe(1_200);
+    expect(standardCapitalUsd(1_000)).toBe(2_000);
+  });
+
+  it("shorts the LST's SOL value, to the nearest lot", () => {
+    // Step A's $10 run: 0.127218 JitoSOL × 1.315969 = 0.16741 SOL → 0.17 (0.16 would leave 4.4% unhedged).
+    expect(lstShortBaseUnits(0.127218, 1.315969, 2)).toBe("0.17");
+    // $1,000: 12.7218 × 1.315969 = 16.7415 → 16.74.
+    expect(lstShortBaseUnits(12.7218, 1.315969, 2)).toBe("16.74");
+    expect(lstShortBaseUnits(5, 1, 0)).toBe("5");
+  });
+
+  it("annualises staking from the LST's price ratio to SOL 30 days apart", () => {
+    // 1.3100 → 1.3159 in 30 days: 0.4504% a month ≈ 5.48% a year.
+    expect(stakingYield(1.3159, 1.31, 30)).toBeCloseTo((1.3159 / 1.31 - 1) * (365 / 30), 12);
+    expect(stakingYield(1.3159, 0, 30)).toBeNull();
+    // 5.48% a year on $1,000 for 7 days ≈ $1.05.
+    expect(stakingOverDaysUsd(1_000, 0.0548, 7)).toBeCloseTo((1_000 * 0.0548 * 7) / 365, 12);
+  });
+
+  it("measures a margin token's peg to its underlying", () => {
+    // JitoSOL $78.63 against SOL $59.81 × 1.315969 = $78.71: −0.10%.
+    expect(pegGap(78.63, 59.81, 1.315969)).toBeCloseTo(78.63 / (59.81 * 1.315969) - 1, 12);
+    // cbBTC $90,300 against BTC $90,000: +0.33%.
+    expect(pegGap(90_300, 90_000)).toBeCloseTo(0.003333, 6);
+  });
+
+  it("returns funding and staking after fees on everything the hedge ties up", () => {
+    // $1,000 hedge, 7 days: $10.08 funding, $1.05 staking, $4.30 fees.
+    const efficient = returnOnCapital({ fundingUsd: 10.08, stakingUsd: 1.05, feesUsd: 4.3, capitalUsd: 1_200, holdDays: 7 });
+    expect(efficient).toBeCloseTo(((10.08 + 1.05 - 4.3) / 1_200) * (365 / 7), 12);
+    const standard = returnOnCapital({ fundingUsd: 10.08, stakingUsd: 0, feesUsd: 4.3, capitalUsd: 2_000, holdDays: 7 });
+    expect(standard).toBeCloseTo(((10.08 - 4.3) / 2_000) * (365 / 7), 12);
+    expect(returnOnCapital({ fundingUsd: 1, stakingUsd: 0, feesUsd: 0, capitalUsd: 0, holdDays: 7 })).toBeNull();
+  });
+
+  it("measures cap headroom, never below zero", () => {
+    expect(capHeadroom(BigInt(650), BigInt(409))).toBe(BigInt(241));
+    expect(capHeadroom(BigInt(650), BigInt(700))).toBe(BigInt(0));
+  });
+
+  it("prices liquidation on the USDC top-up alone when the LST's oracle is stale", () => {
+    // Step A's $1,000 case: $199.65 after the fee, 16.74 SOL short at $59.80, 2% maintenance → $70.32.
+    expect(usdcOnlyLiquidationPriceUsd({ collateralUsd: 199.65, shortUnits: 16.74, entryPriceUsd: 59.8, maintenanceFraction: 0.02 })).toBeCloseTo(70.32, 2);
+    expect(usdcOnlyLiquidationPriceUsd({ collateralUsd: 1, shortUnits: 0, entryPriceUsd: 59.8, maintenanceFraction: 0.02 })).toBeNull();
+  });
+});
 
 describe("CoinGecko checks", () => {
   it("takes the middle value, or the mean of the two middle ones", () => {
@@ -511,5 +576,30 @@ describe("perp + perp", () => {
 
   it("aligns two legs' hours and skips hours either leg is missing", () => {
     expect(alignedSpreads([0.0002, null, 0.0003, 0.0001], [0.0001, 0.0001, null, 0.0002])).toEqual([0.0002 - 0.0001, 0.0001 - 0.0002]);
+  });
+});
+
+describe("efficient hedge, building and following it", () => {
+  // Phoenix SOL on 10 Dec 2026: 25× up to 32,164,684 lots, then 1×; maintenance is half of initial margin.
+  const tiers = [
+    { maxLeverage: 25, maxSizeBaseLots: 32_164_684 },
+    { maxLeverage: 1, maxSizeBaseLots: 32_164_685 },
+  ];
+
+  it("takes the maintenance margin from the position's leverage tier", () => {
+    expect(maintenanceMarginFraction(tiers, 17, 5000)).toBeCloseTo(0.02, 12);
+    expect(maintenanceMarginFraction(tiers, 32_164_685, 5000)).toBeCloseTo(0.5, 12);
+    expect(maintenanceMarginFraction(tiers, 40_000_000, 5000)).toBeNull();
+  });
+
+  it("prices a taker fill's fee", () => {
+    // 0.17 SOL at $60 and 0.035%
+    expect(takerFeeUsd(0.17, 60, 0.00035)).toBeCloseTo(0.00357, 12);
+  });
+
+  it("values staking as the rate's rise on the tokens held, in the underlying's dollars", () => {
+    // 0.127 JitoSOL from 1.3159 to 1.3165 SOL each, SOL at $60
+    expect(stakingEarnedUsd(0.127, 1.3165, 1.3159, 60)).toBeCloseTo(0.004572, 9);
+    expect(stakingEarnedUsd(0.127, 1.3159, 1.3159, 60)).toBe(0);
   });
 });

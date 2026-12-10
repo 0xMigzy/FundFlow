@@ -4,6 +4,7 @@
 import type { Client } from "@libsql/client";
 import { z } from "zod";
 
+import type { HedgeMargin } from "@/lib/efficient-hedge-config";
 import { lamportsToSol } from "@/lib/math";
 import { USDC_MINT } from "@/lib/wallet";
 
@@ -14,13 +15,15 @@ export type HedgeOpen = {
   wallet: string;
   /** Phoenix market, as CoinGecko writes it (upper case). */
   symbol: string;
+  /** "usdc" for a standard hedge; for an efficient one the margin token (the spot leg, held as Phoenix margin). */
+  margin: HedgeMargin;
   spotMint: string;
   spotDecimals: number;
-  /** Spot tokens bought, raw units. */
+  /** Spot tokens bought, raw units; an efficient hedge's are what reached Phoenix's custody account. */
   spotUnits: string;
   /** USDC paid for them, raw units. */
   spotCostUnits: string;
-  /** USDC deposited on Phoenix as margin, raw units. */
+  /** USDC deposited on Phoenix as margin, raw units (an efficient hedge's haircut top-up). */
   marginUnits: string;
   /** Short size in base units ("0.16"). */
   shortSize: string;
@@ -30,6 +33,8 @@ export type HedgeOpen = {
   networkFeeLamports: number;
   /** Unix seconds. */
   openedAt: number;
+  /** Efficient hedges: underlying per margin token from its stake pool when recorded; null otherwise. */
+  stakeRate: number | null;
 };
 
 export type HedgeClose = {
@@ -119,17 +124,38 @@ const tokenUnits = (balances: { mint: string; owner?: string; uiTokenAmount: { a
 
 const feesUsd = (fill: PhoenixFill, lamports: number, solPriceUsd: number) => fill.feesUsd + lamportsToSol(lamports) * solPriceUsd;
 
-/** The hedge a landed one-click open recorded: spot from Jupiter's output and the wallet's USDC, short from Phoenix's fill. */
+/**
+ * The token an efficient open paid into Phoenix custody: the mint whose
+ * balance owned by `custodyOwner` (the trader's Phoenix wallet PDA) grew, and
+ * by how much; null for a standard hedge.
+ */
+export function custodyDeposit(transaction: unknown, custodyOwner: string): { mint: string; units: bigint } | null {
+  const tx = parseLanded(transaction);
+  for (const mint of new Set((tx.meta.postTokenBalances ?? []).filter((b) => b.owner === custodyOwner).map((b) => b.mint))) {
+    const units = tokenUnits(tx.meta.postTokenBalances, custodyOwner, mint) - tokenUnits(tx.meta.preTokenBalances, custodyOwner, mint);
+    if (units > BigInt(0)) return { mint, units };
+  }
+  return null;
+}
+
+/**
+ * The hedge a landed one-click open recorded: spot from Jupiter's output and the wallet's USDC, short from Phoenix's fill.
+ * An efficient hedge's spot is what reached Phoenix custody, owned by `efficient.custodyOwner`.
+ */
 export function hedgeOpenFromTransaction(input: {
   transaction: unknown;
   fill: PhoenixFill;
   spotMint: string;
   spotDecimals: number;
   solPriceUsd: number;
+  efficient?: { margin: string; custodyOwner: string; stakeRate: number };
 }): HedgeOpen {
   const tx = parseLanded(input.transaction);
   const wallet = tx.transaction.message.accountKeys[0];
-  const spotUnits = jupiterOutUnits(tx.meta.logMessages);
+  const { efficient } = input;
+  const deposit = efficient && custodyDeposit(input.transaction, efficient.custodyOwner);
+  if (efficient && deposit?.mint !== input.spotMint) throw new Error(`The transaction paid no ${efficient.margin} into Phoenix custody.`);
+  const spotUnits = deposit ? deposit.units : jupiterOutUnits(tx.meta.logMessages);
   const margin = sumMatches(tx.meta.logMessages, /^Program log: Transferring (\d+) tokens to global vault$/);
   const usdcSpent =
     tokenUnits(tx.meta.preTokenBalances, wallet, USDC_MINT) - tokenUnits(tx.meta.postTokenBalances, wallet, USDC_MINT);
@@ -137,6 +163,7 @@ export function hedgeOpenFromTransaction(input: {
     signature: tx.transaction.signatures[0],
     wallet,
     symbol: input.fill.symbol.toUpperCase(),
+    margin: efficient?.margin ?? "usdc",
     spotMint: input.spotMint,
     spotDecimals: input.spotDecimals,
     spotUnits: spotUnits.toString(),
@@ -147,26 +174,36 @@ export function hedgeOpenFromTransaction(input: {
     feesUsd: feesUsd(input.fill, tx.meta.fee, input.solPriceUsd),
     networkFeeLamports: tx.meta.fee,
     openedAt: tx.blockTime,
+    stakeRate: efficient?.stakeRate ?? null,
   };
 }
 
-/** The close of a hedge: USDC from selling the spot (Jupiter's output), USDC withdrawn from Phoenix, and the buy-back fill. */
+/**
+ * The close of a hedge: USDC from selling the spot (Jupiter's output), USDC withdrawn from Phoenix, and the buy-back fill.
+ * An efficient close also withdraws the margin token, so its USDC withdrawal is what the wallet's USDC grew by beyond the sale.
+ */
 export function hedgeCloseFromTransaction(input: {
   transaction: unknown;
   fill: PhoenixFill;
   spotUnits: string;
   realisedFundingUsd: number | null;
   solPriceUsd: number;
+  efficient?: boolean;
 }): HedgeClose {
   const tx = parseLanded(input.transaction);
+  const wallet = tx.transaction.message.accountKeys[0];
+  const proceeds = jupiterOutUnits(tx.meta.logMessages);
+  const withdrawn = input.efficient
+    ? tokenUnits(tx.meta.postTokenBalances, wallet, USDC_MINT) - tokenUnits(tx.meta.preTokenBalances, wallet, USDC_MINT) - proceeds
+    : sumMatches(tx.meta.logMessages, /^Program log: Withdraw request processed successfully: (\d+)$/);
   return {
     signature: tx.transaction.signatures[0],
-    wallet: tx.transaction.message.accountKeys[0],
+    wallet,
     symbol: input.fill.symbol.toUpperCase(),
     closedAt: tx.blockTime,
     spotUnits: input.spotUnits,
-    spotProceedsUnits: jupiterOutUnits(tx.meta.logMessages).toString(),
-    withdrawnUnits: sumMatches(tx.meta.logMessages, /^Program log: Withdraw request processed successfully: (\d+)$/).toString(),
+    spotProceedsUnits: proceeds.toString(),
+    withdrawnUnits: withdrawn.toString(),
     shortSize: String(Math.abs(input.fill.baseDelta)),
     shortExitUsd: input.fill.priceUsd,
     feesUsd: feesUsd(input.fill, tx.meta.fee, input.solPriceUsd),
@@ -221,16 +258,26 @@ export async function migrateHedges(db: Client): Promise<void> {
     ],
     "write"
   );
+  const existing = new Set((await db.execute("PRAGMA table_info(hedges)")).rows.map((r) => String(r.name)));
+  for (const [name, type] of HEDGE_COLUMNS_ADDED) {
+    if (!existing.has(name)) await db.execute(`ALTER TABLE hedges ADD COLUMN ${name} ${type}`);
+  }
 }
+
+/** Columns added to `hedges` after it was created: the efficient hedge's margin token and stake-pool rate at open. */
+const HEDGE_COLUMNS_ADDED = [
+  ["margin", "TEXT NOT NULL DEFAULT 'usdc'"],
+  ["stake_rate", "REAL"],
+] as const;
 
 export async function saveHedgeOpen(db: Client, h: HedgeOpen): Promise<void> {
   await db.execute({
     sql: `INSERT OR IGNORE INTO hedges (signature, wallet, symbol, spot_mint, spot_decimals, spot_units, spot_cost_units,
-            margin_units, short_size, short_entry_usd, fees_usd, network_fee_lamports, opened_at)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            margin_units, short_size, short_entry_usd, fees_usd, network_fee_lamports, opened_at, margin, stake_rate)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     args: [
       h.signature, h.wallet, h.symbol, h.spotMint, h.spotDecimals, h.spotUnits, h.spotCostUnits,
-      h.marginUnits, h.shortSize, h.shortEntryUsd, h.feesUsd, h.networkFeeLamports, h.openedAt,
+      h.marginUnits, h.shortSize, h.shortEntryUsd, h.feesUsd, h.networkFeeLamports, h.openedAt, h.margin, h.stakeRate,
     ],
   });
 }
@@ -261,6 +308,7 @@ const toOpen = (r: Record<string, unknown>): HedgeOpen => ({
   signature: String(r.signature),
   wallet: String(r.wallet),
   symbol: String(r.symbol),
+  margin: String(r.margin),
   spotMint: String(r.spot_mint),
   spotDecimals: Number(r.spot_decimals),
   spotUnits: String(r.spot_units),
@@ -271,6 +319,7 @@ const toOpen = (r: Record<string, unknown>): HedgeOpen => ({
   feesUsd: Number(r.fees_usd),
   networkFeeLamports: Number(r.network_fee_lamports),
   openedAt: Number(r.opened_at),
+  stakeRate: r.stake_rate === null ? null : Number(r.stake_rate),
 });
 
 /** A wallet's hedges, oldest first: still open, closed (with their close), and the closes themselves. */

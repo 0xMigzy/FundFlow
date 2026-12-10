@@ -7,6 +7,7 @@ import {
   getCategoryCoins,
   getCheckPrices,
   getExitLiquidityUsd,
+  getPriceHistory,
   getRwaPrices,
   getCoins,
   getExchangeLogos,
@@ -22,7 +23,11 @@ import { loadFundingIntervals, NO_INTERVALS, withFundingIntervals, type Interval
 import { loadFundingWeeks } from "@/lib/funding-weeks";
 import { loadHistorySlots, loadWeeks } from "@/lib/history";
 import { buildPairData, type PairData } from "@/lib/pair-data";
+import { EFFICIENT_HEDGE_ENABLED, EFFICIENT_MARGIN_TOKENS } from "@/lib/efficient-hedge-config";
+import { defaultMarginOption, efficientOption, STAKING_YIELD_DAYS, stakingYieldFromHistory, type EfficientOption } from "@/lib/efficient-option";
 import type { CheckInputs } from "@/lib/hedge-checks";
+import { fetchCollateralAssets } from "@/lib/phoenix-collateral";
+import { fetchStakePoolRate, STAKE_POOLS } from "@/lib/stake-pool";
 import { fetchPhoenixMarks, fetchSolanaFunding, withVenueFunding } from "@/lib/solana-funding";
 import { snapshotNear } from "@/lib/snapshot-store";
 import { buildSpotRows, xstockCoinId, type SpotRow } from "@/lib/scanner-model";
@@ -206,12 +211,63 @@ async function loadCheckInputs(
   );
 }
 
+/**
+ * The efficient hedge each row offers, from Phoenix's live collateral registry
+ * (switched-on tokens only) with the stake pool's rate and CoinGecko's staking
+ * yield, peg and exit liquidity; a source that fails leaves its figure out.
+ */
+async function loadEfficientOptions(rows: readonly SpotRow[], data: MarketData): Promise<Record<string, EfficientOption>> {
+  const registry = await fetchCollateralAssets().catch(orEmpty("Phoenix collateral registry", []));
+  const tokens = registry.filter((a) => EFFICIENT_MARGIN_TOKENS.includes(a.symbol) && a.isActive && a.mint);
+  if (tokens.length === 0) return {};
+  const mints = await getSolanaMints().catch(orEmpty("CoinGecko mints", {} as Record<string, string>));
+  const coinByMint = Object.fromEntries(Object.entries(mints).map(([coinId, mint]) => [mint, coinId]));
+  const out: Record<string, EfficientOption> = {};
+  const optionFor = async (token: (typeof tokens)[number], row: SpotRow): Promise<EfficientOption | null> => {
+    const underlyingId = data.spotCoinIds[row.asset.key];
+    if (!token.mint || !underlyingId) return null;
+    const tokenId = coinByMint[token.mint];
+    const staked = Boolean(STAKE_POOLS[token.symbol]);
+    const [rate, history, prices, liquidity] = await Promise.all([
+      staked ? fetchStakePoolRate(token.symbol).catch(orEmpty(`${token.symbol} stake pool`, null)) : null,
+      tokenId && staked
+        ? Promise.all([getPriceHistory(tokenId, STAKING_YIELD_DAYS), getPriceHistory(underlyingId, STAKING_YIELD_DAYS)]).catch(
+            orEmpty(`${token.symbol} price history`, null)
+          )
+        : null,
+      tokenId ? getCheckPrices([tokenId, underlyingId]).catch(orEmpty(`${token.symbol} price`, {} as Record<string, number>)) : {},
+      getExitLiquidityUsd(token.mint).catch(orEmpty(`${token.symbol} exit liquidity`, null)),
+    ]);
+    const priced = prices as Record<string, number>;
+    return efficientOption(token, {
+      exchangeRate: rate,
+      stakingYield: history ? stakingYieldFromHistory(history[0], history[1]) : null,
+      tokenUsd: tokenId ? (priced[tokenId] ?? null) : null,
+      underlyingUsd: priced[underlyingId] ?? null,
+      exitLiquidityUsd: liquidity,
+    });
+  };
+  await Promise.all(
+    rows.map(async (row) => {
+      const options = await Promise.all(tokens.filter((t) => t.perpSymbol === row.symbol).map((t) => optionFor(t, row)));
+      const best = defaultMarginOption(options.filter((o): o is EfficientOption => o !== null));
+      if (best) out[row.key] = best;
+    })
+  );
+  return out;
+}
+
 /** Spot + perp rows: Phoenix markets whose spot token passed the Jupiter checks, with fees, CoinGecko checks and grades. */
 export async function getSpotRows(): Promise<SpotData> {
   "use cache";
   cacheLife({ stale: 60, revalidate: 120, expire: 3600 });
   const [data, stored, pairs] = await Promise.all([getMarketData(), getStored(), getPairData().catch(orEmpty("Market median", null))]);
   const input = { markets: data.markets, spotMints: data.spotMints, ...stored, now: new Date() };
-  const checkInputs = await loadCheckInputs(buildSpotRows(input), data, pairs);
-  return { fetchedAt: data.fetchedAt, rows: buildSpotRows({ ...input, checkInputs }), logos: data.logos };
+  const first = buildSpotRows(input);
+  const [checkInputs, efficient] = await Promise.all([
+    loadCheckInputs(first, data, pairs),
+    EFFICIENT_HEDGE_ENABLED ? loadEfficientOptions(first, data) : ({} as Record<string, EfficientOption>),
+  ]);
+  const rows = buildSpotRows({ ...input, checkInputs }).map((r) => (efficient[r.key] ? { ...r, efficient: efficient[r.key] } : r));
+  return { fetchedAt: data.fetchedAt, rows, logos: data.logos };
 }

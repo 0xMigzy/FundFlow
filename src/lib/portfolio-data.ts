@@ -6,6 +6,7 @@ import { z } from "zod";
 
 import { SOL_DECIMALS } from "@/lib/hedge";
 import {
+  custodyDeposit,
   findPhoenixFill,
   hedgeCloseFromTransaction,
   hedgeOpenFromTransaction,
@@ -21,14 +22,17 @@ import {
 } from "@/lib/hedge-records";
 import { fetchJupiterPrices } from "@/lib/jupiter";
 import { getMarketData } from "@/lib/market-data";
+import { fetchCollateralAssets } from "@/lib/phoenix-collateral";
 import {
   fetchFundingHistory,
   fetchTraderFills,
   fetchTraderState,
   fundingOfPositionClosedAt,
+  phoenixCustodyOwner,
   phoenixLotDecimals,
   phoenixMarket,
 } from "@/lib/phoenix-sdk";
+import { fetchStakePoolRate } from "@/lib/stake-pool";
 import { buildPortfolio, type PortfolioView } from "@/lib/portfolio";
 import { PlainError, rpcCall } from "@/lib/solana-rpc";
 import { USDC_DECIMALS, USDC_MINT } from "@/lib/wallet";
@@ -63,7 +67,8 @@ export async function loadPortfolio(db: Client, wallet: Address, nowSeconds: num
   const loaded = await loadHedges(db, wallet);
   const records = { ...loaded, closes: await withRealisedFunding(db, loaded.closes) };
   const symbols = [...new Set(records.open.map((h) => h.symbol))];
-  const [traderState, fundingEvents, lotDecimals, snapshots, cash, marketData, marks, spotPrices] = await Promise.all([
+  const margins = [...new Set(records.open.flatMap((h) => (h.margin === "usdc" ? [] : [h.margin])))];
+  const [traderState, fundingEvents, lotDecimals, snapshots, cash, marketData, marks, spotPrices, stakeRates] = await Promise.all([
     fetchTraderState(wallet),
     fetchFundingHistory(wallet),
     phoenixLotDecimals(),
@@ -72,6 +77,7 @@ export async function loadPortfolio(db: Client, wallet: Address, nowSeconds: num
     getMarketData(),
     Promise.all(symbols.map(async (s) => [s, (await phoenixMarket(s)).markPriceUsd] as const)),
     fetchJupiterPrices(records.open.map((h) => h.spotMint)),
+    Promise.all(margins.map(async (m) => [m, await fetchStakePoolRate(m)] as const)),
   ]);
   const hourlyRates = Object.fromEntries(
     marketData.markets.filter((m) => m.venue.id === "phoenix").map((m) => [m.symbol.toUpperCase(), m.hourlyRate])
@@ -82,6 +88,7 @@ export async function loadPortfolio(db: Client, wallet: Address, nowSeconds: num
     lotDecimals,
     markPrices: Object.fromEntries(marks),
     spotPrices,
+    stakeRates: Object.fromEntries(stakeRates),
     hourlyRates,
     cashUsd: Number(cash) / 10 ** USDC_DECIMALS,
     fundingEvents,
@@ -151,6 +158,17 @@ export async function recordHedge(db: Client, signature: string): Promise<"opene
   const symbol = fill.symbol.toUpperCase();
   const solPriceUsd = (await fetchJupiterPrices([SOL_MINT]))[SOL_MINT] ?? 0;
   if (fill.baseDelta < 0) {
+    // An efficient hedge paid its spot into the trader's Phoenix custody account.
+    const custodyOwner = await phoenixCustodyOwner(wallet);
+    const deposit = custodyDeposit(transaction, custodyOwner);
+    if (deposit) {
+      const asset = (await fetchCollateralAssets()).find((a) => a.mint === deposit.mint);
+      if (!asset) throw new PlainError("The hedge's margin token isn't in Phoenix's collateral registry.");
+      const stakeRate = await fetchStakePoolRate(asset.symbol);
+      const efficient = { margin: asset.symbol, custodyOwner, stakeRate };
+      await saveHedgeOpen(db, hedgeOpenFromTransaction({ transaction, fill, spotMint: deposit.mint, spotDecimals: asset.decimals, solPriceUsd, efficient }));
+      return "opened";
+    }
     const mint = await spotMintFor(symbol);
     if (!mint) throw new PlainError(`FundFlow doesn't hedge ${symbol} with a spot token right now.`);
     const { value } = await rpcCall("getAccountInfo", [mint, { encoding: "jsonParsed", commitment: "confirmed" }], decimalsSchema);
@@ -162,7 +180,8 @@ export async function recordHedge(db: Client, signature: string): Promise<"opene
   const open = (await loadHedges(db, wallet)).open.filter((h) => h.symbol === symbol);
   if (open.length === 0) throw new PlainError(`No open ${symbol} hedge to close in FundFlow's records.`);
   const spotUnits = open.reduce((s, h) => s + BigInt(h.spotUnits), BigInt(0)).toString();
-  const close = hedgeCloseFromTransaction({ transaction, fill, spotUnits, realisedFundingUsd: null, solPriceUsd });
+  const efficient = open[0].margin !== "usdc";
+  const close = hedgeCloseFromTransaction({ transaction, fill, spotUnits, realisedFundingUsd: null, solPriceUsd, efficient });
   // Phoenix may not have marked the position closed yet; loadPortfolio fills it in later.
   const realisedFundingUsd = await fundingOfPositionClosedAt(wallet, symbol, close.closedAt);
   await saveHedgeClose(db, { ...close, realisedFundingUsd });

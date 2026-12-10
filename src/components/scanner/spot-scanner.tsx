@@ -24,6 +24,7 @@ import { ScannerHeading } from "@/components/scanner/scanner-heading";
 import { Segmented } from "@/components/scanner/segmented";
 import { useWatchlist } from "@/components/scanner/use-watchlist";
 import { dailyFundingUsd, formatDecimalDays, formatInteger, formatPercent, formatUsd } from "@/lib/math";
+import type { HedgeMargin } from "@/lib/efficient-hedge-config";
 import { filterRows, type MarketType, type SpotRow } from "@/lib/scanner-model";
 import { HOLD_DAYS, SPOT_PERP_SIZE_USD } from "@/lib/venues";
 
@@ -52,7 +53,7 @@ export function SpotScanner({ rows, fetchedAt }: { rows: SpotRow[]; fetchedAt: n
   const ids = useId();
   const activation = usePhoenixActivation();
   // One dialog for the table; `session` gives each opening a fresh quote.
-  const [hedge, setHedge] = useState<{ row: SpotRow; amountUsd: number; session: number; open: boolean } | null>(null);
+  const [hedge, setHedge] = useState<{ row: SpotRow; amountUsd: number; margin: HedgeMargin; session: number; open: boolean } | null>(null);
 
   const amount = parseAmount(amountText);
   const amountUsd = amount ?? SPOT_PERP_SIZE_USD;
@@ -199,8 +200,21 @@ export function SpotScanner({ rows, fetchedAt }: { rows: SpotRow[]; fetchedAt: n
                             symbol={r.asset.symbol}
                             activation={activation}
                             disabled={amount === null}
+                            {...(r.efficient ? { label: "Standard hedge", detail: "USDC margin" } : {})}
                             onHedge={() =>
-                              setHedge((h) => ({ row: r, amountUsd, session: (h?.session ?? 0) + 1, open: true }))
+                              setHedge((h) => ({ row: r, amountUsd, margin: "usdc", session: (h?.session ?? 0) + 1, open: true }))
+                            }
+                          />
+                        )}
+                        {ONE_CLICK_READY && r.efficient && (
+                          <HedgeButton
+                            symbol={r.asset.symbol}
+                            activation={activation}
+                            disabled={amount === null}
+                            label="Efficient hedge"
+                            detail={`margin: ${r.efficient.margin}`}
+                            onHedge={() =>
+                              setHedge((h) => ({ row: r, amountUsd, margin: r.efficient!.margin, session: (h?.session ?? 0) + 1, open: true }))
                             }
                           />
                         )}
@@ -221,6 +235,7 @@ export function SpotScanner({ rows, fetchedAt }: { rows: SpotRow[]; fetchedAt: n
           key={hedge.session}
           row={hedge.row}
           amountUsd={hedge.amountUsd}
+          margin={hedge.margin}
           open={hedge.open}
           onOpenChange={(open) => setHedge((h) => (h ? { ...h, open } : h))}
         />

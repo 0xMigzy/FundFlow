@@ -11,6 +11,7 @@ import {
   type PairGrade,
   type PairHistory,
 } from "@/lib/grades";
+import type { EfficientOption } from "@/lib/efficient-option";
 import { checkFacts, failedChecks, hedgeChecks, NO_CHECK_INPUTS, type CheckInputs, type HedgeChecks } from "@/lib/hedge-checks";
 import { isUsStockMarketOpen } from "@/lib/market-hours";
 import {
@@ -81,6 +82,8 @@ export type SpotRow = {
   /** The grade in plain words: "B: funding paid 6 of 7 days, exit liquidity $2.1M, peg gap 0.3%". */
   summary: string;
   flags: Flag[];
+  /** The efficient hedge this market offers (its spot as Phoenix margin); null when none, or while the feature is off. */
+  efficient: EfficientOption | null;
 };
 
 
@@ -181,6 +184,7 @@ export function buildSpotRows(input: {
       failed: graded.failed,
       summary: gradeSummary(graded.grade, checkFacts(checks, history ? paidDays(history) : null)),
       flags,
+      efficient: null,
     });
   }
   return rows.sort((a, b) => b.netApr - a.netApr || b.apr - a.apr);

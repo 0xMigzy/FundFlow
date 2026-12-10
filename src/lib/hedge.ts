@@ -47,6 +47,7 @@ const TOKEN_ACCOUNT_RENT_LAMPORTS = BigInt(2_039_280);
 const WALLET_MINIMUM_LAMPORTS = BigInt(890_880);
 const USDC_DECIMALS = 6;
 export const SOL_DECIMALS = 9;
+const PHOENIX_PROGRAM = "EtrnLzgbS7nMMy5fbD42kXiUzGg8XQzJ972Xtk1cjWih";
 
 export type HedgeDeps = {
   /** FundFlow's Phoenix lookup table (NEXT_PUBLIC_PHOENIX_LUT), or null when it isn't set up. */
@@ -56,8 +57,15 @@ export type HedgeDeps = {
   /** SOL in lamports and USDC (raw units) in the wallet's main USDC account. */
   balances(wallet: Address): Promise<{ lamports: number; usdcUnits: bigint }>;
   spotDecimals(mint: string): Promise<number>;
-  /** Raw Jupiter /build response for `amountUnits` of `inputMint` → `outputMint`. */
-  jupiterBuild(input: { inputMint: string; outputMint: string; amountUnits: bigint; taker: Address; maxAccounts: number }): Promise<unknown>;
+  /** Raw Jupiter /build response for `amountUnits` of `inputMint` → `outputMint`, paid into `destinationTokenAccount` when set. */
+  jupiterBuild(input: {
+    inputMint: string;
+    outputMint: string;
+    amountUnits: bigint;
+    taker: Address;
+    maxAccounts: number;
+    destinationTokenAccount?: Address;
+  }): Promise<unknown>;
   phoenixInstructions(input: {
     authority: Address;
     symbol: string;
@@ -77,18 +85,42 @@ export type HedgeRequest = { wallet: Address; symbol: string; mint: string; amou
 export type HedgeQuote = {
   symbol: string;
   amountUsd: number;
+  /** For an efficient hedge `tokensOut` is the margin token (JitoSOL) bought and deposited on Phoenix. */
   spot: { usdcIn: string; tokensOut: string; minTokensOut: string; decimals: number; priceImpactPct: number };
-  /** `baseUnits` is the size rounded down to whole lots of `lotSize`. */
+  /** `baseUnits` is the size rounded down to whole lots of `lotSize` (to the nearest lot for an efficient hedge). */
   short: { baseUnits: string; lotSize: string; markPriceUsd: number; priceLimitUsd: number };
-  /** USDC the hedge spends: the spot buy and the margin. */
+  /** USDC the hedge spends: the spot buy and the margin (an efficient hedge: the swap and the haircut top-up). */
   usdcUnits: string;
   networkFeeLamports: number;
   computeUnitLimit: number;
   bytes: number;
   accounts: number;
+  /** Set for an efficient hedge: the spot bought is Phoenix margin for the short (src/lib/efficient-hedge.ts). */
+  efficient?: EfficientQuote;
 };
 
-export type HedgeFailureKind = "unavailable" | "notActivated" | "tooSmall" | "funds" | "tooLarge" | "simulation" | "expired";
+export type EfficientQuote = {
+  /** Margin token symbol ("JitoSOL"). */
+  margin: string;
+  marginMint: string;
+  /** Margin token Jupiter expects to deliver into Phoenix custody, raw units. */
+  marginUnits: string;
+  /** The fewest it may deliver after slippage, raw units. */
+  marginMinUnits: string;
+  marginDecimals: number;
+  /** Underlying (SOL) per margin token, from its stake pool: the hedge ratio. */
+  exchangeRate: number;
+  /** Phoenix's haircut on the token as margin, bps. */
+  discountBps: number;
+  /** USDC deposited for the haircut, raw units. */
+  topUpUsdcUnits: string;
+  /** Everything the hedge ties up: the swap plus the top-up. */
+  capitalUsd: number;
+  /** Where the short would be liquidated if the token's oracle went stale (its credit drops to 0); null when unknown. */
+  staleLiquidationPriceUsd: number | null;
+};
+
+export type HedgeFailureKind = "unavailable" | "notActivated" | "tooSmall" | "funds" | "tooLarge" | "simulation" | "expired" | "cap";
 
 export type HedgeBuild =
   | { ok: true; transaction: string; legs: Leg[]; lastValidBlockHeight: string; expiresAt: number; quote: HedgeQuote }
@@ -124,7 +156,7 @@ export async function buildHedge(req: HedgeRequest, deps: HedgeDeps): Promise<He
   const built = await buildAtomic({
     wallet: req.wallet,
     table,
-    phoenix,
+    phoenix: async () => phoenix,
     jupiterBuild: (maxAccounts) =>
       deps.jupiterBuild({ inputMint: USDC_MINT, outputMint: req.mint, amountUnits: depositUnits, taker: req.wallet, maxAccounts }),
     shortfalls: (lamportsNeeded) => [
@@ -181,34 +213,44 @@ export type AtomicBuild = {
 };
 
 /**
- * The checks both one-click transactions share, in order: Jupiter's largest
- * route that fits one v0 transaction with the Phoenix instructions, enough
+ * The checks every one-click transaction shares, in order: Jupiter's largest
+ * route that fits one v0 transaction with the other instructions, enough
  * funds (`shortfalls` gets the lamports the transaction itself needs: fee at
  * the full compute limit, new token accounts, the wallet's minimum balance),
  * a passing simulation, then the compute limit set from what it used.
+ *
+ * The transaction runs `before`, then the swap, then `phoenix`. `phoenix` gets
+ * each Jupiter quote, so instructions sized from the swap's output can follow
+ * it; a failure it returns ends the build.
  */
 export async function buildAtomic(input: {
   wallet: Address;
   table: { address: Address; addresses: Address[] };
-  phoenix: Instruction[];
+  before?: Instruction[];
+  phoenix: (jupiter: JupiterBuild) => Promise<Instruction[] | HedgeFailure>;
   jupiterBuild: (maxAccounts: number) => Promise<unknown>;
   shortfalls: (lamportsForTransaction: bigint) => string[];
   deps: Pick<HedgeDeps, "missingAccounts" | "simulate">;
 }): Promise<AtomicBuild | HedgeFailure> {
-  const { wallet, table, phoenix, deps } = input;
-  let jupiter: JupiterBuild | null = null;
+  const { wallet, table, deps } = input;
+  const before = input.before ?? [];
+  let parts: Parts | null = null;
   let assembled: AssembledHedge | null = null;
   for (const maxAccounts of MAX_ACCOUNTS_STEPS) {
-    jupiter = parseJupiterBuild(await input.jupiterBuild(maxAccounts));
-    assembled = assemble(wallet, jupiter, phoenix, table, MAX_COMPUTE_UNITS, MAX_LOADED_ACCOUNTS_DATA_BYTES);
+    const jupiter = parseJupiterBuild(await input.jupiterBuild(maxAccounts));
+    const phoenix = await input.phoenix(jupiter);
+    if (!Array.isArray(phoenix)) return phoenix;
+    parts = { before, jupiter, phoenix };
+    assembled = assemble(wallet, parts, table, MAX_COMPUTE_UNITS, MAX_LOADED_ACCOUNTS_DATA_BYTES);
     if (assembled.ok) break;
   }
-  if (!jupiter || !assembled) return fail("tooLarge", "No swap route fits one transaction.");
+  if (!parts || !assembled) return fail("tooLarge", "No swap route fits one transaction.");
   if (!assembled.ok) return fail("tooLarge", assembled.message);
+  const { jupiter, phoenix } = parts;
 
   // Funds, before simulating: the simulation's fee is priced at the full compute limit.
   const price = computeUnitPriceOf(jupiter);
-  const newAccounts = await deps.missingAccounts(ataCreations([...jupiterSwapInstructions(jupiter), ...phoenix]));
+  const newAccounts = await deps.missingAccounts(ataCreations([...before, ...jupiterSwapInstructions(jupiter), ...phoenix]));
   const lamportsNeeded =
     BigInt(networkFeeLamports({ signatures: 1, computeUnitPriceMicroLamports: price, computeUnitLimit: MAX_COMPUTE_UNITS })) +
     BigInt(newAccounts.length) * TOKEN_ACCOUNT_RENT_LAMPORTS +
@@ -221,7 +263,7 @@ export async function buildAtomic(input: {
 
   const computeUnitLimit = computeUnitLimitFor(verdict.unitsConsumed);
   const loadedAccountsDataLimit = loadedAccountsDataLimitFor(verdict.loadedAccountsDataSize);
-  const final = assemble(wallet, jupiter, phoenix, table, computeUnitLimit, loadedAccountsDataLimit);
+  const final = assemble(wallet, parts, table, computeUnitLimit, loadedAccountsDataLimit);
   if (!final.ok) return fail("tooLarge", final.message);
   return {
     ok: true,
@@ -235,22 +277,30 @@ export async function buildAtomic(input: {
   };
 }
 
+type Parts = { before: Instruction[]; jupiter: JupiterBuild; phoenix: Instruction[] };
+
+const COMPUTE_LEGS = 3;
+
 function assemble(
   payer: Address,
-  jupiter: JupiterBuild,
-  phoenix: Instruction[],
+  { before, jupiter, phoenix }: Parts,
   table: { address: Address; addresses: Address[] },
   computeUnitLimit: number,
   loadedAccountsDataLimit: number
 ): AssembledHedge {
-  return assembleHedge({
+  const assembled = assembleHedge({
     payer,
     blockhash: jupiter.blockhash,
-    swap: jupiterSwapInstructions(jupiter),
+    swap: [...before, ...jupiterSwapInstructions(jupiter)],
     phoenix,
     computeUnitLimit,
     computeUnitPrice: computeUnitPriceOf(jupiter),
     loadedAccountsDataLimit,
     lookupTables: { ...jupiterLookupTables(jupiter), [table.address]: table.addresses },
   });
+  if (!assembled.ok || before.length === 0) return assembled;
+  // Instructions ahead of the swap: Phoenix's belong to the short leg, the rest (token accounts) to the spot leg.
+  const legs = [...assembled.legs];
+  legs.splice(COMPUTE_LEGS, before.length, ...before.map((ix): Leg => (ix.programAddress === PHOENIX_PROGRAM ? "short" : "spot")));
+  return { ...assembled, legs };
 }
