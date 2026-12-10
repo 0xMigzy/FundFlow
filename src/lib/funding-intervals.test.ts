@@ -106,10 +106,10 @@ describe("intervalFor", () => {
   });
 
   it("drops tickers without a verified interval instead of assuming one", () => {
-    const out = withFundingIntervals([ticker("bybit", "SOLUSDT"), ticker("bybit", "ETHUSDT"), ticker("pacifica", "SOL-PERP_USDC")], stored);
+    const out = withFundingIntervals([ticker("bybit", "SOLUSDT"), ticker("bybit", "ETHUSDT"), ticker("bulk", "SOL-USD")], stored);
     expect(out.map((t) => [t.symbol, t.fundingIntervalHours, t.takerFeeBps])).toEqual([
       ["SOLUSDT", 4, 5.5],
-      ["SOL-PERP_USDC", 1, 4],
+      ["SOL-USD", 1, 3.5],
     ]);
   });
 });

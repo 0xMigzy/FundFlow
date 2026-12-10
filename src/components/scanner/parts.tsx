@@ -62,7 +62,7 @@ export function SearchField({
   );
 }
 
-/** "Venues 34 of 34": opens and closes the venue picker. */
+/** "Venues 33 of 33": opens and closes the venue picker. */
 export function VenueButton({
   panelId,
   open,

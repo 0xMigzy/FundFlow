@@ -29,12 +29,8 @@ import { INTERVAL_FETCHERS } from "@/lib/venue-intervals";
 import { historyKey, isSolanaVenue, SPOT_PERP_SIZE_USD, SPOT_PERP_VENUE_ID, venueById, type VenueId } from "@/lib/venues";
 
 const HOUR = 3600;
-/**
- * Pause between history requests to one venue. Pacifica allows 100 request
- * credits a minute per IP (https://docs.pacifica.fi/api-documentation/api/rate-limits.md);
- * Phoenix asks clients to back off on 429 and sends Retry-After.
- */
-const HISTORY_GAP_MS: Partial<Record<VenueId, number>> = { phoenix: 300, pacifica: 800, bulk: 300, "backpack-futures": 300 };
+/** Pause between history requests to one venue; Phoenix asks clients to back off on 429 and sends Retry-After. */
+const HISTORY_GAP_MS: Partial<Record<VenueId, number>> = { phoenix: 300, bulk: 300, "backpack-futures": 300 };
 /** Longest Retry-After we wait for before leaving a venue to the next hourly run. */
 const MAX_RETRY_AFTER_SECONDS = 5;
 /** Stop starting history requests after this long, so the hourly workflow gets its answer well inside its timeout. */

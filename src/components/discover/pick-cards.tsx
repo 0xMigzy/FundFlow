@@ -134,7 +134,7 @@ export function PickCards({
       ) : (
         <NoPick
           label="Top Perp + perp"
-          text="No coin pays more funding on Phoenix, Pacifica or BULK than on another of them right now."
+          text="No coin pays more funding on a Solana venue than on another venue right now, after fees."
           href="/perp-perp"
           action="Open in Perp + perp"
         />

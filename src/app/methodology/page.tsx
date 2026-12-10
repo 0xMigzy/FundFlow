@@ -213,8 +213,8 @@ const SOURCES = [
   },
   {
     name: "Solana venues' APIs",
-    endpoint: "Phoenix · Pacifica · BULK · Backpack",
-    use: "The current funding rate of every market on the four Solana venues (CoinGecko supplies the other 30 venues' rates)",
+    endpoint: "Phoenix · BULK · Backpack",
+    use: "The current funding rate of every market on the three Solana venues (CoinGecko supplies the other 30 venues' rates)",
     refresh: "Every 2 minutes",
   },
   {
@@ -283,7 +283,7 @@ const SOURCES = [
     : []),
   {
     name: "Venue APIs",
-    endpoint: "Phoenix · Pacifica · BULK · Backpack",
+    endpoint: "Phoenix · BULK · Backpack",
     use: `Hourly funding for the last ${formatInteger(HISTORY_HOURS / 24)} days, for risk grades (CoinGecko has no funding history)`,
     refresh: "Hourly",
   },
@@ -487,7 +487,7 @@ export default function MethodologyPage() {
             trading&rdquo;: more often a data or contract mismatch than a trade.
           </li>
           <li>
-            <b className="font-semibold">Data.</b> The four Solana venues use their own APIs for 7-day hourly history (CoinGecko
+            <b className="font-semibold">Data.</b> The three Solana venues use their own APIs for 7-day hourly history (CoinGecko
             has no funding history) and a 2-minute refresh. The CoinGecko API (Analyst plan, full precision for most venues)
             supplies the other 30 venues&apos; funding, plus every venue&apos;s markets, open interest, volume, logos and
             prices, and the on-chain liquidity and peg data behind the hedge checks.

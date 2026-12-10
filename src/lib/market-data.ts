@@ -105,7 +105,7 @@ export async function getMarketData(): Promise<MarketData> {
 }
 
 /**
- * Perp + perp: every market on the 34 venues that can pair with a Solana
+ * Perp + perp: every market on the 33 venues that can pair with a Solana
  * venue's market, the candidate pairs with their spread history, and each
  * venue's status. Refreshed every 2 minutes (other venues' CoinGecko rates every 10).
  */

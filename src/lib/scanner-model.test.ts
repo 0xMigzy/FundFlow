@@ -52,7 +52,7 @@ const rwas: Record<string, RwaInfo> = {
 const markets = toMarkets(
   [
     ticker("phoenix", "JUP", { coinId: "jup" }, 0.006, { priceUsd: 0.2002 }),
-    ticker("pacifica", "JUP-PERP_USDC", { coinId: "jup" }, 0.001, { spreadPercent: 0.05, priceUsd: 0.2 }),
+    ticker("backpack-futures", "JUP_USDC_PERP", { coinId: "jup" }, 0.001, { spreadPercent: 0.05, priceUsd: 0.2 }),
     ticker("bulk", "SOL-USD", { coinId: "sol" }, -0.002),
     ticker("phoenix", "SOL", { coinId: "sol" }, 0.004),
     ticker("phoenix", "BONK", { coinId: "bonk" }, 0.003),
@@ -85,7 +85,7 @@ const row = (symbol: string) => rows.find((r) => r.symbol === symbol)!;
 
 describe("buildSpotRows", () => {
   it("lists only Phoenix markets whose Jupiter token passed the checks, best net APR first", () => {
-    // Pacifica's JUP: not Phoenix. SOL: stale mint. BONK: no Solana token.
+    // Backpack's JUP: not Phoenix. SOL: stale mint. BONK: no Solana token.
     expect(rows.map((r) => `${r.venue.id}:${r.symbol}`)).toEqual(["phoenix:JUP", "phoenix:NVDA"]);
   });
 
@@ -263,7 +263,7 @@ describe("perp + perp pairs", () => {
   });
 
   it("allows a pair of two Solana venues", () => {
-    const u = universe([market("pacifica", "coin:solana", 0.0001), market("bulk", "coin:solana", 0.00001)]);
+    const u = universe([market("backpack-futures", "coin:solana", 0.0001), market("bulk", "coin:solana", 0.00001)]);
     const [row] = bestPairs(u, venues, all);
     expect([row.short.venue.type, row.long.venue.type]).toEqual(["solana", "solana"]);
   });

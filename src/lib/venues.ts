@@ -1,4 +1,4 @@
-// The 34 perp venues FundFlow scans, frozen here with the venue facts
+// The 33 perp venues FundFlow scans, frozen here with the venue facts
 // CoinGecko does not report: funding interval, base taker fee, trade page.
 // Every fact was checked on 9 Dec 2026 against the cited primary source (the
 // venue's docs or its own public API); the full notes, live checks and per-market
@@ -12,8 +12,6 @@
 // (src/lib/solana-funding.ts) and 7-day history from their history APIs:
 // - Phoenix: GET https://perp-api.phoenix.trade/v1/funding/{symbol}/rates
 //   (fundingRatePercentage, percent per settlement). https://docs.phoenix.trade/api/exchange/get-funding-rate-history.md
-// - Pacifica: GET https://api.pacifica.fi/api/v1/funding_rate/history?symbol=…
-//   (funding_rate, fraction per hour). https://docs.pacifica.fi/api-documentation/api/rest-api/markets/get-historical-funding.md
 // - BULK: GET https://portfolio-api.bulk.trade/v1/markets/{symbol}/funding-rates
 //   (fundingRate, fraction per hour). https://docs.bulk.trade/api-reference/getHistoricalFundingRates.md
 // - Backpack: GET https://api.backpack.exchange/api/v1/fundingRates?symbol=…
@@ -30,7 +28,6 @@ export const VENUE_TYPE_LABEL: Record<VenueType, string> = { solana: "Solana", c
 
 export type VenueId =
   | "phoenix"
-  | "pacifica"
   | "bulk"
   | "backpack-futures"
   | "binance_futures"
@@ -114,20 +111,6 @@ export const VENUES: readonly Venue[] = [
     history: {
       endpoint: "https://perp-api.phoenix.trade/v1/funding/{symbol}/rates",
       docs: "https://docs.phoenix.trade/api/exchange/get-funding-rate-history.md",
-    },
-  },
-  {
-    id: "pacifica",
-    name: "Pacifica",
-    type: "solana",
-    interval: { kind: "fixed", hours: 1 },
-    intervalSource: "https://docs.pacifica.fi/trading-on-pacifica/funding-rates.md",
-    takerFeeBps: 4,
-    takerFeeSource: "https://docs.pacifica.fi/trading-on-pacifica/trading-fees.md",
-    tradeUrl: (s) => `https://app.pacifica.fi/trade/${enc(kilo(s.replace(/-PERP_USDC$/, "")))}`,
-    history: {
-      endpoint: "https://api.pacifica.fi/api/v1/funding_rate/history",
-      docs: "https://docs.pacifica.fi/api-documentation/api/rest-api/markets/get-historical-funding.md",
     },
   },
   {
@@ -514,7 +497,6 @@ export function venueById(id: string): Venue | undefined {
 
 /** The venue's own symbol for its funding history API. */
 export function historySymbol(venueId: VenueId, coingeckoSymbol: string): string {
-  if (venueId === "pacifica") return kilo(coingeckoSymbol.replace(/-PERP_USDC$/, ""));
   if (venueId === "backpack-futures" || venueId === "phoenix") return kilo(coingeckoSymbol);
   return coingeckoSymbol;
 }

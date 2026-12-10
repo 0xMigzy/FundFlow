@@ -49,15 +49,15 @@ const rwas: Record<string, RwaInfo> = {
 // 0.006 %/h = 52.56% APR; 0.004 %/h = 35.04%; 0.001 %/h = 8.76%.
 const tickers: IntervalTicker[] = [
   ticker("phoenix", "JUP", { coinId: "jup" }, 0.006),
-  ticker("pacifica", "JUP-PERP_USDC", { coinId: "jup" }, 0.004, { spreadPercent: 0.05 }),
+  ticker("backpack-futures", "JUP_USDC_PERP", { coinId: "jup" }, 0.004, { spreadPercent: 0.05 }),
   ticker("bulk", "JUP-USD", { coinId: "jup" }, 0.001),
   ticker("bulk", "BONK-USD", { coinId: "bonk" }, 0.02),
-  ticker("pacifica", "BONK-PERP_USDC", { coinId: "bonk" }, 0.003),
+  ticker("backpack-futures", "BONK_USDC_PERP", { coinId: "bonk" }, 0.003),
   ticker("phoenix", "WIF", { coinId: "wif" }, 0.05, THIN),
   ticker("phoenix", "SOL", { coinId: "sol" }, -0.002),
   ticker("phoenix", "NVDA", { rwaId: "nvidia" }, 0.002),
-  ticker("pacifica", "XAU-PERP_USDC", { rwaId: "gold" }, 0.003),
-  ticker("pacifica", "PAXG-PERP_USDC", { coinId: "pax-gold", rwaId: "gold" }, 0.001),
+  ticker("backpack-futures", "XAU_USDC_PERP", { rwaId: "gold" }, 0.003),
+  ticker("backpack-futures", "PAXG_USDC_PERP", { coinId: "pax-gold", rwaId: "gold" }, 0.001),
   ticker("phoenix", "UNKNOWN", { coinId: "not-in-coingecko" }, 0.9),
   ticker("binance_futures", "JUPUSDT", { coinId: "jup" }, 0.9),
 ];
@@ -83,7 +83,7 @@ describe("toMarkets", () => {
   });
 
   it("treats a ticker with an RWA id as a real-world asset", () => {
-    expect(find("pacifica", "PAXG-PERP_USDC").asset.key).toBe("rwa:gold");
+    expect(find("backpack-futures", "PAXG_USDC_PERP").asset.key).toBe("rwa:gold");
   });
 
   it("marks thin markets as not eligible", () => {
@@ -93,12 +93,12 @@ describe("toMarkets", () => {
 });
 
 describe("summarizeVenues", () => {
-  it("lists the four Solana venues with CoinGecko logos and whether they have markets", () => {
+  it("lists the three Solana venues with CoinGecko logos and whether they have markets", () => {
     const venues = summarizeVenues(markets.filter((m) => m.venue.id !== "bulk"), { phoenix: "https://img/phx.png" });
-    expect(venues.map((v) => v.name)).toEqual(["Phoenix", "Pacifica", "BULK", "Backpack"]);
+    expect(venues.map((v) => v.name)).toEqual(["Phoenix", "BULK", "Backpack"]);
     expect(venues[0]).toMatchObject({ logo: "https://img/phx.png", live: true });
-    expect(venues[1].logo).toBeNull();
-    expect(venues[2].live).toBe(false);
+    expect(venues[1]).toMatchObject({ logo: null, live: false });
+    expect(venues[2].live).toBe(true);
   });
 });
 
@@ -145,7 +145,7 @@ describe("biggestMoves", () => {
         // Hourly rates (fractions) from the snapshot a day ago.
         [snapshotKey("phoenix", "JUP")]: 0.00002, // 17.52% → 52.56%: up 35 points
         [snapshotKey("phoenix", "SOL")]: 0.00001, // 8.76% → −17.52%: flipped
-        [snapshotKey("pacifica", "BONK-PERP_USDC")]: 0.00003, // unchanged
+        [snapshotKey("backpack-futures", "BONK_USDC_PERP")]: 0.00003, // unchanged
       },
       3
     );
@@ -160,7 +160,7 @@ describe("howItWorksFigures", () => {
   it("fills the steps from the top hedge", () => {
     const pick = toSpotPerpPick(find("phoenix", "JUP"), 25.5);
     const figures = howItWorksFigures(pick, markets);
-    expect(figures.rates.map((r) => r.venue.id)).toEqual(["phoenix", "pacifica", "bulk"]);
+    expect(figures.rates.map((r) => r.venue.id)).toEqual(["phoenix", "backpack-futures", "bulk"]);
     expect(figures.rates[1].share).toBeCloseTo(0.004 / 0.006, 12);
     expect(figures.hedge.exposureUsd).toBe(0);
     expect(figures.week.cumulativeUsd).toHaveLength(7);

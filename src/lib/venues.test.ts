@@ -2,19 +2,19 @@ import { describe, expect, it } from "vitest";
 import { historySymbol, isSolanaVenue, marketUrl, SOLANA_VENUE_IDS, SOLANA_VENUES, SPOT_PERP_VENUE_ID, VENUES, venueById } from "./venues";
 
 describe("venues", () => {
-  it("has four Solana venues, one leg of every pair", () => {
-    expect(SOLANA_VENUES.map((v) => v.name)).toEqual(["Phoenix", "Pacifica", "BULK", "Backpack"]);
-    expect(SOLANA_VENUE_IDS).toEqual(["phoenix", "pacifica", "bulk", "backpack-futures"]);
+  it("has three Solana venues, one leg of every pair", () => {
+    expect(SOLANA_VENUES.map((v) => v.name)).toEqual(["Phoenix", "BULK", "Backpack"]);
+    expect(SOLANA_VENUE_IDS).toEqual(["phoenix", "bulk", "backpack-futures"]);
     expect(isSolanaVenue("backpack-futures")).toBe(true);
     expect(isSolanaVenue("binance_futures")).toBe(false);
   });
 
-  it("scans 34 venues, frozen: 4 Solana, 15 CEX, 15 perp DEX, and no GMX listing", () => {
-    expect(VENUES).toHaveLength(34);
-    expect(new Set(VENUES.map((v) => v.id)).size).toBe(34);
+  it("scans 33 venues, frozen: 3 Solana, 15 CEX, 15 perp DEX, and no GMX or Pacifica listing", () => {
+    expect(VENUES).toHaveLength(33);
+    expect(new Set(VENUES.map((v) => v.id)).size).toBe(33);
     const count = (type: string) => VENUES.filter((v) => v.type === type).length;
-    expect([count("solana"), count("cex"), count("dex")]).toEqual([4, 15, 15]);
-    expect(VENUES.some((v) => /gmx/i.test(v.id))).toBe(false);
+    expect([count("solana"), count("cex"), count("dex")]).toEqual([3, 15, 15]);
+    expect(VENUES.some((v) => /gmx|pacifica/i.test(v.id))).toBe(false);
     expect(venueById("robinhood-chain-lighter-futures")?.name).toBe("Lighter (Robinhood Chain)");
   });
 
@@ -29,7 +29,6 @@ describe("venues", () => {
   it("keeps each venue's checked funding interval", () => {
     const fixed = Object.fromEntries(VENUES.flatMap((v) => (v.interval.kind === "fixed" ? [[v.id, v.interval.hours]] : [])));
     expect(fixed).toEqual({
-      pacifica: 1,
       bulk: 1,
       kraken_futures: 1,
       crypto_com_futures: 1,
@@ -59,16 +58,13 @@ describe("venues", () => {
 describe("venue market symbols", () => {
   it("maps CoinGecko symbols to each venue's own market symbol for funding history", () => {
     expect(historySymbol("phoenix", "JUP")).toBe("JUP");
-    expect(historySymbol("pacifica", "JUP-PERP_USDC")).toBe("JUP");
     expect(historySymbol("bulk", "SOL-USD")).toBe("SOL-USD");
     // CoinGecko upper-cases kilo tokens; the venues' APIs don't.
     expect(historySymbol("backpack-futures", "KBONK_USDC_PERP")).toBe("kBONK_USDC_PERP");
-    expect(historySymbol("pacifica", "KBONK-PERP_USDC")).toBe("kBONK");
   });
 
   it("links each venue's market page", () => {
     expect(marketUrl("phoenix", "SOL")).toBe("https://www.phoenix.trade/SOL");
-    expect(marketUrl("pacifica", "SOL-PERP_USDC")).toBe("https://app.pacifica.fi/trade/SOL");
     expect(marketUrl("bulk", "SOL-USD")).toBe("https://app.bulk.trade/trade/SOL-USD");
   });
 

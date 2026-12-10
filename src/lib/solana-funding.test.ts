@@ -2,10 +2,9 @@ import { describe, expect, it } from "vitest";
 
 import backpack from "./__fixtures__/venues/backpack-mark-prices.json";
 import bulk from "./__fixtures__/venues/bulk-stats.json";
-import pacifica from "./__fixtures__/venues/pacifica-prices.json";
 import phoenix from "./__fixtures__/venues/phoenix-stats.json";
 import type { IntervalTicker } from "./funding-intervals";
-import { liveRateKey, parseBackpackMarkPrices, parseBulkStats, parsePacificaPrices, parsePhoenixMarks, parsePhoenixStats, withVenueFunding } from "./solana-funding";
+import { liveRateKey, parseBackpackMarkPrices, parseBulkStats, parsePhoenixMarks, parsePhoenixStats, withVenueFunding } from "./solana-funding";
 
 // Each venue's own all-markets endpoint, recorded 9 Dec 2026 and trimmed.
 describe("Solana venues' own funding rates, as a fraction per hour", () => {
@@ -21,8 +20,7 @@ describe("Solana venues' own funding rates, as a fraction per hour", () => {
     expect(marks.KBONK).toBe(0.001935);
   });
 
-  it("reads Pacifica's, BULK's and Backpack's fractions per hour", () => {
-    expect(parsePacificaPrices(pacifica).BTC).toBeCloseTo(-0.00001423, 12);
+  it("reads BULK's and Backpack's fractions per hour", () => {
     expect(parseBulkStats(bulk)["MU-USD"]).toBe(0.0000125);
     const backpackRates = parseBackpackMarkPrices(backpack);
     expect(backpackRates.KBONK_USDC_PERP).toBeCloseTo(-0.0001379611086883, 15);
@@ -30,9 +28,8 @@ describe("Solana venues' own funding rates, as a fraction per hour", () => {
   });
 
   it("finds a CoinGecko symbol in its venue's rates", () => {
-    expect(liveRateKey("pacifica", "BTC-PERP_USDC")).toBe("BTC");
-    expect(liveRateKey("phoenix", "KBONK")).toBe("KBONK");
-    expect(liveRateKey("backpack-futures", "KBONK_USDC_PERP")).toBe("KBONK_USDC_PERP");
+    expect(liveRateKey("KBONK")).toBe("KBONK");
+    expect(liveRateKey("kBONK_USDC_PERP")).toBe("KBONK_USDC_PERP");
   });
 });
 
@@ -53,12 +50,12 @@ describe("withVenueFunding", () => {
   });
 
   it("swaps in the venue's own rate as percent per the market's interval", () => {
-    const [phx, pac] = withVenueFunding([ticker("phoenix", "BTC", 1), ticker("pacifica", "BTC-PERP_USDC", 1)], {
+    const [phx, bpk] = withVenueFunding([ticker("phoenix", "BTC", 1), ticker("backpack-futures", "KBONK_USDC_PERP", 1)], {
       phoenix: parsePhoenixStats(phoenix),
-      pacifica: parsePacificaPrices(pacifica),
+      "backpack-futures": parseBackpackMarkPrices(backpack),
     });
     expect(phx.fundingRatePercent).toBeCloseTo(0.00124515051998, 12);
-    expect(pac.fundingRatePercent).toBeCloseTo(-0.001423, 12);
+    expect(bpk.fundingRatePercent).toBeCloseTo(-0.01379611086883, 12);
     // A 4-hour market would quote four hours' worth.
     expect(withVenueFunding([ticker("phoenix", "BTC", 4)], { phoenix: { BTC: 0.00001 } })[0].fundingRatePercent).toBeCloseTo(0.004, 12);
   });

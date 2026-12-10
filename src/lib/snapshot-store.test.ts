@@ -65,11 +65,11 @@ describe("snapshot store", () => {
   });
 
   it("replaces a second run in the same hour instead of duplicating it", async () => {
-    await recordSnapshot(db, NOW, [row("pacifica", "SOL", 0.001)]);
-    await recordSnapshot(db, NOW, [row("pacifica", "SOL", 0.003)]);
+    await recordSnapshot(db, NOW, [row("bulk", "SOL-USD", 0.001)]);
+    await recordSnapshot(db, NOW, [row("bulk", "SOL-USD", 0.003)]);
     const count = await db.execute("SELECT COUNT(*) AS n FROM funding_snapshots");
     expect(Number(count.rows[0].n)).toBe(1);
-    expect((await snapshotNear(db, NOW, 0))?.hourlyRates[snapshotKey("pacifica", "SOL")]).toBeCloseTo(0.00003, 15);
+    expect((await snapshotNear(db, NOW, 0))?.hourlyRates[snapshotKey("bulk", "SOL-USD")]).toBeCloseTo(0.00003, 15);
   });
 
   it("drops snapshots older than eight days", async () => {

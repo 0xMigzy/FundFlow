@@ -1,4 +1,4 @@
-// Current funding on the four Solana venues, from each venue's own API (one
+// Current funding on the three Solana venues, from each venue's own API (one
 // call per venue for every market), so their leg of a pair uses the venue's
 // full-precision rate. Checked 9 Dec 2026 against CoinGecko for three markets
 // each: same rate, same unit.
@@ -34,12 +34,6 @@ export async function fetchPhoenixMarks(): Promise<Record<string, number>> {
   return parsePhoenixMarks(await res.json());
 }
 
-// Pacifica: GET https://api.pacifica.fi/api/v1/info/prices, funding as a fraction per hour; keyed by base (BTC).
-export function parsePacificaPrices(json: unknown): LiveRates {
-  const { data } = z.object({ data: z.array(z.object({ symbol: z.string(), funding: num })) }).parse(json);
-  return upper(data.map((m) => [m.symbol, m.funding]));
-}
-
 // BULK: GET https://mainnet-api1.bulk.trade/api/v1/stats, funding.rates[symbol].current
 // as a fraction per hour (the response is cached by BULK for up to 10 minutes).
 export function parseBulkStats(json: unknown): LiveRates {
@@ -54,15 +48,13 @@ export function parseBackpackMarkPrices(json: unknown): LiveRates {
   return upper(rows.flatMap((r) => (r.symbol.endsWith("_PERP") && r.fundingRate !== undefined ? [[r.symbol, r.fundingRate] as [string, number]] : [])));
 }
 
-/** The key a CoinGecko symbol has in its venue's rates. */
-export function liveRateKey(venueId: string, coingeckoSymbol: string): string {
-  const symbol = venueId === "pacifica" ? coingeckoSymbol.replace(/-PERP_USDC$/, "") : coingeckoSymbol;
-  return symbol.toUpperCase();
+/** The key a CoinGecko symbol has in its venue's rates: the same symbol, upper case. */
+export function liveRateKey(coingeckoSymbol: string): string {
+  return coingeckoSymbol.toUpperCase();
 }
 
 const SOURCES: Partial<Record<VenueId, { url: string; parse: (json: unknown) => LiveRates }>> = {
   phoenix: { url: "https://perp-api.phoenix.trade/v1/markets/stats/latest", parse: parsePhoenixStats },
-  pacifica: { url: "https://api.pacifica.fi/api/v1/info/prices", parse: parsePacificaPrices },
   bulk: { url: "https://mainnet-api1.bulk.trade/api/v1/stats", parse: parseBulkStats },
   "backpack-futures": { url: "https://api.backpack.exchange/api/v1/markPrices", parse: parseBackpackMarkPrices },
 };
@@ -90,7 +82,7 @@ export async function fetchSolanaFunding(): Promise<Partial<Record<VenueId, Live
  */
 export function withVenueFunding(tickers: readonly IntervalTicker[], live: Partial<Record<string, LiveRates>>): IntervalTicker[] {
   return tickers.map((t) => {
-    const hourly = live[t.venueId]?.[liveRateKey(t.venueId, t.symbol)];
+    const hourly = live[t.venueId]?.[liveRateKey(t.symbol)];
     return hourly === undefined ? t : { ...t, fundingRatePercent: hourly * 100 * t.fundingIntervalHours };
   });
 }

@@ -2,7 +2,6 @@ import { createClient, type Client } from "@libsql/client";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import bulkJson from "./__fixtures__/bulk-funding-sol.json";
 import backpackHistory from "./__fixtures__/venues/backpack-funding-history.json";
-import pacificaJson from "./__fixtures__/pacifica-funding-jup.json";
 import phoenixJson from "./__fixtures__/phoenix-funding-jup.json";
 import {
   HISTORY_MIN_HOURS,
@@ -11,7 +10,6 @@ import {
   migrateHistory,
   parseBackpackRates,
   parseBulkRates,
-  parsePacificaRates,
   parsePhoenixRates,
   saveHistory,
   weekFrom,
@@ -39,12 +37,6 @@ describe("venue history parsers", () => {
     expect(eightHourly[0].ratePerHour).toBeCloseTo(-0.00002888 / 8, 15);
   });
 
-  it("reads Pacifica's settled hourly rate and millisecond timestamps", () => {
-    const points = parsePacificaRates(pacificaJson);
-    expect(points[0]).toEqual({ hour: 1796763600, ratePerHour: -0.00004261 });
-    expect(points).toHaveLength(3);
-  });
-
   it("reads BULK's hourly rates and RFC 3339 timestamps", () => {
     const points = parseBulkRates(bulkJson);
     expect(points.at(-1)).toEqual({ hour: 1796763600, ratePerHour: 0.00001027 });
@@ -53,7 +45,6 @@ describe("venue history parsers", () => {
 
   it("rejects responses that don't have the expected shape", () => {
     expect(() => parsePhoenixRates({ rates: "nope" }, 1)).toThrow();
-    expect(() => parsePacificaRates({ success: false, data: null })).toThrow();
   });
 });
 
@@ -102,12 +93,12 @@ describe("history store", () => {
   it("loads a full week per market and nothing for markets still building", async () => {
     const week = Array.from({ length: 168 }, (_, i) => ({ hour: now - i * HOUR, ratePerHour: i % 2 ? 0.00001 : 0.00002 }));
     await saveHistory(db, "phoenix", "SOL", week);
-    await saveHistory(db, "pacifica", "SOL-PERP_USDC", week.slice(0, 3));
+    await saveHistory(db, "bulk", "SOL-USD", week.slice(0, 3));
 
     const weeks = await loadWeeks(db, now);
     expect(weeks["phoenix|SOL"]).toHaveLength(168);
     expect(weeks["phoenix|SOL"]![167]).toBe(0.00002); // newest last
-    expect(weeks["pacifica|SOL-PERP_USDC"]).toBeNull();
+    expect(weeks["bulk|SOL-USD"]).toBeNull();
   });
 
   it("replaces a stored hour instead of duplicating it", async () => {
@@ -118,11 +109,11 @@ describe("history store", () => {
   });
 
   it("reports the newest stored hour per market, to fetch only what's missing", async () => {
-    await saveHistory(db, "pacifica", "SOL-PERP_USDC", [
+    await saveHistory(db, "bulk", "SOL-USD", [
       { hour: now - 2 * HOUR, ratePerHour: 0.00001 },
       { hour: now - HOUR, ratePerHour: 0.00001 },
     ]);
-    expect(await latestHours(db)).toEqual({ "pacifica|SOL-PERP_USDC": now - HOUR });
+    expect(await latestHours(db)).toEqual({ "bulk|SOL-USD": now - HOUR });
   });
 
   it("drops history older than 8 days", async () => {

@@ -16,7 +16,7 @@ const venues = [
   { id: "hyperliquid", type: "dex", status: "ranked" },
   { id: "aster", type: "dex", status: "ranked" },
   { id: "lighter", type: "dex", status: "lowPrecision" },
-  { id: "pacifica", type: "solana", status: "ranked" },
+  { id: "bulk", type: "solana", status: "ranked" },
 ];
 
 describe("marketMedians", () => {
@@ -30,7 +30,7 @@ describe("marketMedians", () => {
         at("hyperliquid", "coin:jupiter", 0.00003),
         at("aster", "coin:jupiter", 0.00004),
         // Left out: a Solana venue, a low-precision venue, a low-precision market.
-        at("pacifica", "coin:jupiter", 0.001),
+        at("bulk", "coin:jupiter", 0.001),
         at("lighter", "coin:jupiter", 0.001),
       ],
       venues

@@ -13,7 +13,6 @@ import {
 
 const venues: PickerVenue[] = [
   { id: "phoenix", name: "Phoenix", section: "solana" },
-  { id: "pacifica", name: "Pacifica", section: "solana" },
   { id: "bulk", name: "BULK", section: "solana" },
   { id: "backpack-futures", name: "Backpack", section: "solana" },
   { id: "binance_futures", name: "Binance", section: "cex" },
@@ -41,7 +40,7 @@ describe("section checkbox", () => {
   it("never unticks the whole Solana section", () => {
     expect(toggleSection(venues, "solana", none)).toEqual(none);
     // From mixed it ticks every Solana venue.
-    expect(toggleSection(venues, "solana", new Set(["bulk", "pacifica"]))).toEqual(none);
+    expect(toggleSection(venues, "solana", new Set(["bulk"]))).toEqual(none);
   });
 });
 
@@ -53,10 +52,10 @@ describe("venue checkbox", () => {
   });
 
   it("keeps the last Solana venue ticked", () => {
-    const threeOff = new Set(["phoenix", "pacifica", "bulk"]);
-    expect(canTurnOff(venues, "backpack-futures", threeOff)).toBe(false);
-    expect(toggleVenue(venues, "backpack-futures", threeOff)).toEqual(threeOff);
-    expect(canTurnOff(venues, "bulk", new Set(["phoenix", "pacifica"]))).toBe(true);
+    const twoOff = new Set(["phoenix", "bulk"]);
+    expect(canTurnOff(venues, "backpack-futures", twoOff)).toBe(false);
+    expect(toggleVenue(venues, "backpack-futures", twoOff)).toEqual(twoOff);
+    expect(canTurnOff(venues, "bulk", new Set(["phoenix"]))).toBe(true);
     // Other sections can be emptied.
     expect(toggleVenue(venues, "hyperliquid", new Set(["robinhood-chain-lighter-futures"]))).toEqual(
       new Set(["robinhood-chain-lighter-futures", "hyperliquid"])
@@ -65,8 +64,8 @@ describe("venue checkbox", () => {
 
   it("counts ticked venues per section and overall", () => {
     const off = new Set(["okex_swap", "bulk"]);
-    expect(countOn(venues, off, "solana")).toEqual({ on: 3, total: 4 });
-    expect(countOn(venues, off)).toEqual({ on: 6, total: 8 });
+    expect(countOn(venues, off, "solana")).toEqual({ on: 2, total: 3 });
+    expect(countOn(venues, off)).toEqual({ on: 5, total: 7 });
   });
 });
 
@@ -86,7 +85,7 @@ describe("saved choices", () => {
   });
 
   it("drops unknown venues and sections, and never restores every Solana venue off", () => {
-    const raw = JSON.stringify({ off: ["gmx", "phoenix", "pacifica", "bulk", "backpack-futures", "okex_swap"], collapsed: ["spot", "cex"] });
+    const raw = JSON.stringify({ off: ["gmx", "phoenix", "bulk", "backpack-futures", "okex_swap"], collapsed: ["spot", "cex"] });
     expect(readPickerMemory(raw, venues)).toEqual({ off: ["okex_swap"], collapsed: ["cex"] });
   });
 

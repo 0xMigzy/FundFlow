@@ -26,7 +26,7 @@ function venueLogos(data: DiscoverData): Record<string, string> {
   return Object.fromEntries(data.venues.flatMap((v) => (v.logo ? [[v.id, v.logo]] : [])));
 }
 
-/** "Earn funding on 4 Solana venues:" with CoinGecko logos. Hidden without data. */
+/** "Earn funding on 3 Solana venues:" with CoinGecko logos. Hidden without data. */
 export async function VenueChips() {
   const data = await loadDiscover();
   const live = data?.venues.filter((v) => v.live) ?? [];

@@ -1,5 +1,5 @@
 // Hourly funding history per market, cached in Turso (table funding_history).
-// Phoenix, Pacifica and BULK publish it; the hourly cron tops it up from their
+// Phoenix, BULK and Backpack publish it; the hourly cron tops it up from their
 // APIs. Sources: src/lib/venues.ts.
 import type { Client } from "@libsql/client";
 import { z } from "zod";
@@ -30,19 +30,6 @@ export function parsePhoenixRates(json: unknown, intervalHours: number): History
   return phoenixSchema.parse(json).rates.map((r) => ({
     hour: toHour(typeof r.timestamp === "number" ? r.timestamp : Date.parse(r.timestamp) / 1000),
     ratePerHour: hourlyRateFromPercent(Number(r.fundingRatePercentage), intervalHours),
-  }));
-}
-
-const pacificaSchema = z.object({
-  success: z.literal(true),
-  data: z.array(z.object({ funding_rate: z.string(), created_at: z.number() })),
-});
-
-/** Pacifica: settled rate as a fraction per hour; timestamps in milliseconds. */
-export function parsePacificaRates(json: unknown): HistoryPoint[] {
-  return pacificaSchema.parse(json).data.map((r) => ({
-    hour: toHour(r.created_at / 1000),
-    ratePerHour: Number(r.funding_rate),
   }));
 }
 
@@ -106,12 +93,6 @@ export async function fetchVenueHistory(
       return parsePhoenixRates(
         await get(`https://perp-api.phoenix.trade/v1/funding/${encodeURIComponent(symbol)}/rates?startTime=${sinceHour * 1000}`),
         intervalHours
-      );
-    case "pacifica":
-      return parsePacificaRates(
-        await get(
-          `https://api.pacifica.fi/api/v1/funding_rate/history?symbol=${encodeURIComponent(symbol)}&limit=${Math.min(4000, hoursWanted)}`
-        )
       );
     case "bulk":
       return parseBulkRates(
