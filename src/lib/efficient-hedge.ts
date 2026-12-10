@@ -4,13 +4,26 @@
 // account), Jupiter USDC → margin token paid straight into that custody
 // account, SyncSpot to credit what arrived, then the USDC top-up for the
 // token's haircut and the market short, which must fill completely within 1%
-// of the mark or the whole transaction fails. The short is the token bought ×
-// its stake-pool rate, to the nearest lot. Everything outside comes in as
-// `deps`, like src/lib/hedge.ts, so it runs the same on recorded responses.
-import type { Address, Instruction } from "@solana/kit";
+// of the mark or the whole transaction fails. Native SOL has no custody token
+// account: Jupiter pays the wallet, which moves the swap's guaranteed minimum
+// to its Phoenix trader account for SyncNative. The short is the token × its
+// rate to the perp's coin (the stake-pool rate for liquid staking tokens, 1
+// otherwise), to the nearest lot. Everything outside comes in as `deps`, like
+// src/lib/hedge.ts, so it runs the same on recorded responses.
+import { AccountRole, address, type Address, type Instruction } from "@solana/kit";
 
 import { EFFICIENT_MARGIN_TOKENS } from "@/lib/efficient-hedge-config";
-import { buildAtomic, fail, QUOTE_TTL_MS, SOL_DECIMALS, unitsShort, type HedgeBuild, type HedgeDeps, type HedgeFailure } from "@/lib/hedge";
+import {
+  buildAtomic,
+  fail,
+  QUOTE_TTL_MS,
+  SOL_DECIMALS,
+  unitsShort,
+  type EfficientQuote,
+  type HedgeBuild,
+  type HedgeDeps,
+  type HedgeFailure,
+} from "@/lib/hedge";
 import { HEDGE_SLIPPAGE_BPS, parseJupiterBuild, type JupiterBuild } from "@/lib/hedge-tx";
 import {
   capHeadroom,
@@ -31,13 +44,26 @@ import type { MarginAsset } from "@/lib/phoenix-collateral";
 import { USDC_MINT } from "@/lib/wallet";
 
 const USDC_DECIMALS = 6;
+/** The mint Jupiter and CoinGecko use for SOL; Phoenix holds native SOL as lamports. */
+export const WRAPPED_SOL_MINT = "So11111111111111111111111111111111111111112";
 /**
  * Rent ReallocTrader adds for one more entry in the trader account: 40 bytes
  * (5,360 → 5,400 in Step A's simulation) × 6,960 lamports per byte.
  */
 const TRADER_ENTRY_RENT_LAMPORTS = BigInt(40 * 6_960);
 const ASSOCIATED_TOKEN_PROGRAM = "ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL";
+const SYSTEM_PROGRAM = address("11111111111111111111111111111111");
+const TOKEN_PROGRAM = address("TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA");
 const TOKEN_DECIMALS_SHOWN = 4;
+
+/** A Phoenix perp as an efficient hedge sees it: price, lot, taker fee and margin tiers. */
+export type MarginMarket = {
+  markPriceUsd: number;
+  lotDecimals: number;
+  takerFeeRate: number;
+  leverageTiers: { maxLeverage: number; maxSizeBaseLots: number }[];
+  maintenanceBps: number | null;
+};
 
 export type EfficientHedgeDeps = Pick<
   HedgeDeps,
@@ -45,36 +71,52 @@ export type EfficientHedgeDeps = Pick<
 > & {
   /** NEXT_PUBLIC_EFFICIENT_HEDGE is on. */
   enabled: boolean;
-  market(symbol: string): Promise<{
-    markPriceUsd: number;
-    lotDecimals: number;
-    takerFeeRate: number;
-    leverageTiers: { maxLeverage: number; maxSizeBaseLots: number }[];
-    maintenanceBps: number | null;
-  }>;
+  market(symbol: string): Promise<MarginMarket>;
   /** Phoenix's spot collateral registry, live. */
   collateralAssets(): Promise<MarginAsset[]>;
-  /** Underlying per token, from the token's stake pool. */
+  /** Underlying per token, from the token's stake pool (liquid staking tokens). */
   stakePoolRate(symbol: string): Promise<number>;
   /** The wallet's balance of the token on Phoenix (raw units), its per-trader cap if Phoenix reports one, and whether the trader account has an entry for it. */
   traderCollateral(wallet: Address, symbol: string): Promise<{ units: bigint; maxUnits: bigint | null; hasEntry: boolean }>;
-  /** Phoenix's deposit sink for the token: custody account to pay into, and the instructions around the payment. */
-  depositSink(input: { authority: Address; mint: string; realloc: boolean }): Promise<{ destination: Address; before: Instruction[]; after: Instruction[] }>;
+  /** Phoenix's deposit sink for the token (`mint` null: native SOL): where to pay it, and the instructions around the payment. */
+  depositSink(input: { authority: Address; mint: string | null; realloc: boolean }): Promise<{ destination: Address; before: Instruction[]; after: Instruction[] }>;
 };
 
 export type EfficientHedgeRequest = { wallet: Address; symbol: string; amountUsd: number; margin: string };
 
 /** The registry's entry for `margin` when it can back a `symbol` short right now, or why not. */
-export function usableMargin(assets: readonly MarginAsset[], margin: string, symbol: string): { asset: MarginAsset; mint: string } | HedgeFailure {
+function usableMargin(assets: readonly MarginAsset[], margin: string, symbol: string): { asset: MarginAsset } | HedgeFailure {
   const asset = assets.find((a) => a.symbol === margin);
-  if (!asset || !asset.isActive || !asset.mint) return fail("unavailable", `${margin} isn't active as Phoenix margin right now.`);
+  if (!asset || !asset.isActive) return fail("unavailable", `${margin} isn't active as Phoenix margin right now.`);
   if (asset.perpSymbol?.toUpperCase() !== symbol.toUpperCase()) return fail("unavailable", `${margin} can't be margin for a ${symbol} short.`);
   if (asset.oracle?.stale) return fail("unavailable", `${margin}'s price feed on Phoenix is stale; try again in a few minutes.`);
-  return { asset, mint: asset.mint };
+  return { asset };
 }
 
-export async function buildEfficientHedge(req: EfficientHedgeRequest, deps: EfficientHedgeDeps): Promise<HedgeBuild> {
-  const { wallet, symbol, amountUsd, margin } = req;
+/** Everything a hedge with a margin token knows before it moves any: the shared checks of buying it and of using tokens the wallet holds. */
+export type MarginContext = {
+  table: { address: Address; addresses: Address[] };
+  asset: MarginAsset;
+  /** The token's mint as Jupiter knows it (wrapped SOL for native SOL). */
+  mint: string;
+  native: boolean;
+  market: MarginMarket;
+  /** Perp coin per token: the stake-pool rate for liquid staking tokens, 1 otherwise. */
+  rate: number;
+  balances: { lamports: number; usdcUnits: bigint };
+  realloc: boolean;
+  sink: { destination: Address; before: Instruction[]; after: Instruction[] };
+  priceLimitUsd: number;
+  traderRoom: bigint;
+  globalRoom: bigint;
+};
+
+/** The flag, the token's rollout, the lookup table, Phoenix activation and the live registry, then everything the build needs. */
+export async function marginContext(
+  req: { wallet: Address; symbol: string; margin: string },
+  deps: EfficientHedgeDeps
+): Promise<MarginContext | HedgeFailure> {
+  const { wallet, symbol, margin } = req;
   if (!deps.enabled) return fail("unavailable", "Efficient hedges aren't switched on yet.");
   if (!EFFICIENT_MARGIN_TOKENS.includes(margin)) return fail("unavailable", `FundFlow doesn't hedge with ${margin} as margin yet.`);
   const table = await deps.lookupTable();
@@ -84,78 +126,171 @@ export async function buildEfficientHedge(req: EfficientHedgeRequest, deps: Effi
   if (!activated) return fail("notActivated", "Activate on Phoenix first.");
   const usable = usableMargin(assets, margin, symbol);
   if ("ok" in usable) return usable;
-  const { asset, mint } = usable;
+  const { asset } = usable;
 
   const [market, rate, held, balances] = await Promise.all([
     deps.market(symbol),
-    deps.stakePoolRate(margin),
+    // Liquid staking tokens are priced by their own oracle and convert to SOL at the stake pool's rate.
+    asset.oracle ? deps.stakePoolRate(margin) : 1,
     deps.traderCollateral(wallet, margin),
     deps.balances(wallet),
   ]);
   const realloc = !held.hasEntry;
-  const sink = await deps.depositSink({ authority: wallet, mint, realloc });
+  return {
+    table,
+    asset,
+    mint: asset.mint ?? WRAPPED_SOL_MINT,
+    native: asset.mint === null,
+    market,
+    rate,
+    balances,
+    realloc,
+    sink: await deps.depositSink({ authority: wallet, mint: asset.mint, realloc }),
+    priceLimitUsd: sellPriceLimitUsd(market.markPriceUsd, HEDGE_SLIPPAGE_BPS),
+    traderRoom: capHeadroom(held.maxUnits ?? asset.maxPerTraderUnits, held.units),
+    globalRoom: capHeadroom(asset.maxGlobalUnits, asset.currGlobalUnits),
+  };
+}
+
+/**
+ * Refuses a deposit the caps can't take whole: SyncSpot and SyncNative credit
+ * only what the caps allow and leave the rest uncounted, silently.
+ */
+export function capRefusal(ctx: MarginContext, units: bigint): HedgeFailure | null {
+  const room =
+    units > ctx.traderRoom ? { units: ctx.traderRoom, cap: "its per-trader cap" } : units > ctx.globalRoom ? { units: ctx.globalRoom, cap: "Phoenix's overall cap" } : null;
+  if (!room) return null;
+  const [would, left] = [units, room.units].map((u) => formatTokenAmount(sumTokenUnits([u.toString()], ctx.asset.decimals), TOKEN_DECIMALS_SHOWN));
+  return fail("cap", `This would put ${would} ${ctx.asset.symbol} on Phoenix; ${room.cap} leaves room for ${left}.`);
+}
+
+/** The short for `units` of the margin token: units × rate, to the nearest lot; or why it's too small. */
+export function marginShort(ctx: MarginContext, symbol: string, units: bigint): string | HedgeFailure {
+  const baseUnits = lstShortBaseUnits(sumTokenUnits([units.toString()], ctx.asset.decimals), ctx.rate, ctx.market.lotDecimals);
+  if (Number(baseUnits) > 0) return baseUnits;
+  const lot = lotSize(ctx.market.lotDecimals);
+  return fail("tooSmall", `Phoenix's smallest ${symbol} short is ${lot} ${symbol} (about ${formatUsd(Number(lot) * ctx.market.markPriceUsd)}). Enter a larger size.`);
+}
+
+/** Lamports the wallet pays Phoenix for the trader account's new entry, when it needs one. */
+export const reallocLamports = (ctx: MarginContext) => (ctx.realloc ? TRADER_ENTRY_RENT_LAMPORTS : BigInt(0));
+
+/** `quote.efficient` for `marginUnits` of the token backing `baseUnits` of short, with `topUpUsd` of USDC for its haircut on `spotUsd`. */
+export function efficientQuote(
+  ctx: MarginContext,
+  input: { spotUsd: number; topUpUsd: number; marginUnits: bigint; marginMinUnits: bigint; baseUnits: string }
+): EfficientQuote {
+  const { asset, market } = ctx;
+  const shortUnits = Number(input.baseUnits);
+  const sizeLots = Math.round(shortUnits * 10 ** market.lotDecimals);
+  const maintenance = market.maintenanceBps === null ? null : maintenanceMarginFraction(market.leverageTiers, sizeLots, market.maintenanceBps);
+  return {
+    margin: asset.symbol,
+    marginMint: ctx.mint,
+    marginUnits: input.marginUnits.toString(),
+    marginMinUnits: input.marginMinUnits.toString(),
+    marginDecimals: asset.decimals,
+    exchangeRate: ctx.rate,
+    discountBps: asset.discountBps,
+    topUpUsdcUnits: usdToUnits(input.topUpUsd, USDC_DECIMALS).toString(),
+    capitalUsd: efficientCapitalUsd(input.spotUsd, asset.discountBps),
+    staleLiquidationPriceUsd:
+      maintenance === null
+        ? null
+        : usdcOnlyLiquidationPriceUsd({
+            collateralUsd: input.topUpUsd - takerFeeUsd(shortUnits, market.markPriceUsd, market.takerFeeRate),
+            shortUnits,
+            entryPriceUsd: market.markPriceUsd,
+            maintenanceFraction: maintenance,
+          }),
+  };
+}
+
+/** System Program transfer of `lamports` from the wallet (signer) to `to`. */
+export function solTransfer(from: Address, to: Address, lamports: bigint): Instruction {
+  const data = new Uint8Array(12);
+  const view = new DataView(data.buffer);
+  view.setUint32(0, 2, true);
+  view.setBigUint64(4, lamports, true);
+  return {
+    programAddress: SYSTEM_PROGRAM,
+    accounts: [
+      { address: from, role: AccountRole.WRITABLE_SIGNER },
+      { address: to, role: AccountRole.WRITABLE },
+    ],
+    data,
+  };
+}
+
+/** SPL Token transfer of `units` from the wallet's token account `source` to `destination`. */
+export function tokenTransfer(source: Address, destination: Address, owner: Address, units: bigint): Instruction {
+  const data = new Uint8Array(9);
+  data[0] = 3;
+  new DataView(data.buffer).setBigUint64(1, units, true);
+  return {
+    programAddress: TOKEN_PROGRAM,
+    accounts: [
+      { address: source, role: AccountRole.WRITABLE },
+      { address: destination, role: AccountRole.WRITABLE },
+      { address: owner, role: AccountRole.READONLY_SIGNER },
+    ],
+    data,
+  };
+}
+
+export async function buildEfficientHedge(req: EfficientHedgeRequest, deps: EfficientHedgeDeps): Promise<HedgeBuild> {
+  const { wallet, symbol, amountUsd } = req;
+  const ctx = await marginContext(req, deps);
+  if ("ok" in ctx) return ctx;
+  const { asset, market, sink, priceLimitUsd } = ctx;
 
   const swapUnits = usdToUnits(amountUsd, USDC_DECIMALS);
   const topUpUsd = haircutTopUpUsd(amountUsd, asset.discountBps);
   const topUpUnits = usdToUnits(topUpUsd, USDC_DECIMALS);
-  const priceLimitUsd = sellPriceLimitUsd(market.markPriceUsd, HEDGE_SLIPPAGE_BPS);
-  const traderRoom = capHeadroom(held.maxUnits ?? asset.maxPerTraderUnits, held.units);
-  const globalRoom = capHeadroom(asset.maxGlobalUnits, asset.currGlobalUnits);
-  const shortOf = (jupiter: JupiterBuild) =>
-    lstShortBaseUnits(sumTokenUnits([jupiter.outAmount.toString()], asset.decimals), rate, market.lotDecimals);
+  // What reaches Phoenix: an SPL token's whole output lands in custody; native SOL moves the swap's guaranteed minimum.
+  const deposited = (jupiter: JupiterBuild) => (ctx.native ? jupiter.minOutAmount : jupiter.outAmount);
 
   const built = await buildAtomic({
     wallet,
-    table,
+    table: ctx.table,
     before: sink.before,
-    // SyncSpot credits only what the caps allow and leaves the rest uncounted, silently: refuse instead.
     phoenix: async (jupiter) => {
-      const out = jupiter.outAmount;
-      const room = out > traderRoom ? { units: traderRoom, cap: "its per-trader cap" } : out > globalRoom ? { units: globalRoom, cap: "Phoenix's overall cap" } : null;
-      if (room) {
-        const [would, left] = [out, room.units].map((u) => formatTokenAmount(sumTokenUnits([u.toString()], asset.decimals), TOKEN_DECIMALS_SHOWN));
-        return fail("cap", `This would put ${would} ${margin} on Phoenix; ${room.cap} leaves room for ${left}.`);
-      }
-      const baseUnits = shortOf(jupiter);
-      if (Number(baseUnits) === 0) {
-        const lot = lotSize(market.lotDecimals);
-        return fail(
-          "tooSmall",
-          `Phoenix's smallest ${symbol} short is ${lot} ${symbol} (about ${formatUsd(Number(lot) * market.markPriceUsd)}). Enter a larger size.`
-        );
-      }
+      const units = deposited(jupiter);
+      const refusal = capRefusal(ctx, units);
+      if (refusal) return refusal;
+      const baseUnits = marginShort(ctx, symbol, units);
+      if (typeof baseUnits !== "string") return baseUnits;
       const short = await deps.phoenixInstructions({ authority: wallet, symbol, baseUnits, priceLimitUsd, depositUnits: topUpUnits });
-      return [...sink.after, ...short];
+      return [...(ctx.native ? [solTransfer(wallet, sink.destination, units)] : []), ...sink.after, ...short];
     },
     jupiterBuild: async (maxAccounts) =>
       withoutUnusedTokenAccounts(
         await deps.jupiterBuild({
           inputMint: USDC_MINT,
-          outputMint: mint,
+          outputMint: ctx.mint,
           amountUnits: swapUnits,
           taker: wallet,
           maxAccounts,
-          destinationTokenAccount: sink.destination,
+          ...(ctx.native ? {} : { destinationTokenAccount: sink.destination }),
         })
       ),
     shortfalls: (lamportsNeeded) => [
-      ...unitsShort(balances.usdcUnits, swapUnits + topUpUnits, USDC_DECIMALS, "USDC"),
-      ...unitsShort(BigInt(balances.lamports), lamportsNeeded + (realloc ? TRADER_ENTRY_RENT_LAMPORTS : BigInt(0)), SOL_DECIMALS, "SOL"),
+      ...unitsShort(ctx.balances.usdcUnits, swapUnits + topUpUnits, USDC_DECIMALS, "USDC"),
+      ...unitsShort(BigInt(ctx.balances.lamports), lamportsNeeded + reallocLamports(ctx), SOL_DECIMALS, "SOL"),
     ],
     deps,
   });
   if (!built.ok) return built;
   const { jupiter } = built;
-  const baseUnits = shortOf(jupiter);
-  const shortUnits = Number(baseUnits);
-  const sizeLots = Math.round(shortUnits * 10 ** market.lotDecimals);
-  const maintenance = market.maintenanceBps === null ? null : maintenanceMarginFraction(market.leverageTiers, sizeLots, market.maintenanceBps);
+  const units = deposited(jupiter);
+  const baseUnits = marginShort(ctx, symbol, units);
+  if (typeof baseUnits !== "string") return baseUnits;
 
   return {
     ok: true,
     transaction: built.transaction,
     legs: built.legs,
-    lastValidBlockHeight: jupiter.blockhash.lastValidBlockHeight.toString(),
+    lastValidBlockHeight: built.lastValidBlockHeight.toString(),
     expiresAt: deps.now() + QUOTE_TTL_MS,
     quote: {
       symbol,
@@ -173,26 +308,7 @@ export async function buildEfficientHedge(req: EfficientHedgeRequest, deps: Effi
       computeUnitLimit: built.computeUnitLimit,
       bytes: built.bytes,
       accounts: built.accounts,
-      efficient: {
-        margin,
-        marginMint: mint,
-        marginUnits: jupiter.outAmount.toString(),
-        marginMinUnits: jupiter.minOutAmount.toString(),
-        marginDecimals: asset.decimals,
-        exchangeRate: rate,
-        discountBps: asset.discountBps,
-        topUpUsdcUnits: topUpUnits.toString(),
-        capitalUsd: efficientCapitalUsd(amountUsd, asset.discountBps),
-        staleLiquidationPriceUsd:
-          maintenance === null
-            ? null
-            : usdcOnlyLiquidationPriceUsd({
-                collateralUsd: topUpUsd - takerFeeUsd(shortUnits, market.markPriceUsd, market.takerFeeRate),
-                shortUnits,
-                entryPriceUsd: market.markPriceUsd,
-                maintenanceFraction: maintenance,
-              }),
-      },
+      efficient: efficientQuote(ctx, { spotUsd: amountUsd, topUpUsd, marginUnits: units, marginMinUnits: jupiter.minOutAmount, baseUnits }),
     },
   };
 }

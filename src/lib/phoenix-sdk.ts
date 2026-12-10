@@ -2,8 +2,10 @@ import "server-only";
 
 import {
   createPhoenixClient,
+  decodeTrader,
   getPhoenixTraderSubaccountAddress,
   getPhoenixTraderWalletAddress,
+  NATIVE_SOL_ASSET_INDEX,
   OrderFlags,
   Side,
   symbol as phoenixSymbol,
@@ -15,7 +17,7 @@ import { z } from "zod";
 
 import { isTraderActivated, PHOENIX_API_URL } from "@/lib/phoenix";
 import { findClosedPositionFunding } from "@/lib/hedge-records";
-import { PlainError } from "@/lib/solana-rpc";
+import { PlainError, rpcCall } from "@/lib/solana-rpc";
 
 // Phoenix through its Rise SDK (npm @ellipsis-labs/rise 0.14.1, @solana/kit 8):
 // https://docs.phoenix.trade/sdk/orders.md, https://docs.phoenix.trade/sdk/collateral.md
@@ -163,31 +165,50 @@ export function traderSpotCollateral(traderState: unknown, symbol: string): { un
   };
 }
 
-export async function fetchTraderSpotCollateral(wallet: Address, symbol: string) {
-  return traderSpotCollateral(await fetchTraderState(wallet), symbol);
+/** The wallet's Phoenix margin-token balance (see traderSpotCollateral). */
+export async function fetchTraderSpotCollateral(wallet: Address, symbol: string): Promise<{ units: bigint; maxUnits: bigint | null; hasEntry: boolean }> {
+  const state = traderSpotCollateral(await fetchTraderState(wallet), symbol);
+  if (symbol !== "SOL") return state;
+  // Phoenix's API always lists SOL; whether the trader account has an entry for it, only the account says.
+  const { value } = await rpcCall(
+    "getAccountInfo",
+    [await phoenixTraderAccount(wallet), { encoding: "base64", commitment: "confirmed" }],
+    z.object({ value: z.object({ data: z.tuple([z.string(), z.literal("base64")]) }).nullable() })
+  );
+  const entries = value ? decodeTrader(Buffer.from(value.data[0], "base64")).spotCollaterals : [];
+  return { ...state, hasEntry: entries.some((c) => c.assetIndex === NATIVE_SOL_ASSET_INDEX) };
+}
+
+/** The wallet's cross-margin Phoenix trader account (native SOL margin lives on it as lamports). */
+export function phoenixTraderAccount(wallet: Address) {
+  return getPhoenixTraderSubaccountAddress({ authority: asAuthority(wallet), traderPdaIndex: 0, subaccountIndex: 0 });
 }
 
 /** The owner of the wallet's Phoenix custody token accounts: its cross-margin trader account's wallet PDA. */
 export async function phoenixCustodyOwner(wallet: Address): Promise<Address> {
-  const traderAccount = await getPhoenixTraderSubaccountAddress({ authority: asAuthority(wallet), traderPdaIndex: 0, subaccountIndex: 0 });
-  return getPhoenixTraderWalletAddress(traderAccount);
+  return getPhoenixTraderWalletAddress(await phoenixTraderAccount(wallet));
 }
 
+/** The SDK's spot collateral asset: native SOL, or an SPL token by mint. */
+const spotAsset = (mint: string | null) => (mint === null ? ("SOL" as const) : { mint: address(mint) as MintAddress });
+
 /**
- * Phoenix's deposit sink for a spot margin token (SDK buildSpotDepositSink):
- * `before` creates the custody token account of the trader's wallet PDA
- * (`destination`), with ReallocTrader first when the trader account has no
- * entry for the token yet; whatever lands in `destination` in between is
- * credited by `after` (SyncSpot), within Phoenix's caps.
+ * Phoenix's deposit sink for a spot margin token (SDK buildSpotDepositSink),
+ * with ReallocTrader first in `before` when the trader account has no entry
+ * for the token yet. An SPL token (`mint`): `before` also creates the custody
+ * token account of the trader's wallet PDA (`destination`), and `after`
+ * (SyncSpot) credits whatever landed there. Native SOL (`mint` null):
+ * `destination` is the trader account itself and `after` is SyncNative. Both
+ * credit within Phoenix's caps.
  */
 export async function phoenixSpotDepositSink(input: {
   authority: Address;
-  mint: string;
+  mint: string | null;
   realloc: boolean;
 }): Promise<{ destination: Address; before: Instruction[]; after: Instruction[] }> {
   const sink = await phoenix().ixs.buildSpotDepositSink({
     authority: asAuthority(input.authority),
-    asset: { mint: address(input.mint) as MintAddress },
+    asset: spotAsset(input.mint),
     traderPdaIndex: 0,
     subaccountIndex: 0,
     traderCapacityPrepared: !input.realloc,
@@ -263,17 +284,19 @@ export async function phoenixCloseInstructions(input: {
 }
 
 /**
- * An efficient hedge's Phoenix side of closing. `before` the swap: buy back the
- * short as above, then withdraw `marginUnits` of the margin token to the
- * wallet's own token account (created if needed), for Jupiter to sell. `after`
- * the swap: withdraw `withdrawUnits` USDC (the top-up and the short's result).
+ * An efficient hedge's Phoenix side of closing. `before`: buy back the short
+ * as above, then withdraw `marginUnits` of the margin token to the wallet
+ * (its own token account, created if needed; native SOL as lamports), for
+ * Jupiter to sell or for the wallet to keep. `after`: withdraw
+ * `withdrawUnits` USDC (the top-up and the short's result).
  */
 export async function phoenixEfficientCloseInstructions(input: {
   authority: Address;
   symbol: string;
   baseUnits: string;
   priceLimitUsd: number;
-  mint: string;
+  /** null: native SOL. */
+  mint: string | null;
   marginUnits: bigint;
   withdrawUnits: bigint;
 }): Promise<{ before: Instruction[]; after: Instruction[] }> {
@@ -282,7 +305,7 @@ export async function phoenixEfficientCloseInstructions(input: {
     buyBackOrder(authority, input.symbol, input.baseUnits, input.priceLimitUsd),
     phoenix().ixs.buildWithdrawSpotCollateral({
       authority,
-      asset: { mint: address(input.mint) as MintAddress },
+      asset: spotAsset(input.mint),
       action: { kind: "withExcess", amount: input.marginUnits },
       traderPdaIndex: 0,
       subaccountIndex: 0,

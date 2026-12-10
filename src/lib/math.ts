@@ -610,3 +610,100 @@ export function takerFeeUsd(units: number, priceUsd: number, takerFeeRate: numbe
 export function stakingEarnedUsd(lstUnits: number, rateNow: number, rateThen: number, underlyingUsd: number): number {
   return lstUnits * (rateNow - rateThen) * underlyingUsd;
 }
+
+// ---------------------------------------------------------------------------
+// Portfolio totals
+
+/** Capital open hedges tie up: each one's spot cost (held tokens at their value when hedged) plus the USDC put on Phoenix. */
+export function hedgedCapitalUsd(hedges: readonly { spotCostUsd: number; marginUsd: number }[]): number {
+  return hedges.reduce((sum, h) => sum + h.spotCostUsd + h.marginUsd, 0);
+}
+
+/** Return on capital so far, as a yearly rate; null before a full day has passed (too short to annualise). */
+export function returnOnCapitalSoFar(input: { fundingUsd: number; stakingUsd: number; feesUsd: number; capitalUsd: number; holdDays: number }): number | null {
+  return input.holdDays < 1 ? null : returnOnCapital(input);
+}
+
+/** A Spot + perp hedge's costs with a given spot leg: the perp's (Phoenix taker twice and its spread) plus the spot round trip, in bps. */
+export function hedgeFeesBps(perpFeesBps: number, spotCostBps: number): number {
+  return perpFeesBps + spotCostBps;
+}
+
+// ---------------------------------------------------------------------------
+// Hedging tokens the wallet already holds: no spot buy, so no Jupiter round trip
+
+/**
+ * Capital a hedge of held tokens ties up: the tokens as margin plus the
+ * haircut top-up, or with USDC margin (discountBps null) the same value in USDC.
+ */
+export function heldHedgeCapitalUsd(holdingUsd: number, discountBps: number | null): number {
+  return discountBps === null ? holdingUsd : efficientCapitalUsd(holdingUsd, discountBps);
+}
+
+/** USDC a hedge of held tokens adds: the haircut top-up for a margin token, the whole value for USDC margin (discountBps null). */
+export function heldHedgeUsdcUsd(holdingUsd: number, discountBps: number | null): number {
+  return discountBps === null ? holdingUsd : haircutTopUpUsd(holdingUsd, discountBps);
+}
+
+/**
+ * Yearly return on capital of shorting what you hold over a `holdDays` hold:
+ * funding on the holding's value, staking on an LST, Phoenix fees (no swap),
+ * on what the hedge ties up.
+ */
+export function heldHedgeReturnOnCapital(input: {
+  holdingUsd: number;
+  hourlyRate: number;
+  stakingYield: number | null;
+  feesBps: number;
+  discountBps: number | null;
+  holdDays: number;
+}): number | null {
+  const { holdingUsd, holdDays } = input;
+  return returnOnCapital({
+    fundingUsd: fundingOverDaysUsd(holdingUsd, input.hourlyRate, holdDays),
+    stakingUsd: input.stakingYield === null ? 0 : stakingOverDaysUsd(holdingUsd, input.stakingYield, holdDays),
+    feesUsd: bpsOfUsd(holdingUsd, input.feesBps),
+    capitalUsd: heldHedgeCapitalUsd(holdingUsd, input.discountBps),
+    holdDays,
+  });
+}
+
+/** Spot round trip as bps of what went in: (spent − returned) ÷ spent. */
+export function roundTripCostBps(spentUsd: number, returnedUsd: number): number {
+  return usdAsBps(roundTripCostUsd(spentUsd, returnedUsd), spentUsd);
+}
+
+/** What a hedge earns in a day: funding on the short plus staking on a staked margin token. */
+export function dailyEarnedUsd(amountUsd: number, hourlyRate: number, stakingYield: number): number {
+  return dailyFundingUsd(amountUsd, hourlyRate) + stakingOverDaysUsd(amountUsd, stakingYield, 1);
+}
+
+/** Net APR with staking: (funding + staking over the hold − fees) ÷ amount × 365 ÷ hold days. */
+export function netAprWithStaking(input: { amountUsd: number; hourlyRate: number; stakingYield: number; feesUsd: number; holdDays: number }): number {
+  const earned = fundingOverDaysUsd(input.amountUsd, input.hourlyRate, input.holdDays) + stakingOverDaysUsd(input.amountUsd, input.stakingYield, input.holdDays);
+  return ((earned - input.feesUsd) / input.amountUsd) * (DAYS_PER_YEAR / input.holdDays);
+}
+
+/**
+ * A Token-2022 scaled-UI-amount token's balance as people read it (xStocks:
+ * shares): raw units ÷ 10^decimals × the mint's multiplier, the newer one once
+ * its effective time has passed.
+ */
+export function scaledUiAmount(
+  rawUnits: string,
+  decimals: number,
+  scale: { multiplier: number; newMultiplier: number; newMultiplierEffectiveAt: number },
+  nowSeconds: number
+): number {
+  const multiplier = nowSeconds >= scale.newMultiplierEffectiveAt ? scale.newMultiplier : scale.multiplier;
+  return (Number(rawUnits) / 10 ** decimals) * multiplier;
+}
+
+/**
+ * Part of a token balance in UI tokens, at the balance's own UI-per-raw-unit
+ * ratio as the RPC reports it (which already applies a Token-2022 scaled
+ * amount): `rawUnits` × ui ÷ raw.
+ */
+export function heldUiAmount(rawUnits: bigint, uiPerUnit: number): number {
+  return Number(rawUnits) * uiPerUnit;
+}

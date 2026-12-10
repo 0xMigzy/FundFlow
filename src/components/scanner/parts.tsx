@@ -129,12 +129,15 @@ export function StarButton({ starred, symbol, onToggle }: { starred: boolean; sy
 export function CoinCell({
   image,
   symbol,
+  margin,
   flags,
   starred,
   onStar,
 }: {
   image: string;
   symbol: string;
+  /** "USDC" or the margin token, shown as "margin: JitoSOL" under the symbol. */
+  margin?: string;
   flags?: readonly Flag[];
   starred: boolean;
   onStar: () => void;
@@ -145,6 +148,7 @@ export function CoinCell({
       <RemoteLogo src={image} size={24} />
       <div>
         <div className="font-semibold">{symbol}</div>
+        {margin && <div className="text-xs whitespace-nowrap text-muted-foreground">margin: {margin}</div>}
         {flags?.map((f) => (
           <div key={f} className="mt-0.5 flex items-center gap-1 text-xs whitespace-nowrap text-warning">
             <TriangleAlert aria-hidden="true" className="size-3" strokeWidth={2.5} />

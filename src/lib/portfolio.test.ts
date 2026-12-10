@@ -26,6 +26,7 @@ const open: HedgeOpen = {
   networkFeeLamports: 7_558,
   openedAt: 1_796_825_849,
   stakeRate: null,
+  origin: "bought",
 };
 
 const input = (overrides: Partial<PortfolioInput> = {}): PortfolioInput => ({
@@ -37,9 +38,9 @@ const input = (overrides: Partial<PortfolioInput> = {}): PortfolioInput => ({
   markPrices: { SOL: 61.89 },
   spotPrices: { [SOL_MINT]: 62 },
   stakeRates: {},
+  pegPrices: {},
   // 0.0013% an hour
   hourlyRates: { SOL: 0.000013 },
-  cashUsd: 6.334824,
   fundingEvents: { events: [] },
   snapshots: [],
   now: NOW,
@@ -78,16 +79,39 @@ describe("buildPortfolio", () => {
     expect(card.breakEvenDays).toBeCloseTo(1.2753, 3);
   });
 
-  it("totals equity, cash, funding, fees and the yearly return", () => {
+  it("totals equity, capital in hedges, funding, staking and return on capital", () => {
     const view = buildPortfolio(input());
     // spot $10.01304 + Phoenix $20.00613
     expect(view.equityUsd).toBeCloseTo(30.01917, 5);
-    expect(view.cashUsd).toBe(6.334824);
+    // $10 spot + $10 USDC margin
+    expect(view.inHedgesUsd).toBe(20);
     expect(view.fundingEarnedUsd).toBe(0);
-    expect(view.feesPaidUsd).toBeCloseTo(0.00394, 9);
+    // No staked hedge open: nothing staked, none missing.
+    expect(view.stakingEarnedUsd).toBe(0);
     // Opened 28 minutes ago: too soon to annualise.
-    expect(view.realApr).toBeNull();
-    expect(buildPortfolio(input({ now: open.openedAt + 2 * 86_400 })).realApr).not.toBeNull();
+    expect(view.returnOnCapital).toBeNull();
+    const paid = structuredClone(traderState);
+    paid.snapshot.subaccounts[0].positions[0].accumulatedFundingQuoteLots = "100000";
+    const later = buildPortfolio(input({ traderState: paid, now: open.openedAt + 2 * 86_400 }));
+    // ($0.10 funding − $0.00394 fees) ÷ $20 × 365 ÷ 2 days
+    expect(later.returnOnCapital).toBeCloseTo(((0.1 - 0.00394) / 20) * (365 / 2), 9);
+    expect(later.cards[0].returnOnCapital).toBeCloseTo(((0.1 - 0.00394) / 20) * (365 / 2), 9);
+  });
+
+  it("labels a USDC hedge standard and links its opening transaction", () => {
+    const [card] = buildPortfolio(input()).cards;
+    expect(card).toMatchObject({ kind: "standard", origin: "bought", openSignatures: [open.signature], peg: null, capitalUsd: 20 });
+  });
+
+  it("marks hedges on tokens the wallet already held, and reads a record without origin as bought", () => {
+    const held: HedgeOpen = { ...open, signature: "HELD", origin: "held", openedAt: open.openedAt + 60 };
+    expect(buildPortfolio(input({ open: [held] })).cards[0].origin).toBe("held");
+    expect(buildPortfolio(input({ open: [open, held] })).cards[0]).toMatchObject({ origin: "both", openSignatures: [open.signature, "HELD"] });
+    const old = { ...open } as Partial<HedgeOpen>;
+    delete old.origin;
+    const view = buildPortfolio(input({ open: [old as HedgeOpen] }));
+    expect(view.cards[0].origin).toBe("bought");
+    expect(view.history).toMatchObject([{ kind: "opened", origin: "bought" }]);
   });
 
   it("counts Phoenix funding from the trader's side: accumulated plus unsettled", () => {
@@ -140,7 +164,7 @@ describe("buildPortfolio", () => {
       ["opened", open.openedAt, 10, open.signature],
     ]);
     expect(view.fundingEarnedUsd).toBeCloseTo(0.0123, 9);
-    expect(view.feesPaidUsd).toBeCloseTo(0.00794, 9);
+    expect(view.inHedgesUsd).toBe(0);
   });
 
   it("charts stored snapshots and ends the line at the current equity", () => {
@@ -193,6 +217,38 @@ describe("buildPortfolio, efficient hedge", () => {
 
   it("has no staking for a standard hedge", () => {
     expect(buildPortfolio(input()).cards[0].stakingUsd).toBeNull();
+  });
+
+  it("labels a JitoSOL hedge staked and totals its staking", () => {
+    const view = buildPortfolio(efficientInput());
+    expect(view.cards[0].kind).toBe("staked");
+    expect(view.stakingEarnedUsd).toBeCloseTo(0.0785295, 6);
+    // $10 JitoSOL + $2 USDC top-up
+    expect(view.inHedgesUsd).toBe(12);
+  });
+
+  it("checks the margin token's peg: CoinGecko price against the underlying × stake-pool rate", () => {
+    const priced = (tokenUsd: number) => buildPortfolio({ ...efficientInput(), pegPrices: { JitoSOL: { tokenUsd, underlyingUsd: 62 } } }).cards[0].peg;
+    // $81.20 ÷ ($62 × 1.31) − 1 = −0.03%
+    expect(priced(81.2)).toEqual({ tokenUsd: 81.2, underlyingUsd: 62, exchangeRate: 1.31, gap: expect.closeTo(81.2 / 81.22 - 1, 12), flagged: false });
+    // $80 is 1.5% under: past the 0.5% limit
+    expect(priced(80)?.flagged).toBe(true);
+    expect(buildPortfolio(efficientInput()).cards[0].peg).toBeNull();
+  });
+
+  it("leaves staking and the peg out when the stake pool didn't answer", () => {
+    const [card] = buildPortfolio({ ...efficientInput(), stakeRates: {}, pegPrices: { JitoSOL: { tokenUsd: 81, underlyingUsd: 62 } } }).cards;
+    expect(card).toMatchObject({ kind: "staked", stakingUsd: null, peg: null });
+  });
+
+  it("labels a wrapped-token hedge efficient: no staking, peg at a rate of 1", () => {
+    const CBBTC = "cbbtcf3aa214zXHbiAZQwf4122FBYbraNdFqgw4iMij";
+    const btc: HedgeOpen = { ...open, symbol: "BTC", margin: "cbBTC", spotMint: CBBTC, spotDecimals: 8, spotUnits: "11000", marginUnits: "500000", shortSize: "0.00011" };
+    const view = buildPortfolio(
+      input({ open: [btc], traderState: null, lotDecimals: { BTC: 5 }, markPrices: { BTC: 90_000 }, spotPrices: { [CBBTC]: 90_100 }, pegPrices: { cbBTC: { tokenUsd: 90_100, underlyingUsd: 90_000 } } })
+    );
+    expect(view.cards[0]).toMatchObject({ kind: "efficient", stakingUsd: null, peg: { exchangeRate: 1, gap: expect.closeTo(90_100 / 90_000 - 1, 12), flagged: false } });
+    expect(view.stakingEarnedUsd).toBe(0);
   });
 });
 

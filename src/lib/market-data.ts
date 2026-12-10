@@ -24,15 +24,26 @@ import { loadFundingWeeks } from "@/lib/funding-weeks";
 import { loadHistorySlots, loadWeeks } from "@/lib/history";
 import { buildPairData, type PairData } from "@/lib/pair-data";
 import { EFFICIENT_HEDGE_ENABLED, EFFICIENT_MARGIN_TOKENS } from "@/lib/efficient-hedge-config";
-import { defaultMarginOption, efficientOption, STAKING_YIELD_DAYS, stakingYieldFromHistory, type EfficientOption } from "@/lib/efficient-option";
+import {
+  marginKind,
+  marginOption,
+  marginQuoteKey,
+  marginTargets,
+  STAKING_YIELD_DAYS,
+  stakingYieldFromHistory,
+  storedSpotCostBps,
+} from "@/lib/efficient-option";
 import type { CheckInputs } from "@/lib/hedge-checks";
-import { fetchCollateralAssets } from "@/lib/phoenix-collateral";
-import { fetchStakePoolRate, STAKE_POOLS } from "@/lib/stake-pool";
+import type { MarginOption } from "@/lib/hedge-row";
+import { spotRoundTrip } from "@/lib/jupiter";
+import { roundTripCostBps } from "@/lib/math";
+import { fetchCollateralAssets, type MarginAsset } from "@/lib/phoenix-collateral";
+import { fetchStakePoolRate } from "@/lib/stake-pool";
 import { fetchPhoenixMarks, fetchSolanaFunding, withVenueFunding } from "@/lib/solana-funding";
 import { snapshotNear } from "@/lib/snapshot-store";
-import { buildSpotRows, xstockCoinId, type SpotRow } from "@/lib/scanner-model";
+import { buildEfficientRows, buildSpotRows, xstockCoinId, type SpotRow } from "@/lib/scanner-model";
 import { loadSpotQuotes, type SpotQuote } from "@/lib/spot-quotes";
-import { SOLANA_VENUE_IDS } from "@/lib/venues";
+import { SOLANA_VENUE_IDS, SPOT_PERP_SIZE_USD, SPOT_PERP_VENUE_ID } from "@/lib/venues";
 
 const IDS_PER_REQUEST = 250;
 const HOUR = 3600;
@@ -162,7 +173,14 @@ function missingTable<T>(empty: T) {
   };
 }
 
-export type SpotData = { fetchedAt: number; rows: SpotRow[]; logos: Record<string, string> };
+export type SpotData = {
+  fetchedAt: number;
+  /** Standard hedges (USDC margin), each with the margin tokens its perp takes. */
+  rows: SpotRow[];
+  /** Staked and efficient hedges: one per Phoenix market × margin token, best return on capital first. */
+  efficientRows: SpotRow[];
+  logos: Record<string, string>;
+};
 
 /** Phoenix's mark prices for the entry-basis check, refreshed every 10 minutes. */
 async function getPhoenixMarks(): Promise<Record<string, number>> {
@@ -176,98 +194,137 @@ const orEmpty = <T,>(what: string, empty: T) => (error: unknown): T => {
   return empty;
 };
 
-/** The CoinGecko checks' inputs for these assets (each cached 10 minutes); a source that fails leaves its check out. */
-async function loadCheckInputs(
-  rows: readonly SpotRow[],
-  data: MarketData,
-  pairs: PairData | null
-): Promise<Record<string, CheckInputs>> {
-  const keys = rows.map((r) => r.asset.key);
-  const coinIds = [...new Set(keys.flatMap((k) => (data.spotCoinIds[k] ? [data.spotCoinIds[k]] : [])))];
-  const rwaIds = keys.filter((k) => k.startsWith("rwa:")).map((k) => k.slice("rwa:".length));
+/** A market whose checks are read: its asset, Phoenix symbol, the CoinGecko coin priced for the basis, and the mint whose exit liquidity counts (none when the row's margin token brings its own). */
+type CheckTarget = { key: string; kind: "coin" | "rwa"; symbol: string; coinId: string | null; mint: string | null };
+
+/** The CoinGecko checks' inputs for these markets (each cached 10 minutes); a source that fails leaves its check out. */
+async function loadCheckInputs(targets: readonly CheckTarget[], pairs: PairData | null): Promise<Record<string, CheckInputs>> {
+  const coinIds = [...new Set(targets.flatMap((t) => (t.coinId ? [t.coinId] : [])))];
+  const rwaIds = targets.filter((t) => t.kind === "rwa").map((t) => t.key.slice("rwa:".length));
   const [marks, prices, rwaPrices, liquidity] = await Promise.all([
     getPhoenixMarks().catch(orEmpty("Phoenix marks", {} as Record<string, number>)),
     getCheckPrices(coinIds).catch(orEmpty("CoinGecko spot prices", {} as Record<string, number>)),
     getRwaPrices(rwaIds).catch(orEmpty("CoinGecko RWA prices", {} as Record<string, number>)),
-    Promise.all(
-      keys.map((k) => (data.spotMints[k] ? getExitLiquidityUsd(data.spotMints[k]).catch(orEmpty(`Exit liquidity for ${k}`, null)) : null))
-    ),
+    Promise.all(targets.map((t) => (t.mint ? getExitLiquidityUsd(t.mint).catch(orEmpty(`Exit liquidity for ${t.key}`, null)) : null))),
   ]);
   const medians = pairs ? marketMedians(pairs.universe.markets, pairs.venues) : {};
   return Object.fromEntries(
-    rows.map((r, i) => {
-      const coinId = data.spotCoinIds[r.asset.key];
-      return [
-        r.asset.key,
-        {
-          median: medians[r.asset.key] ?? null,
-          liquidityUsd: liquidity[i],
-          markUsd: marks[r.symbol.toUpperCase()] ?? null,
-          spotUsd: coinId ? (prices[coinId] ?? null) : null,
-          rwaUsd: r.asset.kind === "rwa" ? (rwaPrices[r.asset.key.slice("rwa:".length)] ?? null) : null,
-        },
-      ];
-    })
+    targets.map((t, i) => [
+      t.key,
+      {
+        median: medians[t.key] ?? null,
+        liquidityUsd: liquidity[i],
+        markUsd: marks[t.symbol.toUpperCase()] ?? null,
+        spotUsd: t.coinId ? (prices[t.coinId] ?? null) : null,
+        rwaUsd: t.kind === "rwa" ? (rwaPrices[t.key.slice("rwa:".length)] ?? null) : null,
+      },
+    ])
   );
+}
+
+/** A live $1,000 Jupiter buy-and-sell of a margin token, in bps, for a token the hourly cron hasn't quoted yet; refreshed every 10 minutes, server only. */
+async function getLiveSpotCostBps(mint: string): Promise<number> {
+  "use cache";
+  cacheLife({ stale: 300, revalidate: 600, expire: 3600 });
+  const { returnedUsd } = await spotRoundTrip(mint, SPOT_PERP_SIZE_USD);
+  return roundTripCostBps(SPOT_PERP_SIZE_USD, returnedUsd);
 }
 
 /**
- * The efficient hedge each row offers, from Phoenix's live collateral registry
- * (switched-on tokens only) with the stake pool's rate and CoinGecko's staking
- * yield, peg and exit liquidity; a source that fails leaves its figure out.
+ * Every margin token Phoenix's live registry maps to a perp, with its stake
+ * pool's rate (LSTs), CoinGecko's 30-day staking yield, peg and exit
+ * liquidity, and its Jupiter round trip (the hourly cron's stored quote; a
+ * cached live one only when none is stored). Loaded whether or not the hedge
+ * is switched on (`buildable` says if it can be built); a source that fails
+ * leaves its figure out.
  */
-async function loadEfficientOptions(rows: readonly SpotRow[], data: MarketData): Promise<Record<string, EfficientOption>> {
-  const registry = await fetchCollateralAssets().catch(orEmpty("Phoenix collateral registry", []));
-  const tokens = registry.filter((a) => EFFICIENT_MARGIN_TOKENS.includes(a.symbol) && a.isActive && a.mint);
-  if (tokens.length === 0) return {};
+async function loadMarginOptions(registry: readonly MarginAsset[], data: MarketData, quotes: Record<string, SpotQuote>): Promise<MarginOption[]> {
+  const targets = marginTargets(registry, data.markets, data.spotMints);
+  if (targets.length === 0) return [];
   const mints = await getSolanaMints().catch(orEmpty("CoinGecko mints", {} as Record<string, string>));
   const coinByMint = Object.fromEntries(Object.entries(mints).map(([coinId, mint]) => [mint, coinId]));
-  const out: Record<string, EfficientOption> = {};
-  const optionFor = async (token: (typeof tokens)[number], row: SpotRow): Promise<EfficientOption | null> => {
-    const underlyingId = data.spotCoinIds[row.asset.key];
-    if (!token.mint || !underlyingId) return null;
-    const tokenId = coinByMint[token.mint];
-    const staked = Boolean(STAKE_POOLS[token.symbol]);
-    const [rate, history, prices, liquidity] = await Promise.all([
-      staked ? fetchStakePoolRate(token.symbol).catch(orEmpty(`${token.symbol} stake pool`, null)) : null,
-      tokenId && staked
-        ? Promise.all([getPriceHistory(tokenId, STAKING_YIELD_DAYS), getPriceHistory(underlyingId, STAKING_YIELD_DAYS)]).catch(
-            orEmpty(`${token.symbol} price history`, null)
-          )
-        : null,
-      tokenId ? getCheckPrices([tokenId, underlyingId]).catch(orEmpty(`${token.symbol} price`, {} as Record<string, number>)) : {},
-      getExitLiquidityUsd(token.mint).catch(orEmpty(`${token.symbol} exit liquidity`, null)),
-    ]);
-    const priced = prices as Record<string, number>;
-    return efficientOption(token, {
-      exchangeRate: rate,
-      stakingYield: history ? stakingYieldFromHistory(history[0], history[1]) : null,
-      tokenUsd: tokenId ? (priced[tokenId] ?? null) : null,
-      underlyingUsd: priced[underlyingId] ?? null,
-      exitLiquidityUsd: liquidity,
-    });
+  const nowSeconds = Date.now() / 1000;
+  const priced = targets.map(({ token, market, mint }) => ({
+    token,
+    mint,
+    // The coin the token stands for: the Phoenix market's (solana for JitoSOL, hSOL and SOL; bitcoin for cbBTC).
+    underlyingId: market.asset.kind === "coin" ? market.asset.id : null,
+    tokenId: token.mint ? (coinByMint[token.mint] ?? null) : null,
+    staked: marginKind(token.symbol) === "staked",
+  }));
+  const priceIds = [...new Set(priced.flatMap((t) => [t.tokenId, t.underlyingId].filter((id): id is string => id !== null)))];
+  const prices = await getCheckPrices(priceIds).catch(orEmpty("Margin token prices", {} as Record<string, number>));
+  // Live quotes one after another: Jupiter rate-limits parallel calls (spotRoundTrip waits after each).
+  let queue: Promise<unknown> = Promise.resolve();
+  const liveCostBps = (mint: string) => {
+    const next = queue.then(() => getLiveSpotCostBps(mint));
+    queue = next.catch(() => null);
+    return next;
   };
-  await Promise.all(
-    rows.map(async (row) => {
-      const options = await Promise.all(tokens.filter((t) => t.perpSymbol === row.symbol).map((t) => optionFor(t, row)));
-      const best = defaultMarginOption(options.filter((o): o is EfficientOption => o !== null));
-      if (best) out[row.key] = best;
+  const options = await Promise.all(
+    priced.map(async ({ token, mint, underlyingId, tokenId, staked }) => {
+      const stored = storedSpotCostBps(quotes[marginQuoteKey(mint)], mint, nowSeconds);
+      const [rate, history, liquidity, spotCostBps] = await Promise.all([
+        staked ? fetchStakePoolRate(token.symbol).catch(orEmpty(`${token.symbol} stake pool`, null)) : null,
+        staked && tokenId && underlyingId
+          ? Promise.all([getPriceHistory(tokenId, STAKING_YIELD_DAYS), getPriceHistory(underlyingId, STAKING_YIELD_DAYS)]).catch(
+              orEmpty(`${token.symbol} price history`, null)
+            )
+          : null,
+        getExitLiquidityUsd(mint).catch(orEmpty(`${token.symbol} exit liquidity`, null)),
+        stored ?? liveCostBps(mint).catch(orEmpty(`${token.symbol} Jupiter round trip`, null)),
+      ]);
+      return marginOption(token, {
+        exchangeRate: rate,
+        stakingYield: history ? stakingYieldFromHistory(history[0], history[1]) : null,
+        tokenUsd: tokenId ? (prices[tokenId] ?? null) : null,
+        underlyingUsd: underlyingId ? (prices[underlyingId] ?? null) : null,
+        exitLiquidityUsd: liquidity,
+        nativeMint: mint,
+        spotCostBps,
+        buildable: EFFICIENT_HEDGE_ENABLED && EFFICIENT_MARGIN_TOKENS.includes(token.symbol),
+      });
     })
   );
-  return out;
+  return options.filter((o): o is MarginOption => o !== null);
 }
 
-/** Spot + perp rows: Phoenix markets whose spot token passed the Jupiter checks, with fees, CoinGecko checks and grades. */
+/**
+ * Spot + perp rows: standard hedges on Phoenix markets whose spot token passed
+ * the Jupiter checks, and staked and efficient hedges on every Phoenix market
+ * a margin token backs, with fees, CoinGecko checks and grades.
+ */
 export async function getSpotRows(): Promise<SpotData> {
   "use cache";
   cacheLife({ stale: 60, revalidate: 120, expire: 3600 });
-  const [data, stored, pairs] = await Promise.all([getMarketData(), getStored(), getPairData().catch(orEmpty("Market median", null))]);
-  const input = { markets: data.markets, spotMints: data.spotMints, ...stored, now: new Date() };
-  const first = buildSpotRows(input);
-  const [checkInputs, efficient] = await Promise.all([
-    loadCheckInputs(first, data, pairs),
-    EFFICIENT_HEDGE_ENABLED ? loadEfficientOptions(first, data) : ({} as Record<string, EfficientOption>),
+  const [data, stored, pairs, registry] = await Promise.all([
+    getMarketData(),
+    getStored(),
+    getPairData().catch(orEmpty("Market median", null)),
+    fetchCollateralAssets().catch(orEmpty("Phoenix collateral registry", [] as MarginAsset[])),
   ]);
-  const rows = buildSpotRows({ ...input, checkInputs }).map((r) => (efficient[r.key] ? { ...r, efficient: efficient[r.key] } : r));
-  return { fetchedAt: data.fetchedAt, rows, logos: data.logos };
+  const input = { markets: data.markets, spotMints: data.spotMints, ...stored, now: new Date() };
+  const standard: CheckTarget[] = buildSpotRows(input).map((r) => ({
+    key: r.asset.key,
+    kind: r.asset.kind,
+    symbol: r.symbol,
+    coinId: data.spotCoinIds[r.asset.key] ?? null,
+    mint: data.spotMints[r.asset.key] ?? null,
+  }));
+  // Markets a margin token backs that have no standard row: their coin's price for the basis; exit liquidity is the token's.
+  const backed: CheckTarget[] = data.markets.flatMap((m) =>
+    m.venue.id === SPOT_PERP_VENUE_ID &&
+    m.asset.kind === "coin" &&
+    registry.some((a) => a.perpSymbol === m.symbol.toUpperCase()) &&
+    !standard.some((t) => t.key === m.asset.key)
+      ? [{ key: m.asset.key, kind: m.asset.kind, symbol: m.symbol, coinId: m.asset.id, mint: null }]
+      : []
+  );
+  const [checkInputs, marginOptions] = await Promise.all([loadCheckInputs([...standard, ...backed], pairs), loadMarginOptions(registry, data, stored.quotes)]);
+  return {
+    fetchedAt: data.fetchedAt,
+    rows: buildSpotRows({ ...input, checkInputs, marginOptions }),
+    efficientRows: buildEfficientRows({ markets: data.markets, weeks: stored.weeks, dayAgoRates: stored.dayAgoRates, now: input.now, marginOptions, checkInputs }),
+    logos: data.logos,
+  };
 }

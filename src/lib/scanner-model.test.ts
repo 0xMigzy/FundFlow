@@ -1,9 +1,15 @@
 import { describe, expect, it } from "vitest";
 import type { AssetInfo, RwaInfo } from "./coingecko";
 import type { IntervalTicker } from "./funding-intervals";
+import registryJson from "./__fixtures__/phoenix-collateral-assets.json";
 import { toMarkets } from "./discover-model";
+import { marginOption } from "./efficient-option";
+import type { MarginOption } from "./hedge-row";
+import { parseCollateralAssets } from "./phoenix-collateral";
 import {
   bestPairs,
+  bestStakedRow,
+  buildEfficientRows,
   buildSpotRows,
   DATA_DELAYED_AFTER_MS,
   filterRows,
@@ -372,5 +378,100 @@ describe("isDataDelayed", () => {
     expect(DATA_DELAYED_AFTER_MS).toBe(5 * 60_000);
     expect(isDataDelayed(now - 5 * 60_000, now)).toBe(false);
     expect(isDataDelayed(now - 5 * 60_000 - 1, now)).toBe(true);
+  });
+});
+
+describe("hedges with a margin token", () => {
+  // Phoenix's registry on 10 Dec 2026, with CoinGecko and Jupiter figures per token.
+  const figures: Record<string, { exchangeRate?: number; stakingYield?: number; tokenUsd?: number; exitLiquidityUsd?: number; spotCostBps: number | null }> = {
+    // JitoSOL 0.8% under SOL × the stake pool's rate: off its peg.
+    JitoSOL: { exchangeRate: 1.25, stakingYield: 0.06, tokenUsd: 74.4, exitLiquidityUsd: 40_000_000, spotCostBps: 8 },
+    hSOL: { exchangeRate: 1.2, stakingYield: 0.07, tokenUsd: 72, exitLiquidityUsd: 9_000_000, spotCostBps: 10 },
+    SOL: { exitLiquidityUsd: 90_000_000, spotCostBps: 2 },
+    cbBTC: { tokenUsd: 90_000, exitLiquidityUsd: 30_000_000, spotCostBps: 5 },
+    // No Jupiter quote: no row.
+    wETH: { tokenUsd: 3_000, exitLiquidityUsd: 2_000_000, spotCostBps: null },
+    wHYPE: { spotCostBps: 20 },
+  };
+  const underlyingUsd: Record<string, number> = { SOL: 60, BTC: 90_000, ETH: 3_000 };
+  const options: MarginOption[] = parseCollateralAssets(registryJson).flatMap((a) => {
+    const f = figures[a.symbol];
+    const o = marginOption(a, {
+      exchangeRate: f.exchangeRate ?? null,
+      stakingYield: f.stakingYield ?? null,
+      tokenUsd: f.tokenUsd ?? null,
+      underlyingUsd: underlyingUsd[a.perpSymbol ?? ""] ?? null,
+      exitLiquidityUsd: f.exitLiquidityUsd ?? null,
+      nativeMint: "So11111111111111111111111111111111111111112",
+      spotCostBps: f.spotCostBps,
+      buildable: a.symbol === "JitoSOL",
+    });
+    return o ? [o] : [];
+  });
+  // Phoenix SOL pays 0.004%/h ($0.96 a day on $1,000), BTC 0.001%/h; ETH shorts pay; HYPE isn't listed.
+  const phoenix = toMarkets(
+    [
+      ticker("phoenix", "SOL", { coinId: "sol" }, 0.004),
+      ticker("phoenix", "BTC", { coinId: "btc" }, 0.001),
+      ticker("phoenix", "ETH", { coinId: "eth" }, -0.001),
+    ],
+    { ...coins, btc: { symbol: "BTC", name: "Bitcoin", image: "https://img/btc.png" }, eth: { symbol: "ETH", name: "Ethereum", image: "https://img/eth.png" } },
+    {}
+  );
+  const weeks = { [historyKey("phoenix", "SOL")]: steadyWeek };
+  const checkInputs = { "coin:sol": { median: { medianApr: 0.3, venues: 12 }, liquidityUsd: 1_000_000_000, markUsd: 60.03, spotUsd: 60, rwaUsd: null } };
+  const efficient = buildEfficientRows({ markets: phoenix, weeks, now: TUESDAY_NOON_ET, marginOptions: options, checkInputs });
+  const byMargin = (margin: string) => efficient.find((r) => r.margin === margin)!;
+
+  it("builds one row per margin token on the market it backs, even without a spot row, best return on capital first", () => {
+    // 7 days on $1,000: JitoSOL $6.72 + $1.15 staking − $1.50 fees; hSOL $6.72 + $1.34 − $2.00; SOL $6.72 − $0.90; cbBTC $1.68 − $1.20.
+    expect(efficient.map((r) => `${r.symbol}:${r.margin}:${r.kind}`)).toEqual(["SOL:JitoSOL:staked", "SOL:hSOL:staked", "SOL:SOL:efficient", "BTC:cbBTC:efficient"]);
+    expect(new Set(efficient.map((r) => r.key)).size).toBe(4);
+  });
+
+  it("prices fees as Phoenix taker twice, its spread and the margin token's Jupiter round trip", () => {
+    const jito = byMargin("JitoSOL");
+    expect(jito.perpFeesBps).toBeCloseTo(7, 9);
+    expect(jito.feesBps).toBeCloseTo(15, 9);
+    expect(jito).toMatchObject({ margin: "JitoSOL", stakingYield: 0.06, capitalPer1000Usd: 1_200, marginOption: { margin: "JitoSOL", buildable: true } });
+    const staking = (1_000 * 0.06 * 7) / 365;
+    expect(jito.netApr).toBeCloseTo(((6.72 + staking - 1.5) / 1_000) * (365 / 7), 9);
+    expect(jito.returnOnCapital).toBeCloseTo(((6.72 + staking - 1.5) / 1_200) * (365 / 7), 9);
+    // $1.50 of fees ÷ ($0.96 funding + $0.1644 staking) a day.
+    expect(jito.breakEvenDays).toBeCloseTo(1.5 / (0.96 + 60 / 365), 9);
+    // Native SOL earns no staking; wHYPE's 35% haircut would tie up $1,350, but HYPE has no Phoenix market here.
+    expect(byMargin("SOL")).toMatchObject({ stakingYield: null, capitalPer1000Usd: 1_200 });
+    expect(byMargin("SOL").returnOnCapital).toBeCloseTo(((6.72 - 0.9) / 1_200) * (365 / 7), 9);
+  });
+
+  it("checks the margin token's exit liquidity and peg, and the market's coin for will it last and entry basis", () => {
+    const jito = byMargin("JitoSOL");
+    expect(jito.checks.exitLiquidity?.liquidityUsd).toBe(40_000_000);
+    expect(jito.checks.lasting?.verdict).toBe("marketWide");
+    expect(jito.checks.basis?.basis).toBeCloseTo(0.0005, 12);
+    // 74.4 ÷ (60 × 1.25) − 1 = −0.8%: the peg check fails, grading the row B.
+    expect(jito.checks.peg).toMatchObject({ gap: expect.closeTo(-0.008, 12), flagged: true, margin: { symbol: "JitoSOL" } });
+    expect(jito.failed.map((f) => f.check)).toEqual(["peg"]);
+    expect(jito.summary).toBe("B: funding paid 7 of 7 days, market-wide, exit liquidity $40M, entry basis +0.05%, peg gap 0.8%");
+    expect(byMargin("hSOL").grade).toBe("A");
+    // BTC has no history yet, and no CoinGecko inputs of its own beyond cbBTC's pools.
+    expect(byMargin("cbBTC")).toMatchObject({ status: "building", grade: null });
+    expect(byMargin("cbBTC").checks.exitLiquidity?.liquidityUsd).toBe(30_000_000);
+  });
+
+  it("gives a standard row its perp's margin tokens, the higher staking yield first", () => {
+    const standard = buildSpotRows({ ...input, quotes: { ...QUOTES, "coin:sol": quote("SOLmint", 10, 60, 60) }, marginOptions: options });
+    const sol = standard.find((r) => r.symbol === "SOL")!;
+    expect(sol).toMatchObject({ margin: "USDC", kind: "standard", stakingYield: null, capitalPer1000Usd: 2_000, marginOption: null });
+    expect(sol.marginOptions.map((o) => o.margin)).toEqual(["hSOL", "SOL", "JitoSOL"]);
+    expect(sol.perpFeesBps).toBeCloseTo(7, 9);
+    expect(sol.feesBps).toBeCloseTo(17, 9);
+    expect(standard.find((r) => r.symbol === "JUP")!.marginOptions).toEqual([]);
+  });
+
+  it("picks Discover's staked hedge by return on capital among those that pay after fees", () => {
+    expect(bestStakedRow(efficient)?.margin).toBe("JitoSOL");
+    expect(bestStakedRow(efficient.filter((r) => r.margin !== "JitoSOL"))?.margin).toBe("hSOL");
+    expect(bestStakedRow(efficient.map((r) => ({ ...r, netApr: -0.01 })))).toBeNull();
   });
 });

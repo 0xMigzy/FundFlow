@@ -1,18 +1,20 @@
 import "server-only";
 
 import { getAddressLookupTableDecoder } from "@solana-program/address-lookup-table";
-import { address, getAddressEncoder, getBase64Encoder, getProgramDerivedAddress, isAddress, type Address } from "@solana/kit";
+import { address, getAddressEncoder, getBase64Encoder, getProgramDerivedAddress, isAddress, type Address, type Blockhash } from "@solana/kit";
 import { z } from "zod";
 
 import type { Client } from "@libsql/client";
 
 import { EFFICIENT_HEDGE_ENABLED } from "@/lib/efficient-hedge-config";
 import type { EfficientHedgeDeps } from "@/lib/efficient-hedge";
-import type { HedgeDeps } from "@/lib/hedge";
+import type { DirectDeps, HedgeDeps } from "@/lib/hedge";
 import type { CloseDeps } from "@/lib/hedge-close";
 import { loadHedges, migrateHedges } from "@/lib/hedge-records";
 import { HEDGE_SLIPPAGE_BPS, inspectTransaction, type SimulationResult } from "@/lib/hedge-tx";
-import { fetchJupiterBuild, JupiterBuildError } from "@/lib/jupiter";
+import type { HoldHedgeDeps } from "@/lib/hold-hedge";
+import { fetchJupiterBuild, fetchJupiterPrices, JupiterBuildError } from "@/lib/jupiter";
+import { median } from "@/lib/math";
 import { fetchCollateralAssets } from "@/lib/phoenix-collateral";
 import {
   fetchTraderActivated,
@@ -168,6 +170,25 @@ export function serverHedgeDeps(): HedgeDeps {
   };
 }
 
+const blockhashSchema = z.object({ value: z.object({ blockhash: z.string(), lastValidBlockHeight: z.number() }) });
+const prioritizationSchema = z.array(z.object({ prioritizationFee: z.number() }));
+/** getRecentPrioritizationFees takes at most 128 accounts. */
+const MAX_FEE_ACCOUNTS = 128;
+
+/** A fresh blockhash, and the median priority fee recently paid on the transaction's writable accounts. */
+export function serverDirectDeps(): DirectDeps {
+  return {
+    async latestBlockhash() {
+      const { value } = await rpcCall("getLatestBlockhash", [{ commitment: "confirmed" }], blockhashSchema);
+      return { blockhash: value.blockhash as Blockhash, lastValidBlockHeight: BigInt(value.lastValidBlockHeight) };
+    },
+    async priorityFee(writableAccounts) {
+      const fees = await rpcCall("getRecentPrioritizationFees", [writableAccounts.slice(0, MAX_FEE_ACCOUNTS)], prioritizationSchema);
+      return Math.ceil(median(fees.map((f) => f.prioritizationFee)) ?? 0);
+    },
+  };
+}
+
 /** Everything an efficient hedge reads: the standard hedge's deps plus Phoenix's collateral registry, the trader's margin tokens and the stake pool. */
 export function serverEfficientHedgeDeps(): EfficientHedgeDeps {
   return {
@@ -181,6 +202,36 @@ export function serverEfficientHedgeDeps(): EfficientHedgeDeps {
   };
 }
 
+const heldAccountsSchema = z.object({
+  value: z.array(
+    z.object({ account: z.object({ data: z.object({ parsed: z.object({ info: z.object({ tokenAmount: z.object({ amount: z.string(), uiAmountString: z.string() }) }) }) }) }) })
+  ),
+});
+
+/** An efficient hedge's deps plus the wallet's own tokens and their price, for hedging what it already holds. */
+export function serverHoldHedgeDeps(): HoldHedgeDeps {
+  return {
+    ...serverHedgeDeps(),
+    ...serverEfficientHedgeDeps(),
+    ...serverDirectDeps(),
+    async heldToken(wallet, mint) {
+      if (mint === SOL_MINT) {
+        const { value } = await rpcCall("getBalance", [wallet, { commitment: "confirmed" }], z.object({ value: z.number() }));
+        return { units: BigInt(value), uiPerUnit: 1e-9 };
+      }
+      // Every token account of the mint, SPL Token or Token-2022; the RPC's UI amount applies scaled amounts (xStocks).
+      const { value } = await rpcCall("getTokenAccountsByOwner", [wallet, { mint }, { encoding: "jsonParsed", commitment: "confirmed" }], heldAccountsSchema);
+      const amounts = value.map((a) => a.account.data.parsed.info.tokenAmount);
+      const units = amounts.reduce((s, a) => s + BigInt(a.amount), BigInt(0));
+      const ui = amounts.reduce((s, a) => s + Number(a.uiAmountString), 0);
+      return { units, uiPerUnit: units > BigInt(0) ? ui / Number(units) : 0 };
+    },
+    async spotPriceUsd(mint) {
+      return (await fetchJupiterPrices([mint]))[mint] ?? null;
+    },
+  };
+}
+
 /** Jupiter, Phoenix, Solana and FundFlow's hedge records for closing a hedge. */
 export function serverCloseDeps(db: Client): CloseDeps {
   const base = serverHedgeDeps();
@@ -190,6 +241,7 @@ export function serverCloseDeps(db: Client): CloseDeps {
     missingAccounts: base.missingAccounts,
     simulate: base.simulate,
     now: base.now,
+    ...serverDirectDeps(),
     market: phoenixMarket,
     phoenixCloseInstructions,
     phoenixEfficientCloseInstructions,

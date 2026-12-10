@@ -20,7 +20,7 @@ import {
 } from "@/lib/discover-model";
 import type { FailedCheck, Grade } from "@/lib/grades";
 import { getMarketData, getPairData, getSpotRows } from "@/lib/market-data";
-import { bestPairs, topPair, topSpotRow, type PairRow, type SpotRow } from "@/lib/scanner-model";
+import { bestPairs, bestStakedRow, topPair, topSpotRow, type PairRow, type SpotRow } from "@/lib/scanner-model";
 import { snapshotNear, type Snapshot } from "@/lib/snapshot-store";
 import { historyKey } from "@/lib/venues";
 
@@ -49,6 +49,8 @@ export type DiscoverData = {
   perpPerp: PairRow | null;
   /** Spot + perp's first TradFi market that pays after fees. */
   tradfi: SpotRow | null;
+  /** The staked hedge (a liquid staking token as margin) with the best return on capital, among those that pay after fees. */
+  bestStaked: SpotRow | null;
   categories: CategorySummary[];
   how: HowItWorksFigures | null;
 };
@@ -92,6 +94,7 @@ export async function getDiscoverData(): Promise<DiscoverData> {
     spotRowsEmpty: spot.rows.length === 0,
     perpPerp: pairs ? topPair(bestPairs(pairs.universe, Object.fromEntries(pairs.venues.map((v) => [v.id, v])), () => true)) : null,
     tradfi: topSpotRow(spot.rows, "rwa"),
+    bestStaked: bestStakedRow(spot.efficientRows),
     categories: summarizeCategories(markets, categoryDefs),
     how: spotPerp ? howItWorksFigures(spotPerp, markets) : null,
   };

@@ -301,3 +301,83 @@ export async function getUsdPrices(ids: readonly string[]): Promise<Record<strin
   const rows = await get("/simple/price", { ids: [...ids].sort().join(","), vs_currencies: "usd" }, simplePriceSchema);
   return Object.fromEntries(Object.entries(rows).flatMap(([id, p]) => (p.usd === undefined ? [] : [[id, p.usd]])));
 }
+
+// ---------------------------------------------------------------------------
+// Wallets
+
+const numberOrNull = z
+  .union([z.string(), z.number()])
+  .nullable()
+  .optional()
+  .transform((v) => (v === null || v === undefined || !Number.isFinite(Number(v)) ? null : Number(v)));
+
+const walletBalancesSchema = z.object({
+  data: z.object({
+    attributes: z.object({
+      balances: z.array(
+        z.object({
+          address: z.string(),
+          token_type: z.string().nullable().optional(),
+          // Null for tokens CoinGecko knows nothing about.
+          symbol: z.string().nullable(),
+          name: z.string().nullable(),
+          decimals: z.number(),
+          coingecko_coin_id: z.string().nullable().optional(),
+          balance: z.string(),
+          balance_raw: z.string(),
+          price_usd: numberOrNull,
+          value_usd: numberOrNull,
+          total_reserve_in_usd: numberOrNull,
+        })
+      ),
+    }),
+  }),
+});
+
+/** One token a wallet holds, as CoinGecko reports it. */
+export type WalletBalance = {
+  /** SPL mint; "11111111111111111111111111111111" for native SOL. */
+  mint: string;
+  native: boolean;
+  symbol: string;
+  name: string;
+  decimals: number;
+  coinId: string | null;
+  amount: number;
+  /** The balance in the token's smallest units. */
+  units: string;
+  priceUsd: number | null;
+  valueUsd: number | null;
+  /** Reserves across the token's Solana pools: how much could be sold out of. */
+  reserveUsd: number | null;
+};
+
+/**
+ * A Solana wallet's tokens (/onchain/wallets/{address}/balances), refreshed
+ * every 2 minutes per address. Null when the API key or plan doesn't cover
+ * wallet data; throws on any other failure.
+ */
+export async function getWalletBalances(address: string): Promise<WalletBalance[] | null> {
+  "use cache";
+  cacheLife({ stale: 60, revalidate: 120, expire: 120 });
+  const api = client();
+  if (!api) return null;
+  const url = `${api.baseUrl}/onchain/wallets/${encodeURIComponent(address)}/balances?${new URLSearchParams({ networks: "solana" })}`;
+  const res = await fetch(url, { headers: api.headers, signal: AbortSignal.timeout(10_000) });
+  if (res.status === 401 || res.status === 403) return null;
+  if (!res.ok) throw new CoinGeckoUnavailableError(`CoinGecko wallet balances returned ${res.status}`);
+  const { data } = walletBalancesSchema.parse(await res.json());
+  return data.attributes.balances.map((b) => ({
+    mint: b.address,
+    native: b.token_type === "native",
+    symbol: b.symbol ?? `${b.address.slice(0, 4)}…`,
+    name: b.name ?? b.address,
+    decimals: b.decimals,
+    coinId: b.coingecko_coin_id ?? null,
+    amount: Number(b.balance),
+    units: b.balance_raw,
+    priceUsd: b.price_usd,
+    valueUsd: b.value_usd,
+    reserveUsd: b.total_reserve_in_usd,
+  }));
+}

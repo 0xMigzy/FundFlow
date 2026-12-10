@@ -1,99 +1,366 @@
 "use client";
 
+import { useState } from "react";
+import { Check, Minus, TriangleAlert } from "lucide-react";
 import { cn } from "cn";
 
 import { GradeBadge } from "@/components/grade-badge";
 import { Leg, Row, Sub, TransactionDialog } from "@/components/hedge/transaction-dialog";
+import { CHECK_STATE_WORD, hedgeCheckList, type CheckState } from "@/components/scanner/check-list";
+import { Segmented } from "@/components/scanner/segmented";
+import { Badge } from "@/components/ui/badge";
 import type { HedgeQuote } from "@/lib/hedge";
 import type { Built } from "@/lib/hedge-flow";
+import { failedChecks, hedgeChecks, NO_CHECK_INPUTS } from "@/lib/hedge-checks";
+import { compareHedges, marginExitThin, MAX_MARGIN_PEG_GAP, topUpUsd, type EfficientOption } from "@/lib/efficient-option";
+import { HEDGE_KIND_LABEL, type MarginOption } from "@/lib/hedge-row";
 import {
   bpsOfUsd,
   breakEvenDays,
   dailyFundingUsd,
+  efficientCapitalUsd,
   formatBps,
   formatCompactUsd,
   formatDecimalDays,
+  formatInteger,
   formatPercent,
   formatTokenAmount,
   formatUnits,
   formatUsd,
   formatUsdFine,
+  hedgeFeesBps,
   netApr,
   priceDifference,
+  standardCapitalUsd,
   sumTokenUnits,
   unhedgedUnits,
   valueUsd,
 } from "@/lib/math";
-import {
-  basisText,
-  failedChecks,
-  hedgeChecks,
-  LASTING_LABEL,
-  medianText,
-  NO_CHECK_INPUTS,
-  type HedgeChecks,
-} from "@/lib/hedge-checks";
-import type { HedgeMargin } from "@/lib/efficient-hedge-config";
-import { compareHedges, marginExitThin, MAX_MARGIN_PEG_GAP, type EfficientOption } from "@/lib/efficient-option";
 import type { SpotRow } from "@/lib/scanner-model";
 import { HOLD_DAYS } from "@/lib/venues";
 
-
+const USDC = "USDC";
 const USDC_DECIMALS = 6;
 const SOL_DECIMALS = 9;
 const TOKEN_DECIMALS_SHOWN = 6;
 
-/** One-click hedge: live quote and checks → preview → one wallet signature → send → confirm. */
+/** Tokens the wallet already holds: hedge them instead of buying the spot. */
+export type HeldTokens = { mint: string; units: string; decimals: number; symbol: string };
+
+/** What a hedge with one margin costs and earns, before any quote: from the row's figures. */
+type Estimate = {
+  /** The margin token; null for USDC. */
+  option: MarginOption | null;
+  /** The Phoenix perp shorted ("SOL" for JitoSOL). */
+  perp: string;
+  /** Costs to get in and out, bps; null when the margin token has no Jupiter quote. */
+  feesBps: number | null;
+  feesUsd: number | null;
+  capitalUsd: number;
+  topUpUsd: number | null;
+  returnOnCapital: number | null;
+};
+
+/** The margins the dialog offers: USDC and the row's margin tokens; holding tokens, the margin they make (or USDC). */
+function marginChoices(row: SpotRow, hold: HeldTokens | undefined): { usdc: boolean; options: MarginOption[] } {
+  const options: MarginOption[] = [];
+  for (const o of [...(row.marginOption ? [row.marginOption] : []), ...row.marginOptions]) {
+    if (!options.some((x) => x.margin === o.margin)) options.push(o);
+  }
+  if (!hold) return { usdc: true, options };
+  const held = options.filter((o) => o.mint === hold.mint);
+  return held.length > 0 ? { usdc: false, options: held } : { usdc: true, options: [] };
+}
+
+function estimate(row: SpotRow, option: MarginOption | null, amountUsd: number, hold: HeldTokens | undefined): Estimate {
+  // Holding the spot already: no Jupiter round trip, only the perp's costs.
+  const feesBps = hold
+    ? hedgeFeesBps(row.perpFeesBps, 0)
+    : option === null
+      ? row.marginOption === null
+        ? row.feesBps
+        : null
+      : option.margin === row.margin
+        ? row.feesBps
+        : option.spotCostBps === null
+          ? null
+          : hedgeFeesBps(row.perpFeesBps, option.spotCostBps);
+  const sides =
+    feesBps === null
+      ? null
+      : compareHedges({ amountUsd, hourlyRate: row.hourlyRate, feesBps, holdDays: HOLD_DAYS, option: option ?? { discountBps: 0, stakingYield: null } });
+  return {
+    option,
+    perp: option?.perpSymbol ?? row.asset.symbol,
+    feesBps,
+    feesUsd: feesBps === null ? null : bpsOfUsd(amountUsd, feesBps),
+    capitalUsd: option ? efficientCapitalUsd(amountUsd, option.discountBps) : standardCapitalUsd(amountUsd),
+    topUpUsd: option ? topUpUsd(amountUsd, option) : null,
+    returnOnCapital: sides ? (option ? sides.efficient : sides.standard).returnOnCapital : null,
+  };
+}
+
+/** One-click hedge: margin choice and estimates → live quote and checks → preview → one wallet signature → send → confirm. */
 export function HedgeDialog({
   row,
   amountUsd,
-  margin,
+  margin: initialMargin,
+  hold,
   open,
   onOpenChange,
 }: {
   row: SpotRow;
+  /** The hedge size; holding tokens, their value. */
   amountUsd: number;
-  /** "usdc" for a standard hedge, or the margin token of an efficient one. */
-  margin: HedgeMargin;
+  /** "USDC" or a margin token: the margin chosen when the dialog opens. */
+  margin: string;
+  hold?: HeldTokens;
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }) {
-  const efficient = margin !== "usdc";
+  const choices = marginChoices(row, hold);
+  const [chosen, setChosen] = useState(initialMargin);
+  const option = choices.options.find((o) => o.margin === chosen) ?? (choices.usdc ? null : choices.options[0]);
+  const margin = option?.margin ?? USDC;
+  const est = estimate(row, option, amountUsd, hold);
+  const symbol = row.asset.symbol;
+  const kind = option?.kind ?? "standard";
+
+  const description = hold
+    ? option
+      ? `The ${option.margin} you hold goes to Phoenix as margin for the short, plus a USDC top-up. Nothing is bought.`
+      : `Short ${est.perp} on Phoenix against the ${hold.symbol} you hold, with USDC as margin. Nothing is bought.`
+    : option
+      ? `The ${option.margin} you buy on Jupiter goes straight to Phoenix as margin for the short, plus a USDC top-up.`
+      : "Buy on Jupiter and short on Phoenix together, with USDC as margin.";
+
   return (
     <TransactionDialog<HedgeQuote>
-      title={efficient ? `Efficient hedge · ${row.asset.symbol}, margin: ${margin}` : `Standard hedge · ${row.asset.symbol}, USDC margin`}
-      description={
-        efficient
-          ? `The ${margin} you buy on Jupiter goes straight to Phoenix as margin for the short, plus a USDC top-up. If any step can't go through, none does.`
-          : "Buy on Jupiter and short on Phoenix together, with USDC as margin. If either leg can't go through, neither does."
-      }
+      title={`${HEDGE_KIND_LABEL[kind]} · ${symbol}`}
+      description={`${description} If any step can't go through, none does.`}
+      className="sm:max-w-lg"
       open={open}
       onOpenChange={onOpenChange}
       endpoint="/api/hedge"
-      body={{ symbol: row.symbol, amountUsd, margin }}
-      preview={(build) => <Preview row={row} build={build} margin={margin} />}
+      body={{
+        symbol: row.symbol,
+        amountUsd,
+        margin: option ? option.margin : "usdc",
+        ...(hold ? { hold: { mint: hold.mint, units: hold.units } } : {}),
+      }}
+      header={(step) =>
+        step === "done" ? null : (
+          <Estimates
+            row={row}
+            amountUsd={amountUsd}
+            hold={hold}
+            est={est}
+            margins={[...(choices.usdc ? [USDC] : []), ...choices.options.map((o) => o.margin)]}
+            margin={margin}
+            onMargin={setChosen}
+            locked={step === "checking" || step === "signing" || step === "confirming"}
+          />
+        )
+      }
+      preview={(build) => <Preview row={row} build={build} est={est} hold={hold} />}
       done={
-        efficient
-          ? `Done: your ${margin} is margin on Phoenix and ${row.asset.symbol} is shorted. It's in your Portfolio.`
-          : `Done: you bought ${row.asset.symbol} on Jupiter and shorted it on Phoenix. It's in your Portfolio.`
+        hold
+          ? `Done: your ${hold.symbol} is hedged with a ${est.perp} short on Phoenix. It's in your Portfolio.`
+          : option
+            ? `Done: your ${option.margin} is margin on Phoenix and ${est.perp} is shorted. It's in your Portfolio.`
+            : `Done: you bought ${symbol} on Jupiter and shorted it on Phoenix. It's in your Portfolio.`
       }
     />
   );
 }
 
-function Preview({ row, build, margin }: { row: SpotRow; build: Built<HedgeQuote>; margin: HedgeMargin }) {
+/** Everything known before the quote: margin, four figures, the CoinGecko checks, the steps and the fees. */
+function Estimates({
+  row,
+  amountUsd,
+  hold,
+  est,
+  margins,
+  margin,
+  onMargin,
+  locked,
+}: {
+  row: SpotRow;
+  amountUsd: number;
+  hold: HeldTokens | undefined;
+  est: Estimate;
+  margins: string[];
+  margin: string;
+  onMargin: (margin: string) => void;
+  /** The wallet is open or the transaction is on its way: the margin can't change now. */
+  locked: boolean;
+}) {
+  const { option } = est;
+  const tokenised = row.asset.kind === "rwa";
+  const checks = hedgeChecks({
+    ...(row.checkInputs ?? NO_CHECK_INPUTS),
+    apr: row.apr,
+    hourlyRate: row.hourlyRate,
+    amountUsd,
+    tokenised,
+  });
+  const lines = hedgeCheckList(checks, { margin: option, tokenised, amountUsd });
+  const usd = formatUsd(amountUsd);
+  const topUp = est.topUpUsd === null ? null : formatUsd(est.topUpUsd);
+  const haircut = option ? formatPercent(option.discountBps / 10_000, { decimals: 0 }) : null;
+  const short = `Short ${usd} of ${est.perp} on Phoenix`;
+  const steps = option
+    ? [
+        hold
+          ? `Deposit the ${formatTokenAmount(sumTokenUnits([hold.units], hold.decimals), TOKEN_DECIMALS_SHOWN)} ${option.margin} you hold on Phoenix as margin`
+          : `Swap ${usd} USDC for ${option.margin} on Jupiter, straight into your Phoenix margin`,
+        `Add ${topUp} USDC on top, for Phoenix's ${haircut} haircut on ${option.margin}`,
+        short,
+      ]
+    : [
+        ...(hold ? [] : [`Swap ${usd} USDC for ${row.asset.symbol} on Jupiter`]),
+        `Deposit ${usd} USDC on Phoenix as margin${hold ? `; your ${hold.symbol} stays in your wallet` : ""}`,
+        short,
+      ];
+  const staking =
+    option === null
+      ? { value: "None", sub: "USDC doesn't stake" }
+      : option.stakingYield !== null
+        ? { value: formatPercent(option.stakingYield, { signed: true }), sub: "30-day, via CoinGecko" }
+        : option.exchangeRate === null
+          ? { value: "None", sub: `${option.margin} doesn't stake` }
+          : { value: "No data", sub: "via CoinGecko" };
+
+  return (
+    <div className="flex flex-col gap-3">
+      {margins.length > 1 ? (
+        <fieldset disabled={locked} className="flex flex-wrap items-center gap-2 disabled:opacity-60">
+          <legend className="sr-only">Margin</legend>
+          <span aria-hidden="true" className="text-[13px] text-muted-foreground">
+            Margin
+          </span>
+          <Segmented label="Margin" value={margin} options={margins.map((m) => ({ value: m, label: m }))} onChange={onMargin} />
+        </fieldset>
+      ) : (
+        <p className="text-[13px] text-muted-foreground">
+          Margin: <b className="font-medium text-foreground">{margin}</b>
+        </p>
+      )}
+
+      <dl className="grid grid-cols-2 gap-2">
+        <Tile label="Return on capital" sub={est.returnOnCapital === null ? "Needs the fees figure" : `${formatInteger(HOLD_DAYS)}-day hold, after fees`}>
+          {est.returnOnCapital === null ? (
+            "—"
+          ) : (
+            <span className={est.returnOnCapital < 0 ? "text-destructive" : "text-positive"}>{formatPercent(est.returnOnCapital, { signed: true })}</span>
+          )}
+        </Tile>
+        <Tile
+          label="Capital needed"
+          sub={option ? `${hold ? "Your" : "The"} ${option.margin} + ${topUp} USDC` : `${hold ? `Your ${hold.symbol}` : "The spot"} + ${usd} USDC margin`}
+        >
+          {formatUsd(est.capitalUsd)}
+        </Tile>
+        <Tile label="Funding APR (Phoenix)" sub={`Short ${est.perp}, right now`}>
+          {formatPercent(row.apr, { signed: true })}
+        </Tile>
+        <Tile label="Staking" sub={staking.sub}>
+          <span className={option?.stakingYield != null ? "text-positive" : undefined}>{staking.value}</span>
+        </Tile>
+      </dl>
+
+      <section aria-labelledby="cg-checks" className="rounded-lg border p-3">
+        <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+          <h3 id="cg-checks" className="text-sm font-semibold">
+            CoinGecko checks
+          </h3>
+          <GradeBadge state={row} />
+        </div>
+        <ul className="flex flex-col gap-2">
+          {lines.map((l) => (
+            <li key={l.key} className="flex items-start gap-2">
+              <Badge variant={STATE_VARIANT[l.state]} className="mt-0.5 min-w-[68px]">
+                <StateIcon state={l.state} />
+                {CHECK_STATE_WORD[l.state]}
+              </Badge>
+              <span>
+                <span className="font-medium">{l.label}</span>
+                <Sub>{l.detail}</Sub>
+              </span>
+            </li>
+          ))}
+        </ul>
+        <p className="mt-2 text-xs text-muted-foreground">via CoinGecko</p>
+      </section>
+
+      <section aria-labelledby="in-one-tx" className="rounded-lg border p-3">
+        <h3 id="in-one-tx" className="mb-2 text-sm font-semibold">
+          In one transaction
+        </h3>
+        <ol className="flex flex-col gap-1.5">
+          {steps.map((s, i) => (
+            <li key={s} className="flex items-start gap-2">
+              <span
+                aria-hidden="true"
+                className="inline-flex size-5 shrink-0 items-center justify-center rounded-full bg-muted font-mono text-xs font-semibold"
+              >
+                {i + 1}
+              </span>
+              <span>{s}</span>
+            </li>
+          ))}
+        </ol>
+      </section>
+
+      <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5">
+        <Row term="Fees to get in and out">
+          {est.feesUsd === null || est.feesBps === null ? (
+            `No figure: Jupiter has no ${margin} quote`
+          ) : (
+            <>
+              ≈ {formatUsdFine(est.feesUsd)} ({formatBps(est.feesBps)})
+            </>
+          )}
+        </Row>
+        <Row term="Phoenix withdrawal fee on close">
+          <span className="font-mono">{formatUsd(0)}</span>
+          <Sub>not charged (FundFlow uses Phoenix&apos;s fee-free withdrawal)</Sub>
+        </Row>
+      </dl>
+    </div>
+  );
+}
+
+const STATE_VARIANT = { pass: "positive", warn: "warning", none: "secondary" } as const;
+
+function StateIcon({ state }: { state: CheckState }) {
+  const Icon = state === "pass" ? Check : state === "warn" ? TriangleAlert : Minus;
+  return <Icon aria-hidden="true" strokeWidth={2.5} />;
+}
+
+function Tile({ label, sub, children }: { label: string; sub: string; children: React.ReactNode }) {
+  return (
+    <div className="rounded-lg border px-3 py-2.5">
+      <dt className="text-xs text-muted-foreground">{label}</dt>
+      <dd className="mt-0.5 font-mono text-lg font-semibold">{children}</dd>
+      <dd className="text-xs text-muted-foreground">{sub}</dd>
+    </div>
+  );
+}
+
+/** What the live quote fixes: exact amounts, the short's lots, the network fee, and warnings against the live mark. */
+function Preview({ row, build, est, hold }: { row: SpotRow; build: Built<HedgeQuote>; est: Estimate; hold: HeldTokens | undefined }) {
   const { quote } = build;
   const { amountUsd } = quote;
-  const symbol = row.asset.symbol;
-  const efficient = margin !== "usdc" ? (quote.efficient ?? null) : null;
-  // The token bought: the coin, or the margin token of an efficient hedge.
-  const bought = efficient?.margin ?? symbol;
-  const tokens = sumTokenUnits([quote.spot.tokensOut], quote.spot.decimals);
-  const minTokens = sumTokenUnits([quote.spot.minTokensOut], quote.spot.decimals);
-  const feesUsd = bpsOfUsd(amountUsd, row.feesBps);
+  const { option } = est;
+  const efficient = option ? (quote.efficient ?? null) : null;
+  // The spot: what you hold, or what Jupiter buys (the coin, or the margin token).
+  const spotSymbol = hold ? hold.symbol : (option?.margin ?? row.asset.symbol);
+  const tokens = hold ? sumTokenUnits([hold.units], hold.decimals) : sumTokenUnits([quote.spot.tokensOut], quote.spot.decimals);
+  const minTokens = hold ? null : sumTokenUnits([quote.spot.minTokensOut], quote.spot.decimals);
   const dailyUsd = dailyFundingUsd(amountUsd, row.hourlyRate);
-  const days = breakEvenDays(feesUsd, dailyUsd);
-  const apr = netApr({ amountUsd, hourlyRate: row.hourlyRate, feesUsd, holdDays: HOLD_DAYS });
+  const days = est.feesUsd === null ? null : breakEvenDays(est.feesUsd, dailyUsd);
+  const apr = est.feesUsd === null ? null : netApr({ amountUsd, hourlyRate: row.hourlyRate, feesUsd: est.feesUsd, holdDays: HOLD_DAYS });
   const shortUnits = Number(quote.short.baseUnits);
   const shortUsd = valueUsd(shortUnits, quote.short.markPriceUsd);
   // Phoenix trades in whole lots: what the rounded short leaves of the spot (in the perp's units: LST × exchange rate).
@@ -107,39 +374,43 @@ function Preview({ row, build, margin }: { row: SpotRow; build: Built<HedgeQuote
     amountUsd,
     tokenised: row.asset.kind === "rwa",
   });
-  // Standard and efficient for this amount; without an efficient option, the efficient side goes unused.
-  const sides = compareHedges({
-    amountUsd,
-    hourlyRate: row.hourlyRate,
-    feesBps: row.feesBps,
-    holdDays: HOLD_DAYS,
-    option: row.efficient ?? { discountBps: 0, stakingYield: null },
-  });
-  const roc = efficient ? sides.efficient.returnOnCapital : sides.standard.returnOnCapital;
-  const warnings = [...failedChecks(checks).map((f) => f.reason), ...(row.efficient && efficient ? marginWarnings(row.efficient, amountUsd) : [])];
+  // With a margin token the coin itself is never bought or sold: its exit liquidity is the token's (marginWarnings).
+  const warnings = [
+    ...failedChecks(checks)
+      .filter((f) => !(option && f.check === "exitLiquidity"))
+      .map((f) => f.reason),
+    ...(option ? marginWarnings(option, amountUsd) : []),
+  ];
 
   return (
     <div className="flex flex-col gap-3">
       <dl className="flex flex-col gap-2.5 rounded-lg border p-3">
-        <Leg term="Buy on Jupiter">
-          ≈ {formatTokenAmount(tokens, TOKEN_DECIMALS_SHOWN)} {bought} for {formatUsd(amountUsd)} USDC
-          <Sub>
-            At least {formatTokenAmount(minTokens, TOKEN_DECIMALS_SHOWN)} {bought}, or nothing happens.
-            {efficient && ` It goes straight to Phoenix as margin.`}
-          </Sub>
-        </Leg>
+        {hold ? (
+          <Leg term="From your wallet">
+            {formatTokenAmount(tokens, TOKEN_DECIMALS_SHOWN)} {spotSymbol} ≈ {formatUsd(amountUsd)}
+            <Sub>{option ? "Deposited on Phoenix as margin for the short." : "They stay in your wallet; nothing is bought."}</Sub>
+          </Leg>
+        ) : (
+          <Leg term="Buy on Jupiter">
+            ≈ {formatTokenAmount(tokens, TOKEN_DECIMALS_SHOWN)} {spotSymbol} for {formatUsd(amountUsd)} USDC
+            <Sub>
+              At least {formatTokenAmount(minTokens ?? 0, TOKEN_DECIMALS_SHOWN)} {spotSymbol}, or nothing happens.
+              {efficient && ` It goes straight to Phoenix as margin.`}
+            </Sub>
+          </Leg>
+        )}
         <Leg term="Short on Phoenix">
-          {quote.short.baseUnits} {symbol} ≈ {formatUsd(shortUsd)} at {formatUsd(quote.short.markPriceUsd)}
+          {quote.short.baseUnits} {est.perp} ≈ {formatUsd(shortUsd)} at {formatUsd(quote.short.markPriceUsd)}
           <Sub>
             {efficient
-              ? `${efficient.margin} × ${formatTokenAmount(efficient.exchangeRate, 6)} ${symbol} each (the stake pool's rate), to the nearest ${quote.short.lotSize} ${symbol} lot.`
-              : `Rounded down to Phoenix's ${quote.short.lotSize} ${symbol} lots.`}{" "}
+              ? `${efficient.margin} × ${formatTokenAmount(efficient.exchangeRate, 6)} ${est.perp} each, to the nearest ${quote.short.lotSize} ${est.perp} lot.`
+              : `Rounded down to Phoenix's ${quote.short.lotSize} ${est.perp} lots.`}{" "}
             Fills completely at {formatUsd(quote.short.priceLimitUsd)} or better, or nothing happens.
           </Sub>
         </Leg>
         <Leg term={left >= 0 ? "Left unhedged" : "Shorted beyond the spot"}>
-          ≈ {formatTokenAmount(Math.abs(left), TOKEN_DECIMALS_SHOWN)} {symbol} ≈ {formatUsdFine(valueUsd(Math.abs(left), quote.short.markPriceUsd))}
-          <Sub>The spot bought minus the rounded short; its price moves aren&apos;t hedged.</Sub>
+          ≈ {formatTokenAmount(Math.abs(left), TOKEN_DECIMALS_SHOWN)} {est.perp} ≈ {formatUsdFine(valueUsd(Math.abs(left), quote.short.markPriceUsd))}
+          <Sub>The spot minus the rounded short; its price moves aren&apos;t hedged.</Sub>
         </Leg>
         <Leg term="Margin on Phoenix">
           {efficient ? (
@@ -160,32 +431,20 @@ function Preview({ row, build, margin }: { row: SpotRow; build: Built<HedgeQuote
         )}
       </dl>
 
-      {row.efficient && <HedgeComparison row={row} option={row.efficient} amountUsd={amountUsd} chosen={efficient ? "efficient" : "standard"} />}
-
       <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5">
         <Row term="You spend">
           {formatUnits(BigInt(quote.usdcUnits), USDC_DECIMALS)} USDC + {formatUnits(BigInt(quote.networkFeeLamports), SOL_DECIMALS)} SOL network fee
         </Row>
         <Row term="You earn">≈ {formatUsdFine(dailyUsd)} a day while funding stays at {formatPercent(row.apr, { signed: true })}</Row>
-        <Row term="Fees">
-          ≈ {formatUsdFine(feesUsd)} ({formatBps(row.feesBps)}) to get in and out
-        </Row>
-        <Row term="Fees paid back in">{days === null ? "Never at today's rate" : formatDecimalDays(days)}</Row>
-        <Row term={`Net APR (${HOLD_DAYS}d)`}>
-          <span className={cn("font-mono font-semibold", apr < 0 ? "text-destructive" : "text-positive")}>
-            {formatPercent(apr, { signed: true })}
-          </span>
-        </Row>
-        <Row term="Return on capital">
-          {roc === null ? "—" : <span className="font-mono">{formatPercent(roc, { signed: true })}</span>}
-          <Sub>{efficient ? `On ${formatUsd(sides.efficient.capitalUsd)}: the ${efficient.margin} and the top-up` : `On ${formatUsd(sides.standard.capitalUsd)}: the spot and the USDC margin`}</Sub>
-        </Row>
-        <Row term="Risk">
-          <GradeBadge state={row} />
+        <Row term="Fees paid back in">{days === null ? (est.feesUsd === null ? "—" : "Never at today's rate") : formatDecimalDays(days)}</Row>
+        <Row term={`Net APR (${formatInteger(HOLD_DAYS)}d)`}>
+          {apr === null ? (
+            "—"
+          ) : (
+            <span className={cn("font-mono font-semibold", apr < 0 ? "text-destructive" : "text-positive")}>{formatPercent(apr, { signed: true })}</span>
+          )}
         </Row>
       </dl>
-
-      <CoinGeckoChecks checks={checks} tokenised={row.asset.kind === "rwa"} margin={efficient && row.efficient ? row.efficient : null} amountUsd={amountUsd} />
 
       {warnings.length > 0 && (
         <div role="note" className="rounded-lg bg-warning-bg px-3 py-2.5 text-pretty text-warning">
@@ -200,15 +459,23 @@ function Preview({ row, build, margin }: { row: SpotRow; build: Built<HedgeQuote
 
       {row.flags.includes("marketClosed") && (
         <p role="note" className="rounded-lg bg-warning-bg px-3 py-2.5 text-pretty text-warning">
-          <b className="font-semibold">US market closed.</b> {symbol}&apos;s price can jump when trading opens, and the
-          token and the perp can drift apart until then.
+          <b className="font-semibold">US market closed.</b> {row.asset.symbol}&apos;s price can jump when trading opens, and the token and the perp can drift apart until then.
         </p>
       )}
+
+      <ul className="flex flex-col gap-1 text-[13px] text-muted-foreground">
+        <li className="flex items-center gap-1.5">
+          <Check aria-hidden="true" className="size-3.5 text-positive" strokeWidth={2.5} />
+          Simulated before your wallet opens
+        </li>
+        <li className="flex items-center gap-1.5">
+          <Check aria-hidden="true" className="size-3.5 text-positive" strokeWidth={2.5} />
+          Sign once in your wallet
+        </li>
+      </ul>
     </div>
   );
 }
-
-const VIA = <Sub>via CoinGecko</Sub>;
 
 /** The margin token's own checks that failed, in plain words. */
 function marginWarnings(option: EfficientOption, amountUsd: number): string[] {
@@ -222,143 +489,4 @@ function marginWarnings(option: EfficientOption, amountUsd: number): string[] {
     out.push(`Thin exit liquidity for ${option.margin}: ${formatCompactUsd(option.exitLiquidityUsd)} in the top Solana pools (via CoinGecko).`);
   }
   return out;
-}
-
-/** Standard and efficient side by side for this amount over the hold. */
-function HedgeComparison({ row, option, amountUsd, chosen }: { row: SpotRow; option: EfficientOption; amountUsd: number; chosen: "standard" | "efficient" }) {
-  const { standard, efficient } = compareHedges({
-    amountUsd,
-    hourlyRate: row.hourlyRate,
-    feesBps: row.feesBps,
-    holdDays: HOLD_DAYS,
-    option,
-  });
-  const lines: { term: string; value: (s: typeof standard) => string }[] = [
-    { term: "Capital needed", value: (s) => formatUsd(s.capitalUsd) },
-    { term: `Funding (${HOLD_DAYS}d)`, value: (s) => formatUsdFine(s.fundingUsd) },
-    { term: `Staking (${HOLD_DAYS}d)`, value: (s) => (s.stakingUsd > 0 ? formatUsdFine(s.stakingUsd) : "None") },
-    { term: "Fees", value: (s) => formatUsdFine(s.feesUsd) },
-    { term: "Return on capital", value: (s) => (s.returnOnCapital === null ? "—" : formatPercent(s.returnOnCapital, { signed: true })) },
-  ];
-  const head = (side: "standard" | "efficient", text: string) => (
-    <th scope="col" className={cn("px-2 py-1.5 text-right font-medium", side === chosen && "text-foreground")}>
-      {text}
-      {side === chosen && <span className="sr-only"> (this hedge)</span>}
-    </th>
-  );
-  return (
-    <table className="w-full border-collapse rounded-lg border text-[13px]">
-      <caption className="mb-1 text-left text-sm font-semibold">Standard or efficient</caption>
-      <thead className="text-muted-foreground">
-        <tr className="border-b">
-          <td className="px-2 py-1.5" />
-          {head("standard", "Standard · USDC")}
-          {head("efficient", `Efficient · ${option.margin}`)}
-        </tr>
-      </thead>
-      <tbody>
-        {lines.map((l) => (
-          <tr key={l.term} className="border-t first:border-t-0">
-            <th scope="row" className="px-2 py-1.5 text-left font-normal text-muted-foreground">
-              {l.term}
-            </th>
-            <td className={cn("px-2 py-1.5 text-right font-mono", chosen === "standard" && "font-semibold")}>{l.value(standard)}</td>
-            <td className={cn("px-2 py-1.5 text-right font-mono", chosen === "efficient" && "font-semibold")}>{l.value(efficient)}</td>
-          </tr>
-        ))}
-      </tbody>
-    </table>
-  );
-}
-
-/** Will it last, exit liquidity, entry basis and (stocks) peg, each from CoinGecko; "No data" where it had none. */
-function CoinGeckoChecks({
-  checks,
-  tokenised,
-  margin,
-  amountUsd,
-}: {
-  checks: HedgeChecks;
-  tokenised: boolean;
-  /** An efficient hedge's margin token, whose own checks are added. */
-  margin: EfficientOption | null;
-  amountUsd: number;
-}) {
-  const { lasting, exitLiquidity, basis, peg } = checks;
-  const warn = (flagged: boolean) => cn(flagged && "font-medium text-warning");
-  return (
-    <section aria-labelledby="cg-checks" className="rounded-lg border p-3">
-      <h3 id="cg-checks" className="mb-2 text-sm font-semibold">
-        Checks
-      </h3>
-      <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-2">
-        <Row term="Will it last">
-          {lasting ? (
-            <span className={warn(lasting.verdict === "phoenixOnly")}>
-              {LASTING_LABEL[lasting.verdict]}
-              <Sub>{medianText(lasting)}</Sub>
-            </span>
-          ) : (
-            "No data: under 3 ranked venues list it"
-          )}
-          {VIA}
-        </Row>
-        <Row term="Exit liquidity">
-          {exitLiquidity ? (
-            <span className={warn(exitLiquidity.thin)}>
-              {exitLiquidity.thin ? "Thin exit liquidity: " : ""}
-              {formatCompactUsd(exitLiquidity.liquidityUsd)} in the top Solana pools
-              <Sub>This hedge is {formatPercent(exitLiquidity.share, { decimals: 2 })} of it</Sub>
-            </span>
-          ) : (
-            "No data"
-          )}
-          {VIA}
-        </Row>
-        <Row term="Entry basis">
-          {basis ? <span className={warn(basis.flagged)}>{basisText(basis)}</span> : "No data"}
-          {VIA}
-        </Row>
-        {tokenised && (
-          <Row term="Stock peg">
-            {peg ? (
-              <span className={warn(peg.flagged)}>Peg gap {formatPercent(peg.gap, { signed: true, decimals: 2 })}</span>
-            ) : (
-              "No data"
-            )}
-            {VIA}
-          </Row>
-        )}
-        {margin && (
-          <>
-            <Row term={`${margin.margin} peg`}>
-              {margin.peg ? (
-                <span className={warn(margin.peg.flagged)}>
-                  {formatPercent(margin.peg.gap, { signed: true, decimals: 2 })} from its underlying
-                  {margin.exchangeRate !== null && <Sub>Against SOL × the stake pool&apos;s {formatTokenAmount(margin.exchangeRate, 6)}</Sub>}
-                </span>
-              ) : (
-                "No data"
-              )}
-              {VIA}
-            </Row>
-            <Row term={`${margin.margin} staking`}>
-              {margin.stakingYield === null ? "No data" : `${formatPercent(margin.stakingYield)} a year over the last 30 days`}
-              {VIA}
-            </Row>
-            <Row term={`${margin.margin} exit liquidity`}>
-              {margin.exitLiquidityUsd === null ? (
-                "No data"
-              ) : (
-                <span className={warn(marginExitThin(margin.exitLiquidityUsd, amountUsd))}>
-                  {formatCompactUsd(margin.exitLiquidityUsd)} in the top Solana pools
-                </span>
-              )}
-              {VIA}
-            </Row>
-          </>
-        )}
-      </dl>
-    </section>
-  );
 }

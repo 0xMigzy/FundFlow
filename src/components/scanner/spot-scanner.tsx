@@ -4,10 +4,11 @@ import { useId, useMemo, useState } from "react";
 import { cn } from "cn";
 
 import { GradeBadge } from "@/components/grade-badge";
-import { ReturnOnCapital } from "@/components/return-on-capital";
 import { HedgeButton, ONE_CLICK_READY } from "@/components/hedge/hedge-button";
 import { HedgeDialog } from "@/components/hedge/hedge-dialog";
 import { usePhoenixActivation } from "@/components/hedge/use-phoenix-activation";
+import { hedgeCheckList } from "@/components/scanner/check-list";
+import { CheckPills } from "@/components/scanner/check-pills";
 import { SPOT_COPY } from "@/components/scanner/copy";
 import { LastingTag } from "@/components/scanner/lasting-tag";
 import {
@@ -24,8 +25,9 @@ import {
 import { ScannerHeading } from "@/components/scanner/scanner-heading";
 import { Segmented } from "@/components/scanner/segmented";
 import { useWatchlist } from "@/components/scanner/use-watchlist";
-import { dailyFundingUsd, formatDecimalDays, formatInteger, formatPercent, formatUsd } from "@/lib/math";
-import type { HedgeMargin } from "@/lib/efficient-hedge-config";
+import { hedgeChecks } from "@/lib/hedge-checks";
+import { HEDGE_KIND_LABEL } from "@/lib/hedge-row";
+import { formatInteger, formatPercent, formatUsd } from "@/lib/math";
 import { filterRows, type MarketType, type SpotRow } from "@/lib/scanner-model";
 import { HOLD_DAYS, SPOT_PERP_SIZE_USD } from "@/lib/venues";
 
@@ -33,6 +35,12 @@ const MARKET_TYPES = [
   { value: "crypto", label: "Crypto" },
   { value: "tradfi", label: "TradFi" },
   { value: "all", label: "All" },
+] as const;
+
+type Mode = "standard" | "efficient";
+const MODES = [
+  { value: "standard", label: HEDGE_KIND_LABEL.standard },
+  { value: "efficient", label: HEDGE_KIND_LABEL.efficient },
 ] as const;
 
 const MAX_AMOUNT_USD = 10_000_000;
@@ -44,8 +52,30 @@ function parseAmount(text: string): number | null {
   return Number.isFinite(n) && n > 0 && n <= MAX_AMOUNT_USD ? n : null;
 }
 
-/** Spot + perp: Phoenix shorts hedged with a Jupiter spot buy, best net APR first. */
-export function SpotScanner({ rows, fetchedAt }: { rows: SpotRow[]; fetchedAt: number }) {
+/** "A, B or C". */
+function orList(items: readonly string[]): string {
+  return items.length < 2 ? (items[0] ?? "") : `${items.slice(0, -1).join(", ")} or ${items[items.length - 1]}`;
+}
+
+/** The one line under the switch, built from the markets Phoenix takes margin tokens on right now. */
+function modeNote(mode: Mode, efficientRows: readonly SpotRow[]): string {
+  if (mode === "standard") return "USDC is the margin for the short. Works on every market; a hedge ties up twice its size.";
+  const margins = new Map<string, string[]>();
+  for (const r of efficientRows) {
+    if (!r.marginOption) continue;
+    const list = margins.get(r.marginOption.perpSymbol) ?? [];
+    if (!list.includes(r.margin)) list.push(r.margin);
+    margins.set(r.marginOption.perpSymbol, list);
+  }
+  const base = "The coin you buy is the margin for the short instead of USDC, so a hedge ties up less capital.";
+  if (margins.size === 0) return base;
+  const several = [...margins].filter(([, list]) => list.length > 1).map(([perp, list]) => `on ${perp} the margin can be ${orList(list)}`);
+  return `${base} Markets: ${[...margins.keys()].join(", ")}${several.length ? `; ${several.join("; ")}` : ""}.`;
+}
+
+/** Spot + perp: Phoenix shorts hedged with a Jupiter spot buy, with USDC or a margin token as margin. */
+export function SpotScanner({ rows, efficientRows, fetchedAt }: { rows: SpotRow[]; efficientRows: SpotRow[]; fetchedAt: number }) {
+  const [mode, setMode] = useState<Mode>("standard");
   const [query, setQuery] = useState("");
   const [marketType, setMarketType] = useState<MarketType>("crypto");
   const [watchOnly, setWatchOnly] = useState(false);
@@ -54,20 +84,26 @@ export function SpotScanner({ rows, fetchedAt }: { rows: SpotRow[]; fetchedAt: n
   const ids = useId();
   const activation = usePhoenixActivation();
   // One dialog for the table; `session` gives each opening a fresh quote.
-  const [hedge, setHedge] = useState<{ row: SpotRow; amountUsd: number; margin: HedgeMargin; session: number; open: boolean } | null>(null);
+  const [hedge, setHedge] = useState<{ row: SpotRow; amountUsd: number; session: number; open: boolean } | null>(null);
 
   const amount = parseAmount(amountText);
   const amountUsd = amount ?? SPOT_PERP_SIZE_USD;
-  // Rows arrive best net APR first; filtering keeps that order.
+  const all = mode === "standard" ? rows : efficientRows;
+  // Rows arrive best first; filtering keeps that order.
   const shown = useMemo(
-    () => filterRows(rows, { query, marketType, watchlist: watchOnly ? watchlist.keys : null }),
-    [rows, query, marketType, watchOnly, watchlist.keys]
+    () => filterRows(all, { query, marketType, watchlist: watchOnly ? watchlist.keys : null }),
+    [all, query, marketType, watchOnly, watchlist.keys]
   );
-  const earn = (r: SpotRow) => formatUsd(dailyFundingUsd(amountUsd, r.hourlyRate));
+  const note = useMemo(() => modeNote(mode, efficientRows), [mode, efficientRows]);
 
   return (
     <>
       <ScannerHeading id="spot-title" copy={SPOT_COPY} />
+
+      <section aria-label="Hedge type" className="flex flex-col gap-1.5">
+        <Segmented label="Hedge type" value={mode} options={MODES} onChange={setMode} />
+        <p className="text-[13px] text-pretty text-muted-foreground">{note}</p>
+      </section>
 
       <section aria-label="Filters" className="flex flex-wrap items-center gap-2.5">
         <SearchField
@@ -113,14 +149,16 @@ export function SpotScanner({ rows, fetchedAt }: { rows: SpotRow[]; fetchedAt: n
       <section aria-label="Hedge results" className="flex flex-col gap-2">
         <div className="flex flex-wrap items-center gap-2">
           <p role="status" className="text-[13px] text-muted-foreground">
-            {formatInteger(shown.length)} of {formatInteger(rows.length)} hedges shown
+            {formatInteger(shown.length)} of {formatInteger(all.length)} hedges shown
           </p>
           <DataDelayed fetchedAt={fetchedAt} />
         </div>
         {shown.length === 0 ? (
           <EmptyResults>
-            {rows.length === 0
-              ? "No Phoenix market pays shorts with a spot token that passed the Jupiter checks right now."
+            {all.length === 0
+              ? mode === "standard"
+                ? "No Phoenix market pays shorts with a spot token that passed the Jupiter checks right now."
+                : "No Phoenix market that takes a margin token pays shorts right now."
               : watchOnly && watchlist.keys.length === 0
                 ? "Nothing on your watchlist here yet. Tap the star next to a coin to add it."
                 : "No hedges match these filters."}
@@ -132,101 +170,118 @@ export function SpotScanner({ rows, fetchedAt }: { rows: SpotRow[]; fetchedAt: n
             tabIndex={0}
             className="relative overflow-x-auto rounded-[14px] border bg-card shadow-sm"
           >
-            <table className="table-cards w-full min-w-[900px] border-collapse text-[15px]">
-              <caption className="sr-only">Spot + perp hedges on Phoenix and Jupiter, sorted by net APR, highest first.</caption>
+            <table className="table-cards w-full min-w-[1040px] border-collapse text-[15px]">
+              <caption className="sr-only">
+                {HEDGE_KIND_LABEL[mode]}s: Phoenix shorts hedged with a Jupiter spot buy, best first. Figures per {formatUsd(amountUsd)} where they depend on size.
+              </caption>
               <thead>
                 <tr className="border-b text-sm">
                   <th scope="col" className={cn(TH, "px-4")}>
-                    Coin
-                  </th>
-                  <th scope="col" className={cn(TH, "text-right")}>
-                    You earn
-                  </th>
-                  <th scope="col" aria-sort="descending" className={cn(TH, "text-right")}>
-                    {NET_APR_LABEL} <span aria-hidden="true">↓</span>
+                    Coin and margin
                   </th>
                   <th scope="col" className={cn(TH, "text-right")}>
                     Funding APR
                   </th>
                   <th scope="col" className={cn(TH, "text-right")}>
-                    Fees paid back in
+                    Staking
+                  </th>
+                  <th scope="col" className={cn(TH, "text-right")}>
+                    Return on capital
+                  </th>
+                  <th scope="col" className={cn(TH, "text-right")}>
+                    Capital per $1,000
+                  </th>
+                  <th scope="col" className={TH}>
+                    Checks
                   </th>
                   <th scope="col" className={TH}>
                     Risk
                   </th>
                   <th scope="col" className={cn(TH, "px-4 text-right")}>
-                    Action
+                    Hedge
                   </th>
                 </tr>
               </thead>
               <tbody>
-                {shown.map((r) => (
-                  <tr key={r.key} className="border-t">
-                    <td className="row-full px-4 py-3.5">
-                      <CoinCell
-                        image={r.asset.image}
-                        symbol={r.asset.symbol}
-                        flags={r.flags}
-                        starred={watchlist.keys.includes(r.asset.key)}
-                        onStar={() => watchlist.toggle(r.asset.key)}
-                      />
-                    </td>
-                    <td data-label="You earn" className={cn(TD, "text-right")}>
-                      <div className="font-mono font-semibold text-positive">≈ {earn(r)}</div>
-                      <div className="text-xs text-muted-foreground">a day on {formatUsd(amountUsd)}</div>
-                    </td>
-                    <td data-label={NET_APR_LABEL} className={cn(TD, "text-right")}>
-                      <span className={cn("font-mono font-semibold", r.netApr < 0 ? "text-destructive" : "text-positive")}>
-                        {formatPercent(r.netApr, { signed: true })}
-                      </span>
-                      <ReturnOnCapital value={r.returnOnCapital} />
-                    </td>
-                    <td data-label="Funding APR" className={cn(TD, "text-right")}>
-                      <span className="font-mono">{formatPercent(r.apr, { signed: true })}</span>
-                      {r.checks.lasting && (
-                        <div className="mt-0.5 text-right max-sm:text-left">
-                          <LastingTag lasting={r.checks.lasting} />
+                {shown.map((r) => {
+                  // The CoinGecko checks for the size entered; without inputs, the $1,000 ones the row came with.
+                  const checks = r.checkInputs
+                    ? hedgeChecks({ ...r.checkInputs, apr: r.apr, hourlyRate: r.hourlyRate, amountUsd, tokenised: r.asset.kind === "rwa" })
+                    : r.checks;
+                  const lines = hedgeCheckList(checks, { margin: r.marginOption, tokenised: r.asset.kind === "rwa", amountUsd });
+                  const canHedge = ONE_CLICK_READY && (r.marginOption === null || r.marginOption.buildable);
+                  return (
+                    <tr key={r.key} className="border-t">
+                      <td className="row-full px-4 py-3.5">
+                        <CoinCell
+                          image={r.asset.image}
+                          symbol={r.asset.symbol}
+                          margin={r.margin}
+                          flags={r.flags}
+                          starred={watchlist.keys.includes(r.asset.key)}
+                          onStar={() => watchlist.toggle(r.asset.key)}
+                        />
+                      </td>
+                      <td data-label="Funding APR" className={cn(TD, "text-right")}>
+                        <span className="font-mono">{formatPercent(r.apr, { signed: true })}</span>
+                        {checks.lasting && (
+                          <div className="mt-0.5 text-right max-sm:text-left">
+                            <LastingTag lasting={checks.lasting} />
+                          </div>
+                        )}
+                      </td>
+                      <td data-label="Staking" className={cn(TD, "text-right")}>
+                        {r.stakingYield === null ? (
+                          <span aria-label="None">—</span>
+                        ) : (
+                          <>
+                            <span className="font-mono text-positive">{formatPercent(r.stakingYield, { signed: true })}</span>
+                            <span className="block text-xs whitespace-nowrap text-muted-foreground">via CoinGecko</span>
+                          </>
+                        )}
+                      </td>
+                      <td data-label="Return on capital" className={cn(TD, "text-right")}>
+                        {r.returnOnCapital === null ? (
+                          <span aria-label="No figure">—</span>
+                        ) : (
+                          <span className={cn("font-mono font-semibold", r.returnOnCapital < 0 ? "text-destructive" : "text-positive")}>
+                            {formatPercent(r.returnOnCapital, { signed: true })}
+                          </span>
+                        )}
+                        <span className="block text-xs text-muted-foreground">
+                          {NET_APR_LABEL} <span className="font-mono">{formatPercent(r.netApr, { signed: true })}</span>
+                        </span>
+                      </td>
+                      <td data-label="Capital per $1,000" className={cn(TD, "text-right font-mono")}>
+                        {formatUsd(r.capitalPer1000Usd)}
+                      </td>
+                      <td data-label="Checks" className={TD}>
+                        <CheckPills lines={lines} className="max-w-[260px] max-sm:max-w-none" />
+                      </td>
+                      <td data-label="Risk" className={TD}>
+                        <GradeBadge state={r} />
+                      </td>
+                      <td className="row-full row-action px-4 py-3.5 text-right">
+                        <div className="flex flex-wrap items-center justify-end gap-2 max-sm:[&>*]:flex-1">
+                          {canHedge && (
+                            <HedgeButton
+                              symbol={r.asset.symbol}
+                              activation={activation}
+                              disabled={amount === null}
+                              onHedge={() => setHedge((h) => ({ row: r, amountUsd, session: (h?.session ?? 0) + 1, open: true }))}
+                            />
+                          )}
+                          {r.marginOption && !r.marginOption.buildable && (
+                            <span className="text-[13px] text-muted-foreground max-sm:text-center">Opens after mainnet test</span>
+                          )}
+                          <TradeLink href={r.marketUrl} srText={`short ${r.asset.symbol} on Phoenix`}>
+                            Trade
+                          </TradeLink>
                         </div>
-                      )}
-                    </td>
-                    <td data-label="Fees paid back in" className={cn(TD, "text-right")}>
-                      {r.breakEvenDays === null ? "Never" : formatDecimalDays(r.breakEvenDays)}
-                    </td>
-                    <td data-label="Risk" className={TD}>
-                      <GradeBadge state={r} />
-                    </td>
-                    <td className="row-full row-action px-4 py-3.5 text-right">
-                      <div className="flex flex-wrap justify-end gap-2 max-sm:[&>*]:flex-1">
-                        {ONE_CLICK_READY && (
-                          <HedgeButton
-                            symbol={r.asset.symbol}
-                            activation={activation}
-                            disabled={amount === null}
-                            {...(r.efficient ? { label: "Standard hedge", detail: "USDC margin" } : {})}
-                            onHedge={() =>
-                              setHedge((h) => ({ row: r, amountUsd, margin: "usdc", session: (h?.session ?? 0) + 1, open: true }))
-                            }
-                          />
-                        )}
-                        {ONE_CLICK_READY && r.efficient && (
-                          <HedgeButton
-                            symbol={r.asset.symbol}
-                            activation={activation}
-                            disabled={amount === null}
-                            label="Efficient hedge"
-                            detail={`margin: ${r.efficient.margin}`}
-                            onHedge={() =>
-                              setHedge((h) => ({ row: r, amountUsd, margin: r.efficient!.margin, session: (h?.session ?? 0) + 1, open: true }))
-                            }
-                          />
-                        )}
-                        <TradeLink href={r.marketUrl} srText={`short ${r.asset.symbol} on Phoenix`}>
-                          Trade
-                        </TradeLink>
-                      </div>
-                    </td>
-                  </tr>
-                ))}
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>
@@ -237,7 +292,7 @@ export function SpotScanner({ rows, fetchedAt }: { rows: SpotRow[]; fetchedAt: n
           key={hedge.session}
           row={hedge.row}
           amountUsd={hedge.amountUsd}
-          margin={hedge.margin}
+          margin={hedge.row.margin}
           open={hedge.open}
           onOpenChange={(open) => setHedge((h) => (h ? { ...h, open } : h))}
         />

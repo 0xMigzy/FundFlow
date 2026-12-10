@@ -8,9 +8,8 @@ import { buttonVariants } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import type { SpotPickGrade } from "@/lib/discover";
 import type { SpotPerpPick } from "@/lib/discover-model";
-import { dailyFundingUsd, formatDays, formatPercent, formatUsd } from "@/lib/math";
+import { formatDays, formatPercent, formatUsd } from "@/lib/math";
 import type { PairRow, SpotRow } from "@/lib/scanner-model";
-import { SPOT_PERP_SIZE_USD } from "@/lib/venues";
 
 type PickProps = {
   label: string;
@@ -79,19 +78,41 @@ export function PickCards({
   spotPerpGrade,
   spotRowsEmpty,
   perpPerp,
-  tradfi,
+  bestStaked,
 }: {
   spotPerp: SpotPerpPick | null;
   spotPerpGrade: SpotPickGrade | null;
   spotRowsEmpty: boolean;
   perpPerp: PairRow | null;
-  tradfi: SpotRow | null;
+  bestStaked: SpotRow | null;
 }) {
   return (
-    <ul className="grid grid-cols-[repeat(auto-fit,minmax(min(280px,100%),1fr))] gap-4">
+    <ul aria-label="Best right now" className="grid grid-cols-[repeat(auto-fit,minmax(min(280px,100%),1fr))] gap-4">
+      {bestStaked ? (
+        <Pick
+          label="Best Staked hedge"
+          tag={{ grade: { grade: bestStaked.grade, status: bestStaked.status, failed: bestStaked.failed, summary: bestStaked.summary } }}
+          logo={bestStaked.asset.image}
+          title={`${bestStaked.asset.symbol} · margin: ${bestStaked.margin}`}
+          big={formatPercent(bestStaked.returnOnCapital ?? bestStaked.netApr, { signed: true })}
+          bigCaption={`${bestStaked.returnOnCapital === null ? "net APR" : "return on capital"}${
+            bestStaked.stakingYield === null ? "" : ` · staking ${formatPercent(bestStaked.stakingYield)}`
+          } · funding ${formatPercent(bestStaked.apr, { signed: true })}`}
+          line={`Buy ${bestStaked.margin} on Jupiter as margin and short ${bestStaked.asset.symbol} on Phoenix: it earns staking and funding. Ties up ${formatUsd(bestStaked.capitalPer1000Usd)} per $1,000 hedged.`}
+          href="/spot-perp"
+          action="Open in Spot + perp"
+        />
+      ) : (
+        <NoPick
+          label="Best Staked hedge"
+          text="No hedge with a staked SOL token as margin pays after fees right now."
+          href="/spot-perp"
+          action="Open in Spot + perp"
+        />
+      )}
       {spotPerp ? (
         <Pick
-          label="Top Spot + perp"
+          label="Best Standard hedge"
           tag={spotPerpGrade ? { grade: spotPerpGrade } : undefined}
           logo={spotPerp.market.asset.image}
           title={`${spotPerp.market.asset.symbol} · ${spotPerp.market.venue.name}`}
@@ -107,7 +128,7 @@ export function PickCards({
         />
       ) : (
         <NoPick
-          label="Top Spot + perp"
+          label="Best Standard hedge"
           text={
             spotRowsEmpty
               ? "No Phoenix market pays shorts with a spot token that passed the Jupiter checks right now."
@@ -119,7 +140,7 @@ export function PickCards({
       )}
       {perpPerp ? (
         <Pick
-          label="Top Perp + perp"
+          label="Best Perp + perp pair"
           tag={{ text: "Advanced", variant: "secondary" }}
           logo={perpPerp.asset.image}
           title={`${perpPerp.asset.symbol} · ${perpPerp.short.venue.name} vs ${perpPerp.long.venue.name}`}
@@ -133,38 +154,10 @@ export function PickCards({
         />
       ) : (
         <NoPick
-          label="Top Perp + perp"
+          label="Best Perp + perp pair"
           text="No coin pays more funding on a Solana venue than on another venue right now, after fees."
           href="/perp-perp"
           action="Open in Perp + perp"
-        />
-      )}
-      {tradfi ? (
-        <Pick
-          label="Top TradFi"
-          tag={
-            tradfi.flags.includes("marketClosed")
-              ? { text: "Market closed", variant: "warning" }
-              : { grade: { grade: tradfi.grade, status: tradfi.status, failed: tradfi.failed, summary: tradfi.summary } }
-          }
-          logo={tradfi.asset.image}
-          title={`${tradfi.asset.symbol} · ${tradfi.venue.name}`}
-          big={formatPercent(tradfi.netApr, { signed: true })}
-          bigCaption={`net APR · ≈ ${formatUsd(dailyFundingUsd(SPOT_PERP_SIZE_USD, tradfi.hourlyRate))} a day on ${formatUsd(SPOT_PERP_SIZE_USD)}${
-            tradfi.returnOnCapital === null ? "" : ` · return on capital ${formatPercent(tradfi.returnOnCapital, { signed: true })}`
-          }`}
-          line={`${tradfi.asset.name}, hedged with its tokenised version on Jupiter.${
-            tradfi.flags.includes("marketClosed") ? " The US market is closed, so prices can jump at the open." : ""
-          }`}
-          href="/spot-perp"
-          action="Open in Spot + perp"
-        />
-      ) : (
-        <NoPick
-          label="Top TradFi"
-          text="No stock or commodity on Phoenix pays after fees with a spot token on Jupiter right now."
-          href="/spot-perp"
-          action="Open in Spot + perp"
         />
       )}
     </ul>

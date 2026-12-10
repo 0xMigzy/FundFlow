@@ -26,5 +26,5 @@ async function SpotPerpResults() {
     console.error("Spot + perp data unavailable:", error);
     return <ScannerUnavailable id="spot-title" copy={SPOT_COPY} />;
   }
-  return <SpotScanner rows={data.rows} fetchedAt={data.fetchedAt} />;
+  return <SpotScanner rows={data.rows} efficientRows={data.efficientRows} fetchedAt={data.fetchedAt} />;
 }

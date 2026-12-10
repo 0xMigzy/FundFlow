@@ -45,10 +45,17 @@ function Box({ state }: { state: SectionState | boolean }) {
   );
 }
 
-const ROW =
-  "flex min-h-11 w-full items-center gap-2.5 rounded-lg px-2 text-left text-sm hover:bg-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring";
+const FOCUS = "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring";
+const ROW = cn("flex min-h-11 w-full items-center gap-2.5 rounded-lg px-2 text-left text-sm hover:bg-muted", FOCUS);
+/** The design's venue chip: muted when ticked, card with an input border (and a faded logo) when not; 44px tall for touch. */
+const chip = (on: boolean) =>
+  cn(
+    "inline-flex min-h-11 items-center gap-1.5 rounded-lg border py-[3px] pr-2.5 pl-1 text-[13px] font-medium",
+    FOCUS,
+    on ? "border-muted bg-muted text-foreground" : "border-input bg-card text-muted-foreground"
+  );
 
-/** A button that is a checkbox, with a tooltip saying why it can't be unticked when `locked`. */
+/** A button that is a checkbox (a section row, or a venue chip), with a tooltip saying why it can't be unticked when `locked`. */
 function CheckboxButton({
   checked,
   locked,
@@ -56,6 +63,7 @@ function CheckboxButton({
   label,
   children,
   className,
+  look = ROW,
 }: {
   checked: boolean | "mixed";
   locked: boolean;
@@ -63,6 +71,7 @@ function CheckboxButton({
   label?: string;
   children: React.ReactNode;
   className?: string;
+  look?: string;
 }) {
   const reasonId = useId();
   const props = {
@@ -73,7 +82,7 @@ function CheckboxButton({
     "aria-disabled": locked || undefined,
     "aria-describedby": locked ? reasonId : undefined,
     onClick: locked ? undefined : onToggle,
-    className: cn(ROW, locked && "cursor-not-allowed", className),
+    className: cn(look, locked && "cursor-not-allowed", className),
   };
   if (!locked) return <button {...props}>{children}</button>;
   return (
@@ -175,29 +184,18 @@ export function VenuePickerPanel({
               </span>
             </div>
             {open && (
-              <ul id={listId} className="grid grid-cols-[repeat(auto-fill,minmax(min(280px,100%),1fr))] gap-x-3 pt-1">
+              <ul id={listId} className="flex flex-wrap gap-1.5 pt-2">
                 {inSection.map((v) => {
                   const on = !off.has(v.id);
                   const locked = on && !canTurnOff(rows, v.id, off);
                   const tag = v.status === "ranked" ? null : VENUE_STATUS_LABEL[v.status];
                   return (
                     <li key={v.id}>
-                      <CheckboxButton checked={on} locked={locked} onToggle={() => onChange(toggleVenue(rows, v.id, off))}>
-                        <Box state={on} />
-                        <VenueIcon name={v.name} logo={v.logo} />
-                        <span className="min-w-0 flex-1">
-                          <span className="block truncate font-medium">{v.name}</span>
-                          {tag && <span className="block text-xs text-warning">{tag}</span>}
-                        </span>
-                        <span className="shrink-0 font-mono text-xs text-muted-foreground">
-                          {v.openInterestUsd > 0 ? (
-                            <>
-                              <span className="sr-only">Open interest </span>
-                              <span aria-hidden="true">OI </span>
-                              {formatCompactUsd(v.openInterestUsd)}
-                            </>
-                          ) : null}
-                        </span>
+                      <CheckboxButton checked={on} locked={locked} look={chip(on)} onToggle={() => onChange(toggleVenue(rows, v.id, off))}>
+                        <VenueIcon name={v.name} logo={v.logo} className={cn("size-5 sm:size-5", !on && "opacity-45")} />
+                        {v.name}
+                        {tag && <span className="text-xs font-normal text-warning">· {tag}</span>}
+                        {v.openInterestUsd > 0 && <span className="sr-only">, open interest {formatCompactUsd(v.openInterestUsd)}</span>}
                       </CheckboxButton>
                     </li>
                   );

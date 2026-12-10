@@ -314,20 +314,26 @@ const SOURCES = [
   {
     name: "Phoenix API",
     endpoint: "/v1/collateral/assets",
-    use: "Efficient hedges: each margin token's haircut, per-trader and global caps, oracle and whether it's active",
-    refresh: "Live, when you open a hedge",
+    use: "Margin-token hedges: each margin token's haircut, per-trader and global caps, oracle and whether it's active",
+    refresh: "Every 2 minutes, and live when you open a hedge",
   },
   {
     name: "Solana RPC",
-    endpoint: "Jito stake pool account",
-    use: "JitoSOL's exchange rate to SOL: the efficient hedge's short size and the peg it's checked against",
-    refresh: "Live, when you open a hedge",
+    endpoint: "Jito and Helius (hSOL) stake pool accounts",
+    use: "JitoSOL's and hSOL's exchange rates to SOL: a staked hedge's short size and the peg it's checked against",
+    refresh: "Every 2 minutes, and live when you open a hedge",
   },
   {
     name: "CoinGecko API",
     endpoint: "/coins/{id}/market_chart",
-    use: "30 days of JitoSOL and SOL prices: JitoSOL's staking yield",
+    use: "30 days of each staked token's and SOL's prices: its staking yield",
     refresh: "Every 10 minutes",
+  },
+  {
+    name: "CoinGecko API",
+    endpoint: "/onchain/wallets/{address}/balances",
+    use: "The tokens in your connected wallet, for Hedge what you hold (FundFlow only reads your public address)",
+    refresh: "Every 2 minutes while connected",
   },
   {
     name: "Solana RPC",

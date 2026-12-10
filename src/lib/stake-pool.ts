@@ -1,19 +1,16 @@
-// Liquid staking tokens' exchange rate to SOL, from their SPL stake pool
-// account: total_lamports ÷ pool_token_supply (u64s at bytes 258 and 266 of
-// the stake pool layout). It moves once an epoch as rewards land; it is the
-// hedge ratio of an efficient hedge (short SOL = LST × rate) and the peg the
-// margin-token check compares the market price with.
+// Liquid staking tokens' exchange rate to SOL, from their stake pool account
+// (STAKE_POOLS in src/lib/efficient-option.ts; Jito's runs the SPL stake pool
+// program, hSOL's Sanctum's fork with the same layout): total_lamports ÷
+// pool_token_supply (u64s at bytes 258 and 266). It moves once an epoch as
+// rewards land; it is the hedge ratio of a staked hedge (short SOL = LST ×
+// rate) and the peg the margin-token check compares the market price with.
 // https://github.com/solana-program/stake-pool/blob/main/program/src/state.rs
 import "server-only";
 
 import { z } from "zod";
 
+import { STAKE_POOLS } from "@/lib/efficient-option";
 import { rpcCall } from "@/lib/solana-rpc";
-
-/** SPL stake pool account per liquid staking token FundFlow can use as margin. */
-export const STAKE_POOLS: Record<string, string> = {
-  JitoSOL: "Jito4APyf642JPZPx3hGc6WWJ8zPKtRbRs4P815Awbb",
-};
 
 const TOTAL_LAMPORTS_OFFSET = 258;
 const POOL_TOKEN_SUPPLY_OFFSET = 266;

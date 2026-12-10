@@ -1,7 +1,7 @@
 import { z } from "zod";
 
 import { getDb } from "@/lib/db";
-import { recordHedge } from "@/lib/portfolio-data";
+import { recordHedge } from "@/lib/hedge-recording";
 import { LOOKUP_RATE_LIMIT } from "@/lib/rate-limit";
 import { routeRateLimiter } from "@/lib/route-rate-limit";
 import { PlainError } from "@/lib/solana-rpc";

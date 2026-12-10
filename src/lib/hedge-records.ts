@@ -2,13 +2,18 @@
 // read from the landed transaction and Phoenix's record of the fill, plus
 // hourly equity snapshots for the Portfolio chart (portfolio_snapshots).
 import type { Client } from "@libsql/client";
+import { getBase58Encoder } from "@solana/kit";
 import { z } from "zod";
 
 import type { HedgeMargin } from "@/lib/efficient-hedge-config";
-import { lamportsToSol } from "@/lib/math";
+import { lamportsToSol, usdToUnits } from "@/lib/math";
 import { USDC_MINT } from "@/lib/wallet";
 
 const JUPITER_PROGRAM = "JUP6LkbZbjS1jKKwapdHNy74zcZ3tLUZoi5QNyVTaV4";
+const USDC_DECIMALS = 6;
+
+/** "bought": the spot was bought on Jupiter in the hedge's transaction. "held": tokens the wallet already held. */
+export type HedgeOrigin = "bought" | "held";
 
 export type HedgeOpen = {
   signature: string;
@@ -17,11 +22,12 @@ export type HedgeOpen = {
   symbol: string;
   /** "usdc" for a standard hedge; for an efficient one the margin token (the spot leg, held as Phoenix margin). */
   margin: HedgeMargin;
+  origin: HedgeOrigin;
   spotMint: string;
   spotDecimals: number;
-  /** Spot tokens bought, raw units; an efficient hedge's are what reached Phoenix's custody account. */
+  /** Spot tokens, raw units: bought, or held; a margin token's are what reached Phoenix. */
   spotUnits: string;
-  /** USDC paid for them, raw units. */
+  /** USDC paid for them, raw units; held tokens' value when hedged. */
   spotCostUnits: string;
   /** USDC deposited on Phoenix as margin, raw units (an efficient hedge's haircut top-up). */
   marginUnits: string;
@@ -33,7 +39,7 @@ export type HedgeOpen = {
   networkFeeLamports: number;
   /** Unix seconds. */
   openedAt: number;
-  /** Efficient hedges: underlying per margin token from its stake pool when recorded; null otherwise. */
+  /** Efficient hedges with a liquid staking token: underlying per token from its stake pool when recorded; null otherwise. */
   stakeRate: number | null;
 };
 
@@ -100,7 +106,13 @@ const transactionSchema = z.object({
     preTokenBalances: z.array(z.object({ mint: z.string(), owner: z.string().optional(), uiTokenAmount: z.object({ amount: z.string() }) })).optional(),
     postTokenBalances: z.array(z.object({ mint: z.string(), owner: z.string().optional(), uiTokenAmount: z.object({ amount: z.string() }) })).optional(),
   }),
-  transaction: z.object({ signatures: z.array(z.string()).min(1), message: z.object({ accountKeys: z.array(z.string()).min(1) }) }),
+  transaction: z.object({
+    signatures: z.array(z.string()).min(1),
+    message: z.object({
+      accountKeys: z.array(z.string()).min(1),
+      instructions: z.array(z.object({ programIdIndex: z.number(), accounts: z.array(z.number()), data: z.string() })).default([]),
+    }),
+  }),
 });
 
 function parseLanded(json: unknown) {
@@ -109,9 +121,16 @@ function parseLanded(json: unknown) {
   return tx;
 }
 
+const jupiterReturn = (logs: readonly string[]) => logs.findLast((l) => l.startsWith(`Program return: ${JUPITER_PROGRAM} `));
+
+/** Whether the landed transaction swapped on Jupiter: an open without a swap hedged tokens the wallet already held. */
+export function swapsOnJupiter(transaction: unknown): boolean {
+  return jupiterReturn(parseLanded(transaction).meta.logMessages) !== undefined;
+}
+
 /** Jupiter's swap returns the output amount (u64, little endian) as return data. */
 function jupiterOutUnits(logs: readonly string[]): bigint {
-  const line = logs.findLast((l) => l.startsWith(`Program return: ${JUPITER_PROGRAM} `));
+  const line = jupiterReturn(logs);
   if (!line) throw new Error("The transaction has no Jupiter swap.");
   return Buffer.from(line.split(" ").at(-1)!, "base64").readBigUInt64LE(0);
 }
@@ -124,23 +143,52 @@ const tokenUnits = (balances: { mint: string; owner?: string; uiTokenAmount: { a
 
 const feesUsd = (fill: PhoenixFill, lamports: number, solPriceUsd: number) => fill.feesUsd + lamportsToSol(lamports) * solPriceUsd;
 
+/** Where a landed open put its spot leg, read from the chain. */
+export type OpenedSpot =
+  /** Bought on Jupiter into the wallet (standard hedge). */
+  | { via: "swap"; units: bigint }
+  /** An SPL margin token paid into the trader's Phoenix custody account. */
+  | { via: "custody"; mint: string; units: bigint }
+  /** Native SOL moved to the Phoenix trader account. */
+  | { via: "native"; units: bigint }
+  /** Held tokens kept in the wallet, named by FundFlow's memo. */
+  | { via: "memo"; mint: string; units: bigint };
+
+const SYSTEM_PROGRAM = "11111111111111111111111111111111";
+const HOLD_MEMO = /^Program log: Memo \(len \d+\): "fundflow:hold (\w+) (\d+)"$/;
+
 /**
- * The token an efficient open paid into Phoenix custody: the mint whose
- * balance owned by `custodyOwner` (the trader's Phoenix wallet PDA) grew, and
- * by how much; null for a standard hedge.
+ * Where an open's spot went: a token balance owned by `custodyOwner` (the
+ * trader's Phoenix wallet PDA) that grew, a System transfer to
+ * `traderAccount`, FundFlow's hold memo, or else Jupiter's output.
  */
-export function custodyDeposit(transaction: unknown, custodyOwner: string): { mint: string; units: bigint } | null {
+export function openedSpot(transaction: unknown, accounts: { custodyOwner: string; traderAccount: string }): OpenedSpot {
   const tx = parseLanded(transaction);
-  for (const mint of new Set((tx.meta.postTokenBalances ?? []).filter((b) => b.owner === custodyOwner).map((b) => b.mint))) {
-    const units = tokenUnits(tx.meta.postTokenBalances, custodyOwner, mint) - tokenUnits(tx.meta.preTokenBalances, custodyOwner, mint);
-    if (units > BigInt(0)) return { mint, units };
+  const { postTokenBalances, preTokenBalances, logMessages } = tx.meta;
+  for (const mint of new Set((postTokenBalances ?? []).filter((b) => b.owner === accounts.custodyOwner).map((b) => b.mint))) {
+    const units = tokenUnits(postTokenBalances, accounts.custodyOwner, mint) - tokenUnits(preTokenBalances, accounts.custodyOwner, mint);
+    if (units > BigInt(0)) return { via: "custody", mint, units };
   }
-  return null;
+  const keys = tx.transaction.message.accountKeys;
+  let lamports = BigInt(0);
+  for (const ix of tx.transaction.message.instructions) {
+    const data = getBase58Encoder().encode(ix.data);
+    // System Program Transfer: u32 2, then u64 lamports.
+    if (keys[ix.programIdIndex] !== SYSTEM_PROGRAM || data.length !== 12 || data[0] !== 2) continue;
+    if (keys[ix.accounts[1]] === accounts.traderAccount) lamports += Buffer.from(data).readBigUInt64LE(4);
+  }
+  if (lamports > BigInt(0)) return { via: "native", units: lamports };
+  const memo = logMessages.map((l) => HOLD_MEMO.exec(l)).find((m) => m !== null);
+  if (memo) return { via: "memo", mint: memo[1], units: BigInt(memo[2]) };
+  return { via: "swap", units: jupiterOutUnits(logMessages) };
 }
 
 /**
- * The hedge a landed one-click open recorded: spot from Jupiter's output and the wallet's USDC, short from Phoenix's fill.
- * An efficient hedge's spot is what reached Phoenix custody, owned by `efficient.custodyOwner`.
+ * The hedge a landed one-click open recorded: the spot from `opened`, the
+ * USDC margin from Phoenix's deposit log, the short from Phoenix's fill.
+ * Bought spot costs the USDC the wallet spent beyond the margin (native SOL:
+ * the share of the swap that reached Phoenix); held tokens (no swap in the
+ * transaction) cost their value when hedged, `heldValueUsd`.
  */
 export function hedgeOpenFromTransaction(input: {
   transaction: unknown;
@@ -148,39 +196,50 @@ export function hedgeOpenFromTransaction(input: {
   spotMint: string;
   spotDecimals: number;
   solPriceUsd: number;
-  efficient?: { margin: string; custodyOwner: string; stakeRate: number };
+  opened: OpenedSpot;
+  /** Margin token and its stake-pool rate now (null for tokens that don't stake); absent for USDC margin. */
+  marginToken?: { symbol: string; stakeRate: number | null };
+  heldValueUsd?: number;
 }): HedgeOpen {
   const tx = parseLanded(input.transaction);
   const wallet = tx.transaction.message.accountKeys[0];
-  const { efficient } = input;
-  const deposit = efficient && custodyDeposit(input.transaction, efficient.custodyOwner);
-  if (efficient && deposit?.mint !== input.spotMint) throw new Error(`The transaction paid no ${efficient.margin} into Phoenix custody.`);
-  const spotUnits = deposit ? deposit.units : jupiterOutUnits(tx.meta.logMessages);
+  const { opened, marginToken } = input;
+  const held = jupiterReturn(tx.meta.logMessages) === undefined;
   const margin = sumMatches(tx.meta.logMessages, /^Program log: Transferring (\d+) tokens to global vault$/);
-  const usdcSpent =
-    tokenUnits(tx.meta.preTokenBalances, wallet, USDC_MINT) - tokenUnits(tx.meta.postTokenBalances, wallet, USDC_MINT);
+  let spotCost: bigint;
+  if (held) {
+    if (input.heldValueUsd === undefined) throw new Error("A hedge of held tokens needs their value when hedged.");
+    spotCost = usdToUnits(input.heldValueUsd, USDC_DECIMALS);
+  } else {
+    const swapCost = tokenUnits(tx.meta.preTokenBalances, wallet, USDC_MINT) - tokenUnits(tx.meta.postTokenBalances, wallet, USDC_MINT) - margin;
+    spotCost = opened.via === "native" ? (swapCost * opened.units) / jupiterOutUnits(tx.meta.logMessages) : swapCost;
+  }
   return {
     signature: tx.transaction.signatures[0],
     wallet,
     symbol: input.fill.symbol.toUpperCase(),
-    margin: efficient?.margin ?? "usdc",
+    margin: marginToken?.symbol ?? "usdc",
+    origin: held ? "held" : "bought",
     spotMint: input.spotMint,
     spotDecimals: input.spotDecimals,
-    spotUnits: spotUnits.toString(),
-    spotCostUnits: (usdcSpent - margin).toString(),
+    spotUnits: opened.units.toString(),
+    spotCostUnits: spotCost.toString(),
     marginUnits: margin.toString(),
     shortSize: String(Math.abs(input.fill.baseDelta)),
     shortEntryUsd: input.fill.priceUsd,
     feesUsd: feesUsd(input.fill, tx.meta.fee, input.solPriceUsd),
     networkFeeLamports: tx.meta.fee,
     openedAt: tx.blockTime,
-    stakeRate: efficient?.stakeRate ?? null,
+    stakeRate: marginToken?.stakeRate ?? null,
   };
 }
 
 /**
- * The close of a hedge: USDC from selling the spot (Jupiter's output), USDC withdrawn from Phoenix, and the buy-back fill.
- * An efficient close also withdraws the margin token, so its USDC withdrawal is what the wallet's USDC grew by beyond the sale.
+ * The close of a hedge: USDC from selling the spot (Jupiter's output; none
+ * when held tokens go back to the wallet), USDC withdrawn from Phoenix, and
+ * the buy-back fill. A close that also withdraws a margin token
+ * (`fromBalances`) reads its USDC withdrawal from what the wallet's USDC grew
+ * by beyond the sale.
  */
 export function hedgeCloseFromTransaction(input: {
   transaction: unknown;
@@ -188,12 +247,12 @@ export function hedgeCloseFromTransaction(input: {
   spotUnits: string;
   realisedFundingUsd: number | null;
   solPriceUsd: number;
-  efficient?: boolean;
+  fromBalances?: boolean;
 }): HedgeClose {
   const tx = parseLanded(input.transaction);
   const wallet = tx.transaction.message.accountKeys[0];
-  const proceeds = jupiterOutUnits(tx.meta.logMessages);
-  const withdrawn = input.efficient
+  const proceeds = jupiterReturn(tx.meta.logMessages) === undefined ? BigInt(0) : jupiterOutUnits(tx.meta.logMessages);
+  const withdrawn = input.fromBalances
     ? tokenUnits(tx.meta.postTokenBalances, wallet, USDC_MINT) - tokenUnits(tx.meta.preTokenBalances, wallet, USDC_MINT) - proceeds
     : sumMatches(tx.meta.logMessages, /^Program log: Withdraw request processed successfully: (\d+)$/);
   return {
@@ -264,20 +323,21 @@ export async function migrateHedges(db: Client): Promise<void> {
   }
 }
 
-/** Columns added to `hedges` after it was created: the efficient hedge's margin token and stake-pool rate at open. */
+/** Columns added to `hedges` after it was created: the efficient hedge's margin token, its stake-pool rate at open, and where the spot came from. */
 const HEDGE_COLUMNS_ADDED = [
   ["margin", "TEXT NOT NULL DEFAULT 'usdc'"],
   ["stake_rate", "REAL"],
+  ["origin", "TEXT NOT NULL DEFAULT 'bought'"],
 ] as const;
 
 export async function saveHedgeOpen(db: Client, h: HedgeOpen): Promise<void> {
   await db.execute({
     sql: `INSERT OR IGNORE INTO hedges (signature, wallet, symbol, spot_mint, spot_decimals, spot_units, spot_cost_units,
-            margin_units, short_size, short_entry_usd, fees_usd, network_fee_lamports, opened_at, margin, stake_rate)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            margin_units, short_size, short_entry_usd, fees_usd, network_fee_lamports, opened_at, margin, stake_rate, origin)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     args: [
       h.signature, h.wallet, h.symbol, h.spotMint, h.spotDecimals, h.spotUnits, h.spotCostUnits,
-      h.marginUnits, h.shortSize, h.shortEntryUsd, h.feesUsd, h.networkFeeLamports, h.openedAt, h.margin, h.stakeRate,
+      h.marginUnits, h.shortSize, h.shortEntryUsd, h.feesUsd, h.networkFeeLamports, h.openedAt, h.margin, h.stakeRate, h.origin,
     ],
   });
 }
@@ -309,6 +369,7 @@ const toOpen = (r: Record<string, unknown>): HedgeOpen => ({
   wallet: String(r.wallet),
   symbol: String(r.symbol),
   margin: String(r.margin),
+  origin: r.origin === "held" ? "held" : "bought",
   spotMint: String(r.spot_mint),
   spotDecimals: Number(r.spot_decimals),
   spotUnits: String(r.spot_units),

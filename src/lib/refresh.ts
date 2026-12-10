@@ -20,10 +20,12 @@ import {
   migrateHistory,
   saveHistory,
 } from "@/lib/history";
+import { marginQuoteKey, marginTargets } from "@/lib/efficient-option";
 import { getJupiterTokens, spotRoundTrip } from "@/lib/jupiter";
 import { tokenPriceUsd } from "@/lib/math";
 import type { MarketData } from "@/lib/market-data";
 import { buildPairData } from "@/lib/pair-data";
+import { fetchCollateralAssets } from "@/lib/phoenix-collateral";
 import { loadSpotQuotes, migrateSpotQuotes, quoteQueue, saveSpotQuote } from "@/lib/spot-quotes";
 import { INTERVAL_FETCHERS } from "@/lib/venue-intervals";
 import { historyKey, isSolanaVenue, SPOT_PERP_SIZE_USD, SPOT_PERP_VENUE_ID, venueById, type VenueId } from "@/lib/venues";
@@ -153,9 +155,11 @@ export async function refreshHistory(
 }
 
 /**
- * Quotes a batch of Phoenix markets' spot legs on Jupiter (never quoted or with
- * a changed mint first, then the oldest) and stores each with the mint, the
- * executable spot price, Phoenix's price and Jupiter's verification of the token.
+ * Quotes a batch of Phoenix markets' spot legs and of Phoenix's margin tokens
+ * (key margin:<mint>, with the price of the perp each backs) on Jupiter (never
+ * quoted or with a changed mint first, then the oldest) and stores each with
+ * the mint, the executable spot price, Phoenix's price and Jupiter's
+ * verification of the token.
  */
 export async function refreshSpotQuotes(db: Client, data: MarketData, nowSeconds: number): Promise<number> {
   await migrateSpotQuotes(db);
@@ -167,6 +171,14 @@ export async function refreshSpotQuotes(db: Client, data: MarketData, nowSeconds
     if (m.venue.id === SPOT_PERP_VENUE_ID && mint && m.priceUsd !== null && m.priceUsd > 0) {
       phoenix.set(m.asset.key, { mint, perpPriceUsd: m.priceUsd });
     }
+  }
+  // Every margin token in Phoenix's live registry (JitoSOL, SOL, cbBTC…), keyed by its mint, with the price of the perp it backs.
+  const registry = await fetchCollateralAssets().catch((error: unknown) => {
+    console.error("Phoenix collateral registry unavailable:", error instanceof Error ? error.message : error);
+    return [];
+  });
+  for (const { market, mint } of marginTargets(registry, data.markets, data.spotMints)) {
+    if (market.priceUsd !== null && market.priceUsd > 0) phoenix.set(marginQuoteKey(mint), { mint, perpPriceUsd: market.priceUsd });
   }
   const limit = process.env.JUPITER_API_KEY ? SPOT_QUOTES_PER_RUN_WITH_KEY : SPOT_QUOTES_PER_RUN_KEYLESS;
   const queue = quoteQueue(

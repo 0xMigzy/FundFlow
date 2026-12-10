@@ -14,7 +14,7 @@ export function LastingTag({ lasting, className }: { lasting: HedgeChecks["lasti
       <TooltipTrigger
         className={cn(
           // An invisible hit area brings the tag up to a 44px touch target.
-          "relative cursor-help text-xs underline decoration-dotted underline-offset-2 after:absolute after:-inset-y-3 after:inset-x-0",
+          "relative cursor-help text-xs whitespace-nowrap underline decoration-dotted underline-offset-2 after:absolute after:-inset-y-3 after:inset-x-0",
           lasting.verdict === "phoenixOnly" ? "text-warning" : lasting.verdict === "marketWide" ? "text-positive" : "text-muted-foreground",
           className
         )}

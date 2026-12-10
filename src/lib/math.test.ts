@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
+  hedgedCapitalUsd,
+  returnOnCapitalSoFar,
   maintenanceMarginFraction,
   stakingEarnedUsd,
   takerFeeUsd,
@@ -603,3 +605,97 @@ describe("efficient hedge, building and following it", () => {
     expect(stakingEarnedUsd(0.127, 1.3159, 1.3159, 60)).toBe(0);
   });
 });
+
+describe("portfolio totals", () => {
+  it("adds up the capital open hedges tie up: spot cost plus USDC margin", () => {
+    // A $10 standard hedge ($10 spot + $10 margin) and a $10 JitoSOL hedge with a $2 top-up
+    expect(hedgedCapitalUsd([{ spotCostUsd: 10, marginUsd: 10 }, { spotCostUsd: 10, marginUsd: 2 }])).toBe(32);
+    expect(hedgedCapitalUsd([])).toBe(0);
+  });
+
+  it("annualises return on capital only after a full day", () => {
+    const held = { fundingUsd: 0.5, stakingUsd: 0.1, feesUsd: 0.2, capitalUsd: 32 };
+    expect(returnOnCapitalSoFar({ ...held, holdDays: 0.5 })).toBeNull();
+    expect(returnOnCapitalSoFar({ ...held, holdDays: 2 })).toBeCloseTo((0.4 / 32) * (365 / 2), 12);
+    expect(returnOnCapitalSoFar({ ...held, capitalUsd: 0, holdDays: 2 })).toBeNull();
+  });
+});
+
+describe("hedgeFeesBps", () => {
+  it("adds the spot leg's round trip to the perp's costs", () => {
+    // Phoenix 2 × 3.5 bps + 2 bps spread, JitoSOL round trip 6 bps
+    expect(hedgeFeesBps(9, 6)).toBe(15);
+    // Holding the spot already: no Jupiter round trip
+    expect(hedgeFeesBps(9, 0)).toBe(9);
+  });
+});
+
+import { hedgeFeesBps } from "@/lib/math";
+
+describe("hedging tokens you already hold", () => {
+  it("ties up the holding plus the haircut top-up, or the holding's value in USDC", () => {
+    // $1,000 of JitoSOL at a 20% haircut
+    expect(heldHedgeCapitalUsd(1_000, 2_000)).toBeCloseTo(1_200, 9);
+    expect(heldHedgeUsdcUsd(1_000, 2_000)).toBeCloseTo(200, 9);
+    // $1,000 of NVDAx with USDC margin
+    expect(heldHedgeCapitalUsd(1_000, null)).toBe(1_000);
+    expect(heldHedgeUsdcUsd(1_000, null)).toBe(1_000);
+  });
+
+  it("adds staking, takes fees once and divides by the capital, yearly", () => {
+    // $1,000 JitoSOL, 0.001%/h funding, 7% staking, 9 bps fees, 20% haircut, 7 days:
+    // funding 1.68, staking 1.3425, fees 0.9 → 2.1225 on 1,200 × 365/7
+    const roc = heldHedgeReturnOnCapital({ holdingUsd: 1_000, hourlyRate: 0.00001, stakingYield: 0.07, feesBps: 9, discountBps: 2_000, holdDays: 7 });
+    expect(roc).toBeCloseTo((((1.68 + (1_000 * 0.07 * 7) / 365 - 0.9) / 1_200) * 365) / 7, 9);
+    // USDC margin, no staking: capital is the holding's value
+    const usdc = heldHedgeReturnOnCapital({ holdingUsd: 1_000, hourlyRate: 0.00001, stakingYield: null, feesBps: 9, discountBps: null, holdDays: 7 });
+    expect(usdc).toBeCloseTo((((1.68 - 0.9) / 1_000) * 365) / 7, 9);
+    expect(heldHedgeReturnOnCapital({ holdingUsd: 0, hourlyRate: 0.00001, stakingYield: null, feesBps: 9, discountBps: null, holdDays: 7 })).toBeNull();
+  });
+});
+
+import { heldHedgeCapitalUsd, heldHedgeReturnOnCapital, heldHedgeUsdcUsd } from "@/lib/math";
+
+import { dailyEarnedUsd, netAprWithStaking, roundTripCostBps } from "./math";
+
+describe("hedges with a margin token", () => {
+  it("prices a $1,000 Jupiter round trip in bps", () => {
+    // $1,000 of JitoSOL bought and sold straight back returns $998.85.
+    expect(roundTripCostBps(1_000, 998.85)).toBeCloseTo(11.5, 9);
+  });
+
+  it("earns funding plus staking each day", () => {
+    // $1,000 at 0.001%/h ($0.24 a day) and 7.3% staking ($0.20 a day).
+    expect(dailyEarnedUsd(1_000, 0.00001, 0.073)).toBeCloseTo(0.44, 12);
+    expect(dailyEarnedUsd(1_000, 0.00001, 0)).toBeCloseTo(0.24, 12);
+  });
+
+  it("adds staking to net APR over the hold", () => {
+    // 7 days: $1.68 funding + $1.40 staking − $4.30 fees = −$1.22 on $1,000.
+    expect(netAprWithStaking({ amountUsd: 1_000, hourlyRate: 0.00001, stakingYield: 0.073, feesUsd: 4.3, holdDays: 7 })).toBeCloseTo((-1.22 / 1_000) * (365 / 7), 12);
+  });
+});
+
+describe("scaledUiAmount", () => {
+  // NVDAx on 10 Dec 2026: raw 4,776,563,832,578 at 8 decimals is 47,900.34 shares at 1.00282
+  const scale = { multiplier: 1.001701196801074, newMultiplier: 1.0028200945446666, newMultiplierEffectiveAt: 1_796_175_000 };
+
+  it("applies the newer multiplier once it is in effect", () => {
+    expect(scaledUiAmount("4776563832578", 8, scale, 1_796_175_000)).toBeCloseTo(47_900.34194184, 6);
+  });
+
+  it("keeps the current multiplier before then", () => {
+    expect(scaledUiAmount("4776563832578", 8, scale, 1_796_174_999)).toBeCloseTo(47_765.63832578 * 1.001701196801074, 6);
+  });
+});
+
+import { scaledUiAmount } from "@/lib/math";
+
+describe("heldUiAmount", () => {
+  it("scales part of a balance by the balance's own UI per raw unit (NVDAx: 1.00282 shares per 10⁸ units)", () => {
+    expect(heldUiAmount(3_840_243n, 1.0028200945446666 / 1e8)).toBeCloseTo(0.0385107, 7);
+    expect(heldUiAmount(30_000_000n, 1e-9)).toBeCloseTo(0.03, 12);
+  });
+});
+
+import { heldUiAmount } from "@/lib/math";

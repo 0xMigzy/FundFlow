@@ -28,6 +28,7 @@ const hedge: HedgeOpen = {
   wallet: WALLET,
   symbol: "SOL",
   margin: "usdc",
+  origin: "bought",
   spotMint: SOL_MINT,
   spotDecimals: 9,
   spotUnits: "161500645",
@@ -61,6 +62,8 @@ const efficientHedge: HedgeOpen = {
 
 type Calls = { jupiter: unknown[]; phoenix: unknown[]; efficient: unknown[]; simulated: number };
 
+const PRIORITY_FEE = 10_000;
+
 function deps(overrides: Partial<CloseDeps> = {}): { deps: CloseDeps; calls: Calls } {
   const calls: Calls = { jupiter: [], phoenix: [], efficient: [], simulated: 0 };
   return {
@@ -92,6 +95,8 @@ function deps(overrides: Partial<CloseDeps> = {}): { deps: CloseDeps; calls: Cal
         return closeSim;
       },
       now: () => 1_796_830_000_000,
+      latestBlockhash: async () => parseJupiterBuild(solUsdcJson).blockhash,
+      priorityFee: async () => PRIORITY_FEE,
       ...overrides,
     },
   };
@@ -118,6 +123,7 @@ describe("buildHedgeClose", () => {
     expect(result.quote).toEqual({
       symbol: "SOL",
       margin: "usdc",
+      origin: "bought",
       spot: { unitsIn: "161500645", decimals: 9, usdcOut: solUsdcJson.outAmount, minUsdcOut: solUsdcJson.otherAmountThreshold },
       short: { baseUnits: "0.16", markPriceUsd: MARK, priceLimitUsd: limit },
       withdrawUnits: withdraw.toString(),
@@ -213,6 +219,7 @@ describe("buildHedgeClose, efficient hedge", () => {
     expect(result.quote).toEqual({
       symbol: "SOL",
       margin: "JitoSOL",
+      origin: "bought",
       spot: { unitsIn: LST_UNITS.toString(), decimals: 9, usdcOut: effCloseJson.jupiter.outAmount, minUsdcOut: effCloseJson.jupiter.otherAmountThreshold },
       short: { baseUnits: "0.17", markPriceUsd: EFF_MARK, priceLimitUsd: limit },
       withdrawUnits: withdraw.toString(),
@@ -252,5 +259,54 @@ describe("buildHedgeClose, efficient hedge", () => {
     const { deps: d } = efficient({ balances: async () => ({ lamports: 0, spotUnits: BigInt(0) }), missingAccounts: async (a) => a });
     const result = await buildHedgeClose(request, d);
     expect(result).toMatchObject({ ok: false, kind: "funds", message: expect.stringMatching(/^You need [\d.]+ more SOL\.$/) });
+  });
+});
+
+describe("buildHedgeClose, tokens the wallet held", () => {
+  it("returns held JitoSOL to the wallet unsold: buy back, withdraw the JitoSOL and the USDC, no swap", async () => {
+    const held = { ...efficientHedge, origin: "held" as const };
+    const { deps: d, calls } = deps({
+      openHedges: async () => [held],
+      position: async () => ({ size: 0.17, entryUsd: 59.98, fundingUsd: 0 }),
+      market: async () => ({ markPriceUsd: EFF_MARK, lotDecimals: 2, takerFeeRate: 0.00035 }),
+      simulate: async () => {
+        calls.simulated++;
+        return { err: null, logs: null, unitsConsumed: 216_954 };
+      },
+    });
+    const result = await buildHedgeClose(request, d);
+    if (!result.ok) throw new Error(result.message);
+    expect(calls.jupiter).toEqual([]);
+    expect(calls.efficient).toMatchObject([{ mint: JITOSOL, marginUnits: LST_UNITS }]);
+    expect(result.quote).toMatchObject({ margin: "JitoSOL", origin: "held", spot: { unitsIn: LST_UNITS.toString(), usdcOut: "0", minUsdcOut: "0" } });
+    // 5,000 + ⌈10,000 µlamports × (216,954 × 1.5) ÷ 10⁶⌉: the recent priority fee, without Jupiter's.
+    expect(result.quote.networkFeeLamports).toBe(5_000 + Math.ceil((PRIORITY_FEE * Math.ceil(216_954 * 1.5)) / 1e6));
+    // Buy back, the token account it withdraws to, the withdrawal, then the USDC withdrawal: no spot leg in between.
+    expect(result.legs.slice(3, 6)).toEqual(["short", "spot", "short"]);
+  });
+
+  it("keeps kept tokens in the wallet: buy back and withdraw the USDC only", async () => {
+    const kept = { ...hedge, origin: "held" as const };
+    const { deps: d, calls } = deps({ openHedges: async () => [kept] });
+    const result = await buildHedgeClose(request, d);
+    if (!result.ok) throw new Error(result.message);
+    expect(calls.jupiter).toEqual([]);
+    expect(calls.phoenix).toHaveLength(1);
+    expect(result.quote).toMatchObject({ margin: "usdc", origin: "held", spot: { unitsIn: "161500645", usdcOut: "0" } });
+    expect(result.legs.every((leg) => leg !== "spot")).toBe(true);
+  });
+
+  it("withdraws bought native SOL as lamports and sells it as wrapped SOL", async () => {
+    const nativeSol = { ...efficientHedge, margin: "SOL", spotMint: SOL_MINT, spotUnits: "167432483" };
+    const { deps: d, calls } = deps({
+      openHedges: async () => [nativeSol],
+      position: async () => ({ size: 0.17, entryUsd: 59.98, fundingUsd: 0 }),
+      market: async () => ({ markPriceUsd: EFF_MARK, lotDecimals: 2, takerFeeRate: 0.00035 }),
+      traderCollateral: async () => ({ units: 167_432_483n }),
+    });
+    // (These recorded JitoSOL instructions with a SOL route don't fit one transaction; the live native close is 999 bytes.)
+    await buildHedgeClose(request, d);
+    expect(calls.efficient).toMatchObject([{ mint: null, marginUnits: 167_432_483n }]);
+    expect(calls.jupiter[0]).toMatchObject({ inputMint: SOL_MINT, outputMint: USDC_MINT, amountUnits: 167_432_483n });
   });
 });

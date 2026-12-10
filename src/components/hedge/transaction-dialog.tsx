@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useReducer } from "react";
+import { useEffect, useReducer, useState } from "react";
 import { useConnection, useWallet } from "@solana/wallet-adapter-react";
 import { cn } from "cn";
 
@@ -64,6 +64,8 @@ export function TransactionDialog<Q>({
   preview,
   done,
   onRecorded,
+  header,
+  className,
 }: {
   title: string;
   description: string;
@@ -74,9 +76,19 @@ export function TransactionDialog<Q>({
   preview: (build: Built<Q>) => React.ReactNode;
   done: React.ReactNode;
   onRecorded?: () => void;
+  /** Shown above the flow at every step: choices that change `body` re-quote. */
+  header?: (step: HedgeFlowState<Q>["step"]) => React.ReactNode;
+  className?: string;
 }) {
   const [state, dispatch] = useReducer(hedgeFlow<Q>, { step: "quoting" });
   const busy = state.step === "signing" || state.step === "confirming";
+  // A new request (another margin, say) drops the quote on screen for a fresh one.
+  const bodyKey = JSON.stringify(body);
+  const [quotedFor, setQuotedFor] = useState(bodyKey);
+  if (quotedFor !== bodyKey) {
+    setQuotedFor(bodyKey);
+    dispatch({ type: "requote" });
+  }
   return (
     <Dialog
       open={open}
@@ -86,11 +98,12 @@ export function TransactionDialog<Q>({
         onOpenChange(next);
       }}
     >
-      <DialogContent showCloseButton={false} className="gap-4 p-5 sm:max-w-md">
+      <DialogContent showCloseButton={false} className={cn("max-h-[calc(100dvh-2rem)] gap-4 overflow-y-auto p-5 sm:max-w-md", className)}>
         <DialogHeader>
           <DialogTitle>{title}</DialogTitle>
           <DialogDescription>{description}</DialogDescription>
         </DialogHeader>
+        {open && header?.(state.step)}
         {open && (
           <Steps endpoint={endpoint} body={body} state={state} dispatch={dispatch} preview={preview} done={done} onRecorded={onRecorded} />
         )}
@@ -247,7 +260,7 @@ function Steps<Q>({
           <Footer>
             {state.kind === "notActivated" ? (
               <ExternalButton href={PHOENIX_ACTIVATE_URL}>Activate on Phoenix</ExternalButton>
-            ) : (
+            ) : state.kind === "unavailable" ? null : (
               <Button className="h-11" onClick={() => dispatch({ type: "requote" })}>
                 Try again
               </Button>

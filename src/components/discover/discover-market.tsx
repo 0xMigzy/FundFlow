@@ -90,7 +90,7 @@ export async function DiscoverMarket() {
         spotPerpGrade={data.spotPerpGrade}
         spotRowsEmpty={data.spotRowsEmpty}
         perpPerp={data.perpPerp}
-        tradfi={data.tradfi}
+        bestStaked={data.bestStaked}
       />
       <div className="grid grid-cols-[repeat(auto-fit,minmax(min(320px,100%),1fr))] gap-4">
         <section aria-labelledby="categories-title" className="flex">

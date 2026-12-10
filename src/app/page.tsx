@@ -6,6 +6,7 @@ import {
   VenueChips,
   VenueChipsSkeleton,
 } from "@/components/discover/discover-market";
+import { HedgeHoldings } from "@/components/discover/hedge-holdings";
 import { PageHeading } from "@/components/page-heading";
 
 export default function DiscoverPage() {
@@ -20,6 +21,7 @@ export default function DiscoverPage() {
           <VenueChips />
         </Suspense>
       </div>
+      <HedgeHoldings />
       <Suspense fallback={<DiscoverMarketSkeleton />}>
         <DiscoverMarket />
       </Suspense>

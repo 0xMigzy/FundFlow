@@ -13,7 +13,7 @@ export type ScannerCopy = {
 export const SPOT_COPY: ScannerCopy = {
   title: "Spot + perp",
   text: "Buy on Jupiter, short on Phoenix, collect funding every hour.",
-  note: `Ranked by net APR after fees, assuming a ${formatInteger(HOLD_DAYS)}-day hold.`,
+  note: `Returns are after fees, assuming a ${formatInteger(HOLD_DAYS)}-day hold.`,
 };
 
 export const PAIR_COPY: ScannerCopy = {
