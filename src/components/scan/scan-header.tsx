@@ -1,16 +1,6 @@
-import { DataSources } from "@/components/data-sources";
+import { PageHeader } from "@/components/page-header";
 
-/** Scan's heading, its one-line description and the data sources. */
-export function ScanHeader() {
-  return (
-    <header className="flex flex-col gap-1">
-      <h1 id="scan-title" className="text-2xl font-semibold tracking-tight">
-        Scan
-      </h1>
-      <p className="text-pretty text-muted-foreground">
-        Funding spreads between perp venues: long the venue that pays less, short the one that pays more.
-      </p>
-      <DataSources />
-    </header>
-  );
+/** Scan's page header: title, one-line description and, once data is in, the live status. */
+export function ScanHeader({ status }: { status?: React.ReactNode }) {
+  return <PageHeader title="Scan" subtitle="Perp-to-perp funding spreads across venues: long where funding is low, short where it's high." status={status} />;
 }

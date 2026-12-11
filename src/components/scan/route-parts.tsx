@@ -4,11 +4,9 @@ import { ArrowDown, ArrowUp, ArrowUpDown, ChevronDown } from "lucide-react";
 import { cn } from "cn";
 
 import { CRITICAL_WARNINGS, WARNING_LABEL } from "@/components/scan/figures";
-import { RemoteLogo } from "@/components/remote-logo";
-import { StarButton } from "@/components/scanner/parts";
 import { VenueIcon } from "@/components/venue-icon";
 import { formatPercent } from "@/lib/math";
-import { per8hRate, type RouteWarning, type ScanLeg, type ScanMarket, type ScanVenue } from "@/lib/scan-routes";
+import { per8hRate, type RouteWarning, type ScanLeg, type ScanVenue } from "@/lib/scan-routes";
 
 /** Venue lookup by id; the leg's own id when the venue list lacks it. */
 export type VenueLookup = ReadonlyMap<string, ScanVenue>;
@@ -32,21 +30,6 @@ export function Warnings({ warnings, className }: { warnings: readonly RouteWarn
   );
 }
 
-/** Star, logo and symbol on one line (the name for screen readers and on hover), then any warnings. */
-export function MarketCell({ market, starred, onStar, children }: { market: ScanMarket; starred: boolean; onStar: () => void; children?: React.ReactNode }) {
-  return (
-    <div className="flex min-w-0 items-center gap-2">
-      <StarButton starred={starred} symbol={market.asset.symbol} onToggle={onStar} />
-      <RemoteLogo src={market.asset.image} size={20} />
-      <span className="font-semibold whitespace-nowrap" title={market.asset.name}>
-        {market.asset.symbol}
-        <span className="sr-only"> ({market.asset.name})</span>
-      </span>
-      {children}
-    </div>
-  );
-}
-
 /** A signed percentage, green above zero and red below; the sign carries it without colour. */
 export function SignedRate({ value, decimals = 1, neutral = false, className }: { value: number; decimals?: number; neutral?: boolean; className?: string }) {
   return (
@@ -59,14 +42,16 @@ export function SignedRate({ value, decimals = 1, neutral = false, className }: 
 /** Funding rates per 8 hours are small: four decimals (0.0100%). */
 export const RATE_DECIMALS = 4;
 
-/** A leg's venue (logo and name) and its rate normalised to 8 hours, on one line. */
+/** A leg's venue (logo and name) over its rate normalised to 8 hours. */
 export function LegVenue({ leg, venues }: { leg: ScanLeg; venues: VenueLookup }) {
   const venue = venueOf(venues, leg.venueId);
   return (
     <span className="flex min-w-0 items-center gap-2 whitespace-nowrap">
       <VenueIcon name={venue.name} logo={venue.logo} />
-      <span className="truncate">{venue.name}</span>
-      <SignedRate value={per8hRate(leg.hourlyRate)} decimals={RATE_DECIMALS} neutral className="text-muted-foreground" />
+      <span className="flex min-w-0 flex-col">
+        <span className="truncate font-medium">{venue.name}</span>
+        <SignedRate value={per8hRate(leg.hourlyRate)} decimals={RATE_DECIMALS} neutral className="text-xs text-muted-foreground" />
+      </span>
     </span>
   );
 }

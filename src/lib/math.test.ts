@@ -724,3 +724,28 @@ describe("per $1,000 deposited", () => {
     expect(feesPerThousandDepositedUsd(22, 4 / 3)).toBeCloseTo(1.65, 9);
   });
 });
+
+import { totalNetPnlUsd } from "@/lib/math";
+
+describe("totalNetPnlUsd", () => {
+  it("sums open positions' P&L, null when any is unknown", () => {
+    expect(totalNetPnlUsd([])).toBe(0);
+    expect(totalNetPnlUsd([1.5, -0.5])).toBeCloseTo(1, 12);
+    expect(totalNetPnlUsd([2, null])).toBeNull();
+  });
+});
+
+import { walletUsdcNeededUsd } from "@/lib/math";
+
+describe("walletUsdcNeededUsd", () => {
+  it("is the spot buy plus the margin idle Phoenix USDC doesn't cover", () => {
+    expect(walletUsdcNeededUsd(1000, 500, 200)).toBeCloseTo(1300, 9);
+    // Idle USDC covers the margin: only the spot buy.
+    expect(walletUsdcNeededUsd(1000, 500, 800)).toBe(1000);
+  });
+
+  it("counts unknown idle USDC as none", () => {
+    expect(walletUsdcNeededUsd(1000, 1000, null)).toBe(2000);
+    expect(walletUsdcNeededUsd(1000, 1000, 0)).toBe(2000);
+  });
+});

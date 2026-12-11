@@ -1,13 +1,13 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
 
 import { Estimates } from "@/components/hedge/hedge-estimates";
 import { limitReason, plan, reviewReasons } from "@/components/hedge/hedge-plan";
 import { Confirmations, OpenShortPreview, OpenSpotPreview, SellPreview } from "@/components/hedge/hedge-preview";
 import { TokenTitle, TwoStepDialog } from "@/components/hedge/two-step-dialog";
 import { Button } from "@/components/ui/button";
-import { formatInteger, formatLeverage, MAX_HEDGE_LEVERAGE } from "@/lib/math";
+import { formatLeverage, MAX_HEDGE_LEVERAGE } from "@/lib/math";
 import type { FlowState, HedgeStep } from "@/lib/hedge-flow";
 import type { SpotRow } from "@/lib/scanner-model";
 import { LEVERAGE_OPTIONS } from "@/lib/venues";
@@ -19,8 +19,6 @@ export function parseAmountUsd(text: string): number | null {
 }
 
 const MAX_AMOUNT_USD = 10_000_000;
-/** A new size re-quotes once typing pauses this long. */
-const REQUOTE_AFTER_MS = 600;
 
 export const OPEN_DESCRIPTION = "Two quick signatures: buy on Jupiter, then short on Phoenix. FundFlow checks both with CoinGecko data before you sign.";
 
@@ -39,23 +37,27 @@ export function openDone(state: FlowState, symbol: string): string {
     : `Done: you hold ${symbol} and its short on Phoenix. It's in your Portfolio.`;
 }
 
-/** Earn: size and leverage with estimates → buy on Jupiter (signature 1) → short on Phoenix (signature 2). */
+/**
+ * Earn: the Earn ticket's amount and leverage → buy on Jupiter (signature 1) → short on Phoenix (signature 2).
+ * The ticket holds the choices; a refusal over leverage offers a lower one through `onLeverage`.
+ */
 export function HedgeDialog({
   row,
-  amountUsd: initialAmountUsd,
+  amountUsd,
   holdDays,
-  leverage: initialLeverage,
+  leverage,
+  onLeverage,
   review = false,
   stale = false,
   open,
   onOpenChange,
 }: {
   row: SpotRow;
-  /** The starting size. */
   amountUsd: number;
   /** The example hold (earn-view EXAMPLE_HOLD_DAYS): what returns are worked out over, not a choice or a commitment. */
   holdDays: number;
   leverage: number;
+  onLeverage: (leverage: number) => void;
   /** The row needs a closer look (thin book, Phoenix only): signing asks for a confirmation. */
   review?: boolean;
   /** Execution-critical data on the page is out of date: signing waits for a refresh. */
@@ -63,37 +65,27 @@ export function HedgeDialog({
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }) {
-  const [sizeText, setSizeText] = useState(formatInteger(initialAmountUsd));
-  const typed = parseAmountUsd(sizeText);
-  // The size the quote is for: the typed one once typing pauses.
-  const [quotedUsd, setQuotedUsd] = useState(initialAmountUsd);
-  useEffect(() => {
-    if (typed === null || typed === quotedUsd) return;
-    const timer = setTimeout(() => setQuotedUsd(typed), REQUOTE_AFTER_MS);
-    return () => clearTimeout(timer);
-  }, [typed, quotedUsd]);
-  const [leverage, setLeverage] = useState(initialLeverage);
   const [liquidationAck, setLiquidationAck] = useState(false);
+  const [ackedAt, setAckedAt] = useState(leverage);
+  // A new leverage asks for the 3× confirmation again.
+  if (ackedAt !== leverage) {
+    setAckedAt(leverage);
+    setLiquidationAck(false);
+  }
   const [reviewAck, setReviewAck] = useState(false);
 
   const symbol = row.asset.symbol;
-  const p = plan(row, { amountUsd: typed ?? quotedUsd, holdDays, leverage });
-  const quotedPlan = plan(row, { amountUsd: quotedUsd, holdDays, leverage });
+  const p = plan(row, { amountUsd, holdDays, leverage });
   const review_ = review ? reviewReasons(row, p.checks) : [];
-  const chooseLeverage = (next: number) => {
-    setLeverage(next);
-    setLiquidationAck(false);
-  };
   // The highest leverage under the market's limit, to offer after a refusal.
   const lower = [...LEVERAGE_OPTIONS].reverse().find((l) => l < leverage && l <= p.marketMax) ?? 1;
 
-  const unavailable =
-    typed === null ? "Enter a size up to $10,000,000." : leverage > quotedPlan.marketMax ? `${limitReason(quotedPlan.marketMax)} at this size.` : null;
+  const unavailable = leverage > p.marketMax ? `${limitReason(p.marketMax)} at this size.` : null;
 
   return (
     <TwoStepDialog
       flow="open"
-      params={{ symbol: row.symbol, amountUsd: quotedUsd, leverage }}
+      params={{ symbol: row.symbol, amountUsd, leverage }}
       displaySymbol={symbol}
       title={<TokenTitle action="Earn" symbol={symbol} image={row.asset.image} />}
       description={OPEN_DESCRIPTION}
@@ -104,7 +96,7 @@ export function HedgeDialog({
       signLabel={(step) => OPEN_SIGN_LABEL[step]}
       blockedActions={(kind) =>
         (kind === "leverage" || kind === "leverageChanged") && leverage > 1 ? (
-          <Button variant="outline" className="h-11" onClick={() => chooseLeverage(lower)}>
+          <Button variant="outline" className="h-11" onClick={() => onLeverage(lower)}>
             Use {formatLeverage(lower)}
           </Button>
         ) : kind === "fundingChanged" || kind === "exitLiquidity" ? (
@@ -115,16 +107,7 @@ export function HedgeDialog({
       }
       header={(state) =>
         state.step === "openSpot" && state.phase !== "done" ? (
-          <Estimates
-            row={row}
-            p={p}
-            quote={"build" in state && state.build?.step === "openSpot" ? state.build.quote : null}
-            sizeText={sizeText}
-            sizeValid={typed !== null}
-            onSize={setSizeText}
-            onLeverage={chooseLeverage}
-            locked={!(state.phase === "quoting" || state.phase === "preview" || state.phase === "blocked" || state.phase === "failed")}
-          />
+          <Estimates row={row} p={p} quote={"build" in state && state.build?.step === "openSpot" ? state.build.quote : null} />
         ) : null
       }
       preview={(build) =>

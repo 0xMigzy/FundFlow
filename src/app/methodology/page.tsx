@@ -113,7 +113,7 @@ function workedExamples() {
     {
       term: "Net APR",
       formula: `(${hold} days of earnings − fees) ÷ amount × 365 ÷ ${hold}`,
-      plain: `What you keep over a ${hold}-day hold, as a yearly figure.`,
+      plain: `What you keep over a ${hold}-day hold, as a yearly figure. On Earn the hourly rate is the average of Phoenix's hourly payments over the last 7 days (or the hours stored so far, labelled with their span); the live rate shows as the next-hour estimate and isn't used in the yield. Earn's Hold toggle spreads the fees over 7, 30 or 90 days instead.`,
       example: `(${formatUsd(week)} − ${formatUsd(fees)}) ÷ ${formatUsd(amount)} × 365 ÷ ${hold} ≈ ${formatPercent(
         netApr({ amountUsd: amount, hourlyRate, feesUsd: fees, holdDays: EXAMPLE_HOLD_DAYS })
       )}`,
@@ -283,7 +283,7 @@ const CHECKS = [
 const COINGECKO_CHECKS = [
   {
     name: "Will it last",
-    text: `Phoenix's funding against the market median for the same coin: the ranked non-Solana venues' rates, each turned into an hourly rate with its own market's interval, one market per venue, at least ${formatInteger(BENCHMARK_MIN_VENUES)} venues. A rate of exactly 0 counts as no reading and is left out, because CoinGecko reports 0 for venues that don't publish funding. Within ±${formatPercent(LASTING_BAND, { decimals: 0 })} of the median reads "Market-wide · likely to last"; above ${formatInteger(PHOENIX_ONLY_RATIO)}× reads "Phoenix only · may fade fast" and fails the check.`,
+    text: `Phoenix's funding against the market median for the same coin: the ranked non-Solana venues' rates, each turned into an hourly rate with its own market's interval, one market per venue, at least ${formatInteger(BENCHMARK_MIN_VENUES)} venues. A rate of exactly 0 counts as no reading and is left out, because CoinGecko reports 0 for venues that don't publish funding. Within ±${formatPercent(LASTING_BAND, { decimals: 0 })} of the median reads "Market-wide · likely to last"; above ${formatInteger(PHOENIX_ONLY_RATIO)}× reads "Phoenix only · may fade fast" and fails the check. Earn's scanner shortens this to "Market-wide" (within the band or below the median), "Above most venues" (above the band) or "Unproven" (no median, or under 7 days of history).`,
   },
   {
     name: "Exit liquidity",
@@ -373,10 +373,6 @@ export default function MethodologyPage() {
           What each page shows
         </h2>
         <ul className="mt-2 flex list-disc flex-col gap-2 pl-5 text-sm text-muted-foreground">
-          <li>
-            <b className="font-semibold text-foreground">Home.</b> The best hedge right now in one sentence, and every
-            market Earn lists.
-          </li>
           <li>
             <b className="font-semibold text-foreground">Earn.</b> Every Phoenix market whose funding pays shorts and
             whose spot token Jupiter can trade, in one table: return on capital, dollars a day per $1,000, payback, the
@@ -641,7 +637,7 @@ export default function MethodologyPage() {
         </h2>
         <ul className="mt-2 flex list-disc flex-col gap-2 pl-5 text-sm text-muted-foreground">
           <li>
-            <b className="font-semibold text-foreground">Find and compare hedges.</b> Home, Earn and Scan update
+            <b className="font-semibold text-foreground">Find and compare hedges.</b> Earn and Scan update
             from live market data every few minutes.
           </li>
           {ONE_CLICK && (

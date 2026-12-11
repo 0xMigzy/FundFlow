@@ -2,13 +2,17 @@ import { describe, expect, it } from "vitest";
 
 import {
   breakEvenLabel,
+  earnReturn,
   EXAMPLE_HOLD_DAYS,
   freshnessBySource,
   freshnessOf,
+  fundingBasisLabel,
   holdExample,
+  lastingLabel,
   riskLabel,
   riskRank,
   rowEstimates,
+  scannerRows,
   sortRows,
   SOURCE_EXPECTED_MS,
   stableOrder,
@@ -20,10 +24,14 @@ import { rowReturn } from "./math";
 import type { SpotRow } from "./scanner-model";
 
 // Rows carry only what these helpers read; values chosen for hand-checkable sums.
-type RowFields = Pick<SpotRow, "key" | "hourlyRate" | "apr" | "feesBps" | "capitalPerDollar" | "breakEvenDays" | "grade"> & { symbol: string };
+// The funding basis (avgHourlyRate) is the live rate unless a test sets it.
+type RowFields = Pick<SpotRow, "key" | "hourlyRate" | "avgHourlyRate" | "apr" | "feesBps" | "capitalPerDollar" | "breakEvenDays" | "grade"> & {
+  symbol: string;
+};
 
 function row(fields: Partial<RowFields> & { key: string }): SpotRow {
   const hourlyRate = fields.hourlyRate ?? 0.00006;
+  const avgHourlyRate = fields.avgHourlyRate ?? hourlyRate;
   return {
     feesBps: 0,
     stakingYield: null,
@@ -32,6 +40,7 @@ function row(fields: Partial<RowFields> & { key: string }): SpotRow {
     grade: "A",
     ...fields,
     hourlyRate,
+    avgHourlyRate,
     apr: hourlyRate * 8760,
     asset: { key: `coin:${fields.symbol ?? "sol"}`, kind: "coin", symbol: fields.symbol ?? "SOL", name: "", image: "" },
   } as unknown as SpotRow;
@@ -92,20 +101,82 @@ describe("riskLabel", () => {
 
 describe("breakEvenLabel", () => {
   it("shows the days with one decimal", () => {
-    expect(breakEvenLabel({ breakEvenDays: 2.986, hourlyRate: 0.0001 })).toBe("3.0 days");
-    expect(breakEvenLabel({ breakEvenDays: 0.4, hourlyRate: 0.0001 })).toBe("0.4 days");
+    expect(breakEvenLabel({ breakEvenDays: 2.986, avgHourlyRate: 0.0001 })).toBe("3.0 days");
+    expect(breakEvenLabel({ breakEvenDays: 0.4, avgHourlyRate: 0.0001 })).toBe("0.4 days");
   });
 
-  it("says funding doesn't pay back the fees when it earns nothing", () => {
-    expect(breakEvenLabel({ breakEvenDays: null, hourlyRate: -0.00001 })).toBe("Not at today's rate");
-    expect(breakEvenLabel({ breakEvenDays: null, hourlyRate: 0 })).toBe("Not at today's rate");
+  it("says funding doesn't pay back the fees when the funding basis earns nothing", () => {
+    expect(breakEvenLabel({ breakEvenDays: null, avgHourlyRate: -0.00001 })).toBe("Not at this funding");
+    expect(breakEvenLabel({ breakEvenDays: null, avgHourlyRate: 0 })).toBe("Not at this funding");
     // Funding that earns, without a payback figure.
-    expect(breakEvenLabel({ breakEvenDays: null, hourlyRate: 0.000001 })).toBe("—");
+    expect(breakEvenLabel({ breakEvenDays: null, avgHourlyRate: 0.000001 })).toBe("—");
   });
 
   it("shows a dash without a figure", () => {
-    expect(breakEvenLabel({ breakEvenDays: Number.NaN, hourlyRate: 0.0001 })).toBe("—");
-    expect(breakEvenLabel({ breakEvenDays: Infinity, hourlyRate: 0.0001 })).toBe("—");
+    expect(breakEvenLabel({ breakEvenDays: Number.NaN, avgHourlyRate: 0.0001 })).toBe("—");
+    expect(breakEvenLabel({ breakEvenDays: Infinity, avgHourlyRate: 0.0001 })).toBe("—");
+  });
+});
+
+describe("earnReturn", () => {
+  it("is rowReturn on the 7-day average, not the live rate", () => {
+    // Live 0.01%/h, 7-day average 0.006%/h: only the average counts.
+    const r = row({ key: "phoenix|JUP", hourlyRate: 0.0001, avgHourlyRate: 0.00006, feesBps: 25.5 });
+    const basis = { hourlyRate: 0.00006, feesBps: 25.5, stakingYield: null, capitalPerDollar: 2 };
+    for (const hold of [7, 30, 90]) {
+      expect(earnReturn(r, hold)).toEqual(rowReturn(basis, hold));
+      expect(earnReturn(r, hold, 3)).toEqual(rowReturn(basis, hold, 3));
+    }
+  });
+
+  it("spreads the round trip over the hold: Net APR rises with longer holds", () => {
+    // 0.006%/h is 52.56% a year; 25.5 bps over 7 days is 13.30% a year, over 30 days 3.10%, over 90 days 1.03%.
+    const r = row({ key: "phoenix|JUP", hourlyRate: 0.00006, feesBps: 25.5 });
+    expect(earnReturn(r, 7).netApr).toBeCloseTo(0.5256 - (0.00255 * 365) / 7, 12);
+    expect(earnReturn(r, 30).netApr).toBeCloseTo(0.5256 - (0.00255 * 365) / 30, 12);
+    expect(earnReturn(r, 90).netApr).toBeCloseTo(0.5256 - (0.00255 * 365) / 90, 12);
+  });
+});
+
+describe("fundingBasisLabel", () => {
+  it("names the history behind the funding basis", () => {
+    expect(fundingBasisLabel({ avgDays: 7 })).toBe("7d");
+    expect(fundingBasisLabel({ avgDays: 160 / 24 })).toBe("7d");
+    expect(fundingBasisLabel({ avgDays: 4 })).toBe("4d");
+    expect(fundingBasisLabel({ avgDays: 18 / 24 })).toBe("18h");
+    expect(fundingBasisLabel({ avgDays: 1 / 24 })).toBe("1h");
+  });
+
+  it("says now when the yield fell back to the current rate", () => {
+    expect(fundingBasisLabel({ avgDays: null })).toBe("now");
+  });
+});
+
+describe("lastingLabel", () => {
+  it("puts each verdict in words", () => {
+    expect(lastingLabel("marketWide")).toBe("Market-wide");
+    expect(lastingLabel("aboveMost")).toBe("Above most venues");
+    expect(lastingLabel("unproven")).toBe("Unproven");
+  });
+});
+
+describe("scannerRows", () => {
+  // e: 0.004%/h less 40 bps of fees nets 27 bps over 7 days; f: 0.003%/h without fees; g nets below zero at 7 days, above at 90.
+  const e = row({ key: "k-e", hourlyRate: 0.00004, feesBps: 40, grade: "A" });
+  const f = row({ key: "k-f", hourlyRate: 0.00003, grade: "A" });
+  const g = row({ key: "k-g", hourlyRate: 0.00001, feesBps: 50, grade: "A" });
+  const c = row({ key: "k-c", hourlyRate: 0.001, grade: "C" });
+  // Live rate high, 7-day average negative: not listed.
+  const turned = row({ key: "k-t", hourlyRate: 0.001, avgHourlyRate: -0.00001, grade: "A" });
+
+  it("lists the rows that net above zero over 7 days, whatever the hold", () => {
+    for (const hold of [7, 30, 90]) expect(scannerRows([g, turned, e, f, c], hold).map((r) => r.key).sort()).toEqual(["k-c", "k-e", "k-f"]);
+  });
+
+  it("sorts by risk grade, then Net APR at the hold", () => {
+    expect(scannerRows([c, e, f], 7).map((r) => r.key)).toEqual(["k-f", "k-e", "k-c"]);
+    // Over 30 days e's fees weigh less: 35.04% − 4.87% beats 26.28%.
+    expect(scannerRows([c, e, f], 30).map((r) => r.key)).toEqual(["k-e", "k-f", "k-c"]);
   });
 });
 
@@ -182,14 +253,14 @@ describe("rowEstimates", () => {
     expect(e.netUsd).toBeCloseTo(7.53 * k, 9);
     expect(e.returnOnCapital).toBeCloseTo((7.53 / 2000) * (365 / 7), 9);
     // The same yearly return as the row ranks by.
-    expect(e.returnOnCapital).toBeCloseTo(rowReturn(standard, EXAMPLE_HOLD_DAYS).returnOnCapital!, 12);
+    expect(e.returnOnCapital).toBeCloseTo(earnReturn(standard, EXAMPLE_HOLD_DAYS).returnOnCapital!, 12);
   });
 
   it("ties up less capital with leverage: USDC margin of size ÷ leverage", () => {
     // Per $1,000: 1× $2,000 · 2× $1,500 · 3× $1,333.
     expect(rowEstimates(standard, 1000, EXAMPLE_HOLD_DAYS, 2).capitalUsd).toBeCloseTo(1500, 9);
     expect(rowEstimates(standard, 1000, EXAMPLE_HOLD_DAYS, 3).capitalUsd).toBeCloseTo(4000 / 3, 9);
-    expect(rowEstimates(standard, 1000, EXAMPLE_HOLD_DAYS, 2).returnOnCapital).toBeCloseTo(rowReturn(standard, EXAMPLE_HOLD_DAYS, 2).returnOnCapital!, 12);
+    expect(rowEstimates(standard, 1000, EXAMPLE_HOLD_DAYS, 2).returnOnCapital).toBeCloseTo(earnReturn(standard, EXAMPLE_HOLD_DAYS, 2).returnOnCapital!, 12);
   });
 
   it("shows a loss when fees outweigh the hold's funding", () => {
@@ -198,6 +269,11 @@ describe("rowEstimates", () => {
     // $1.68 of funding against $5 of fees.
     expect(e.netUsd).toBeCloseTo(1.68 - 5, 9);
     expect(e.returnOnCapital!).toBeLessThan(0);
+  });
+
+  it("earns the 7-day average, not the live rate", () => {
+    const swung = row({ key: "phoenix|JUP", hourlyRate: 0.0003, avgHourlyRate: 0.00006, feesBps: 25.5 });
+    expect(rowEstimates(swung, 1000, EXAMPLE_HOLD_DAYS).fundingUsd).toBeCloseTo(10.08, 9);
   });
 });
 

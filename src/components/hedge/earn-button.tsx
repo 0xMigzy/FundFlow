@@ -9,26 +9,24 @@ import { PHOENIX_ACTIVATE_URL } from "@/lib/phoenix";
 /** Earn builds its Phoenix steps with FundFlow's Phoenix lookup table (set up on /dev/lut). */
 export const ONE_CLICK_READY = Boolean(process.env.NEXT_PUBLIC_PHOENIX_LUT);
 
-const ACTION = cn(
-  // Same box as TradeLink: 38px on desktop, 44px on phones.
-  "inline-flex min-h-[38px] items-center justify-center gap-1 rounded-lg px-3 font-medium whitespace-nowrap max-sm:min-h-11"
-);
+/** The Earn ticket's full-width main button: 44px everywhere. */
+const ACTION = "inline-flex min-h-11 w-full items-center justify-center gap-1 rounded-lg px-4 font-medium whitespace-nowrap outline-none focus-visible:ring-3 focus-visible:ring-ring/50";
 
 /**
- * A row's action: Earn for a wallet Phoenix has activated; a link to Phoenix
- * for one it hasn't; Earn opens the wallet picker when none is connected.
+ * The ticket's action: Earn for a wallet Phoenix has activated; a link to Phoenix for one it hasn't;
+ * Connect wallet opens the wallet picker when none is connected.
  */
 export function EarnButton({
   symbol,
   activation,
   onEarn,
-  variant = "primary",
+  disabled = false,
 }: {
   symbol: string;
   activation: Activation;
   onEarn: () => void;
-  /** "primary" (purple) only for a page's single main button; table rows use "outline". */
-  variant?: "primary" | "outline";
+  /** The ticket's choices can't be signed yet (no valid amount). */
+  disabled?: boolean;
 }) {
   const { setVisible } = useWalletModal();
   if (activation === "inactive") {
@@ -37,7 +35,7 @@ export function EarnButton({
         href={PHOENIX_ACTIVATE_URL}
         target="_blank"
         rel="noopener noreferrer"
-        className={cn(ACTION, "border border-input text-[13px] hover:bg-muted")}
+        className={cn(ACTION, "border border-input hover:bg-muted")}
       >
         Activate on Phoenix first
         <span className="sr-only"> to earn on {symbol} (opens in a new tab)</span>
@@ -45,26 +43,22 @@ export function EarnButton({
       </a>
     );
   }
+  const connect = activation === "disconnected";
   return (
     <button
       type="button"
-      disabled={activation === "checking"}
+      disabled={activation === "checking" || (!connect && disabled)}
       aria-busy={activation === "checking"}
-      onClick={activation === "disconnected" ? () => setVisible(true) : onEarn}
-      className={cn(
-        ACTION,
-        variant === "primary" ? "bg-primary text-primary-foreground hover:bg-primary/90" : "border border-input hover:bg-muted",
-        "disabled:opacity-50"
-      )}
+      onClick={connect ? () => setVisible(true) : onEarn}
+      className={cn(ACTION, "bg-primary text-primary-foreground hover:bg-primary/90 disabled:opacity-50")}
     >
-      <span>
-        Earn
-        <span className="sr-only">
-          {" "}
-          with {symbol}
-          {activation === "disconnected" ? ", connect a wallet first" : ""}
+      {connect ? (
+        "Connect wallet"
+      ) : (
+        <span>
+          Earn<span className="sr-only"> with {symbol}</span>
         </span>
-      </span>
+      )}
     </button>
   );
 }

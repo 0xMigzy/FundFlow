@@ -24,7 +24,7 @@ import {
   phoenixLotDecimals,
   phoenixMarket,
 } from "@/lib/phoenix-sdk";
-import { buildPortfolio, type PortfolioView } from "@/lib/portfolio";
+import { buildPortfolio, type HedgeCard, type HistoryRow, type PortfolioView, type UnhedgedSpot } from "@/lib/portfolio";
 import { rpcCall } from "@/lib/solana-rpc";
 
 const HOUR = 3_600;
@@ -50,8 +50,18 @@ export async function spotMintFor(symbol: string): Promise<string | null> {
   return market ? (data.spotMints[market.asset.key] ?? null) : null;
 }
 
+/** A row with its market's coin logo from CoinGecko; null when CoinGecko has none for it. */
+export type WithLogo<T> = T & { logoUrl: string | null };
+
+/** /api/portfolio's body: the portfolio with each position, unhedged token and history row's logo. */
+export type PortfolioPayload = Omit<PortfolioView, "cards" | "unhedged" | "history"> & {
+  cards: WithLogo<HedgeCard>[];
+  unhedged: WithLogo<UnhedgedSpot>[];
+  history: WithLogo<HistoryRow>[];
+};
+
 /** Hedges paired with the wallet's Phoenix account, spot held without a short, idle margin, totals, history and the equity series. */
-export async function loadPortfolio(db: Client, wallet: Address, nowSeconds: number): Promise<PortfolioView> {
+export async function loadPortfolio(db: Client, wallet: Address, nowSeconds: number): Promise<PortfolioPayload> {
   await migrateHedges(db);
   const loaded = await loadHedges(db, wallet);
   const records = { ...loaded, closes: await withRealisedFunding(db, loaded.closes) };
@@ -74,10 +84,11 @@ export async function loadPortfolio(db: Client, wallet: Address, nowSeconds: num
       return limits ? [[symbol, limits.maintenanceFraction]] : [];
     })
   );
-  const hourlyRates = Object.fromEntries(
-    marketData.markets.filter((m) => m.venue.id === "phoenix").map((m) => [m.symbol.toUpperCase(), m.hourlyRate])
-  );
-  return buildPortfolio({
+  const phoenixMarkets = marketData.markets.filter((m) => m.venue.id === "phoenix");
+  const hourlyRates = Object.fromEntries(phoenixMarkets.map((m) => [m.symbol.toUpperCase(), m.hourlyRate]));
+  const logos = new Map(phoenixMarkets.map((m) => [m.symbol.toUpperCase(), m.asset.image]));
+  const withLogo = <T extends { symbol: string }>(row: T): WithLogo<T> => ({ ...row, logoUrl: logos.get(row.symbol.toUpperCase()) || null });
+  const view = buildPortfolio({
     ...records,
     traderState,
     lotDecimals,
@@ -89,6 +100,7 @@ export async function loadPortfolio(db: Client, wallet: Address, nowSeconds: num
     snapshots,
     now: nowSeconds,
   });
+  return { ...view, cards: view.cards.map(withLogo), unhedged: view.unhedged.map(withLogo), history: view.history.map(withLogo) };
 }
 
 /** Closes recorded before Phoenix indexed the closed position get its funding once it has. */

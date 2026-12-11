@@ -2,18 +2,19 @@ import { describe, expect, it } from "vitest";
 import type { AssetInfo, RwaInfo } from "./coingecko";
 import type { IntervalTicker } from "./funding-intervals";
 import { toMarkets } from "./overview-model";
-import { rowReturn } from "./math";
 import {
   buildSpotRows,
   filterRows,
   isSpotLegVerified,
+  lastingOf,
+  marketCategory,
   SPOT_PRICE_MAX_DEVIATION,
   topSpotRow,
   xstockCoinId,
   type RowFilters,
 } from "./scanner-model";
 import { SPOT_QUOTE_MAX_AGE_SECONDS, type SpotQuote } from "./spot-quotes";
-import { EXAMPLE_HOLD_DAYS } from "./earn-view";
+import { earnReturn, EXAMPLE_HOLD_DAYS } from "./earn-view";
 import { historyKey, venueById } from "./venues";
 
 // Test inputs shaped like CoinGecko responses; values chosen for hand-checkable sums.
@@ -100,7 +101,7 @@ describe("buildSpotRows", () => {
     // Return on capital: the same over the $2,000 the hedge ties up (spot + USDC margin).
     expect(row("JUP").returnOnCapital).toBeCloseTo(((10.08 - 2.55) / 2000) * (365 / 7), 9);
     expect(row("JUP")).toMatchObject({ stakingYield: null, capitalPerDollar: 2 });
-    const r = rowReturn(row("JUP"), EXAMPLE_HOLD_DAYS);
+    const r = earnReturn(row("JUP"), EXAMPLE_HOLD_DAYS);
     expect(row("JUP").returnOnCapital).toBeCloseTo(r.returnOnCapital!, 12);
   });
 
@@ -167,6 +168,77 @@ describe("buildSpotRows", () => {
 
   it("links Phoenix's market page", () => {
     expect(row("JUP").marketUrl).toBe("https://www.phoenix.trade/JUP");
+  });
+});
+
+describe("the 7-day funding basis", () => {
+  // JUP pays 0.006%/h now; over the last 7 days it averaged 0.003%/h.
+  const averaged = buildSpotRows({ ...input, averages: { [historyKey("phoenix", "JUP")]: { hourlyRate: 0.00003, days: 7 } } });
+  const jup = averaged.find((r) => r.symbol === "JUP")!;
+
+  it("works the yields out from the 7-day average and keeps the live rate for the checks", () => {
+    expect(jup).toMatchObject({ avgHourlyRate: 0.00003, avgDays: 7 });
+    expect(jup.hourlyRate).toBeCloseTo(0.00006, 15);
+    expect(jup.nextHourRate).toBe(jup.hourlyRate);
+    expect(jup.apr).toBeCloseTo(0.5256, 12);
+    // $0.72 a day on $1,000: $5.04 over 7 days less $2.55 of fees; 3.5 days to pay the fees back.
+    expect(jup.breakEvenDays).toBeCloseTo(2.55 / 0.72, 9);
+    expect(jup.netApr).toBeCloseTo(((5.04 - 2.55) / 1000) * (365 / 7), 9);
+    expect(jup.returnOnCapital).toBeCloseTo(((5.04 - 2.55) / 2000) * (365 / 7), 9);
+  });
+
+  it("averages what exists under 7 days and says how many", () => {
+    const young = buildSpotRows({ ...input, averages: { [historyKey("phoenix", "JUP")]: { hourlyRate: 0.00003, days: 4 } } });
+    expect(young.find((r) => r.symbol === "JUP")).toMatchObject({ avgHourlyRate: 0.00003, avgDays: 4 });
+  });
+
+  it("falls back to the current rate without history", () => {
+    expect(row("JUP")).toMatchObject({ avgDays: null, nextHourRate: row("JUP").hourlyRate, avgHourlyRate: row("JUP").hourlyRate });
+  });
+
+  it("lists by the live rate as before: a market whose average went negative stays listed", () => {
+    const turned = buildSpotRows({ ...input, averages: { [historyKey("phoenix", "JUP")]: { hourlyRate: -0.00001, days: 7 } } });
+    const r = turned.find((x) => x.symbol === "JUP")!;
+    expect(r.netApr).toBeLessThan(0);
+    expect(r.breakEvenDays).toBeNull();
+  });
+});
+
+describe("lastingOf", () => {
+  const median = { medianApr: 0.1, venues: 7 };
+
+  it("reads market-wide when Phoenix is in line with the median or below it", () => {
+    expect(lastingOf({ verdict: "marketWide", ...median }, steadyWeek)).toBe("marketWide");
+    expect(lastingOf({ verdict: "belowMarket", ...median }, steadyWeek)).toBe("marketWide");
+  });
+
+  it("reads above most venues when Phoenix pays well above the median, Phoenix-only included", () => {
+    expect(lastingOf({ verdict: "aboveMarket", ...median }, steadyWeek)).toBe("aboveMost");
+    expect(lastingOf({ verdict: "phoenixOnly", ...median }, steadyWeek)).toBe("aboveMost");
+  });
+
+  it("reads unproven without a median or with under 7 days of history", () => {
+    expect(lastingOf(null, steadyWeek)).toBe("unproven");
+    expect(lastingOf({ verdict: "marketWide", ...median }, null)).toBe("unproven");
+  });
+
+  it("is on every row, with the median's venues, exit liquidity and category", () => {
+    const checked = buildSpotRows({
+      ...input,
+      checkInputs: { "coin:jup": { median: { medianApr: 0.5, venues: 9 }, liquidityUsd: 3_100_000, markUsd: null, spotUsd: null, rwaUsd: null } },
+    });
+    expect(checked.find((r) => r.symbol === "JUP")).toMatchObject({ lasting: "marketWide", medianVenues: 9, spotLiquidityUsd: 3_100_000, category: "Crypto" });
+    expect(row("NVDA")).toMatchObject({ lasting: "unproven", medianVenues: null, spotLiquidityUsd: null, category: "Stock" });
+  });
+});
+
+describe("marketCategory", () => {
+  it("tags coins Crypto and tokenised assets by their CoinGecko type", () => {
+    expect(marketCategory({ kind: "coin", assetType: null })).toBe("Crypto");
+    expect(marketCategory({ kind: "rwa", assetType: "stock" })).toBe("Stock");
+    expect(marketCategory({ kind: "rwa", assetType: "etf" })).toBe("ETF");
+    expect(marketCategory({ kind: "rwa", assetType: "commodity" })).toBe("Commodity");
+    expect(marketCategory({ kind: "rwa", assetType: "bond" })).toBe("TradFi");
   });
 });
 

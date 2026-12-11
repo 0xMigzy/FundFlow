@@ -45,8 +45,8 @@ export function plan(row: SpotRow, input: { amountUsd: number; holdDays: number;
   const { amountUsd, holdDays, leverage } = input;
   const feesUsd = bpsOfUsd(amountUsd, row.feesBps);
   const capitalUsd = standardCapitalUsd(amountUsd, leverage);
-  const projected = hedgeReturn({ amountUsd, hourlyRate: row.hourlyRate, stakingYield: null, feesUsd, capitalUsd, holdDays });
-  const payback = breakEvenDays(feesUsd, dailyEarnedUsd(amountUsd, row.hourlyRate, null));
+  const projected = hedgeReturn({ amountUsd, hourlyRate: row.avgHourlyRate, stakingYield: null, feesUsd, capitalUsd, holdDays });
+  const payback = breakEvenDays(feesUsd, dailyEarnedUsd(amountUsd, row.avgHourlyRate, null));
   const limits = row.leverageLimits;
   const liquidationAt =
     limits && row.markPriceUsd !== null

@@ -51,9 +51,9 @@ All market data is fetched on the server (`src/lib/coingecko.ts`) and cached; th
 
 | Endpoint | What it powers | Screen |
 |---|---|---|
-| `/derivatives` | Funding rate of every perp on the non-Solana venues, and price, open interest, 24h volume and bid-ask spread of every perp; stored hourly by the cron for "Funding flipped" and the other venues' hourly rates on assets a Solana venue lists | Overview, Earn, Scan, Portfolio (next funding payment) |
-| `/derivatives/exchanges` | Venue logos | Overview, Earn, Data & methodology |
-| `/coins/markets` | Coin names and logos; the largest coins per category (Meme, DeFi, AI…) | Overview, Earn, Scan, footer (Solana logo) |
+| `/derivatives` | Funding rate of every perp on the non-Solana venues, and price, open interest, 24h volume and bid-ask spread of every perp; stored hourly by the cron for "Funding flipped" and the other venues' hourly rates on assets a Solana venue lists | Earn, Scan, Portfolio (next funding payment) |
+| `/derivatives/exchanges` | Venue logos | Earn, Data & methodology |
+| `/coins/markets` | Coin names and logos; the largest coins per category (Meme, DeFi, AI…) | Earn, Scan, footer (Solana logo) |
 | `/coins/list?include_platform=true` | Each coin's Solana mint, the token a hedge buys on Jupiter | Earn, Portfolio |
 | `/simple/price` | SOL and USDC prices to value the connected wallet; spot prices for the entry-basis check | Header wallet button, Earn, Earn dialog |
 | `/rwas/markets` | Names, logos and prices of tokenised stocks and ETFs, for the stock peg check | Earn, Scan |
@@ -72,24 +72,19 @@ Two mainnet transactions made with the earlier one-transaction version are liste
 
 ## Screenshots
 
-| Overview | Earn |
+| Earn | Earn dialog |
 |---|---|
-| ![Overview](docs/screenshots/overview.png) | ![Earn](docs/screenshots/earn.png) |
+| ![Earn](docs/screenshots/earn.png) | ![Earn dialog](docs/screenshots/earn-dialog.png) |
 
-| Earn dialog | Scan |
+| Scan | Portfolio |
 |---|---|
-| ![Earn dialog](docs/screenshots/earn-dialog.png) | ![Scan](docs/screenshots/scan.png) |
-
-| Portfolio |
-|---|
-| ![Portfolio](docs/screenshots/portfolio.png) |
+| ![Scan](docs/screenshots/scan.png) | ![Portfolio](docs/screenshots/portfolio.png) |
 
 ## What it does
 
 Perpetual futures pay funding every hour. When a perp trades above spot, shorts get paid. A hedge holds a short and an equal long, so price moves cancel out; what's left is the funding. Price-neutral isn't risk-free: funding can flip, and venues or tokens can fail.
 
-- **Overview** (`/`). The best hedge right now, worked through step by step with its own figures, and every market Earn lists.
-- **Earn** (`/earn`). Every Phoenix market whose funding pays shorts and whose spot token Jupiter can trade, in one table: Earns/yr (return on capital after fees over a 7-day example hold, negative when fees take longer to pay back), per $1,000 a day, payback, the CoinGecko checks and a risk grade. Earn buys the token on Jupiter, then shorts it on Phoenix with USDC margin at 1×, 2× or 3× (within Phoenix's limit for the market). Capital is the size plus the size ÷ leverage: $2,000 per $1,000 at 1×, $1,500 at 2×, $1,333 at 3×.
+- **Earn** (`/earn`, also where `/` opens). Every Phoenix market whose funding pays shorts and whose spot token Jupiter can trade, in one table: Earns/yr (return on capital after fees over a 7-day example hold, negative when fees take longer to pay back), per $1,000 a day, payback, the CoinGecko checks and a risk grade. Earn buys the token on Jupiter, then shorts it on Phoenix with USDC margin at 1×, 2× or 3× (within Phoenix's limit for the market). Capital is the size plus the size ÷ leverage: $2,000 per $1,000 at 1×, $1,500 at 2×, $1,333 at 3×.
 - **Scan** (`/scan`). Perp-to-perp funding routes across all 34 tracked venues: long the venue with the lower funding, short the one with the higher, on the same asset. Every route has at least one leg on a supported hedge venue (Phoenix, BULK, Pacifica or Backpack); routes between two other venues are never built. Each route shows both normalised rates, the spread per 8 hours, Gross APR per leg, a risk grade and why it is or isn't hedgeable. "Hedgeable only" keeps routes whose two legs are tradeable with fresh, ranked data and at least $100k open interest and 24h volume. Scan needs no Jupiter spot token. Trades open on the venues; there is no one-click execution.
 - **Portfolio** (`/portfolio`). Each open position led by its return on capital, with funding earned, fees, net PnL, net delta, leverage, liquidation price, distance to liquidation and margin health; anything held without a short, with the way to finish or undo it; idle Phoenix margin with a Withdraw button. Close takes two signatures, short first. The totals (return on capital and funding earned) cover open positions only; the hourly equity chart shows missing hours as gaps. History lists opens, closes, sales back to USDC and funding payments with Solscan links for each step.
 - **Data & methodology** (`/methodology`). Every source, formula and threshold, with worked examples.

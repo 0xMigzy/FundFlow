@@ -19,7 +19,8 @@ import {
 import { getDb } from "@/lib/db";
 import { toMarkets, type Market } from "@/lib/overview-model";
 import { loadFundingIntervals, NO_INTERVALS, withFundingIntervals, type IntervalTicker } from "@/lib/funding-intervals";
-import { latestHours, loadWeeks } from "@/lib/history";
+import { chartStartSeconds, dailyFunding, fetchVenueHistory, latestHours, loadWeekStats, type FundingAverage, type FundingHistory } from "@/lib/history";
+import { getJupiterTokens, jupiterBuyQuote } from "@/lib/jupiter";
 import type { EarnData, SourceFreshness } from "@/lib/earn-view";
 import type { CheckInputs } from "@/lib/hedge-checks";
 import { otherVenueMarkets } from "@/lib/other-venues";
@@ -135,12 +136,14 @@ export async function getMarketMedians(): Promise<Record<string, Benchmark>> {
 }
 
 /**
- * Stored 7-day histories and spot quotes, and the newest stored Phoenix funding
+ * Stored 7-day histories, each Phoenix market's mean hourly funding over them
+ * (Earn's yield basis), spot quotes, and the newest stored Phoenix funding
  * hour (unix seconds; null before any); empty when Turso isn't configured or
  * the cron hasn't run. The hourly cron writes them, so 5 minutes is plenty.
  */
 export async function getStored(): Promise<{
   weeks: Record<string, number[] | null>;
+  averages: Record<string, FundingAverage>;
   quotes: Record<string, SpotQuote>;
   dayAgoRates: Record<string, number>;
   latestHistoryHour: number | null;
@@ -148,11 +151,11 @@ export async function getStored(): Promise<{
   "use cache";
   cacheLife({ stale: 60, revalidate: 300, expire: 3600 });
   const db = getDb();
-  if (!db) return { weeks: {}, quotes: {}, dayAgoRates: {}, latestHistoryHour: null };
+  if (!db) return { weeks: {}, averages: {}, quotes: {}, dayAgoRates: {}, latestHistoryHour: null };
   const nowSeconds = Math.floor(Date.now() / 1000);
   const currentHour = Math.floor(nowSeconds / HOUR) * HOUR;
-  const [weeks, quotes, dayAgo, latest] = await Promise.all([
-    loadWeeks(db, currentHour).catch(missingTable({})),
+  const [{ weeks, averages }, quotes, dayAgo, latest] = await Promise.all([
+    loadWeekStats(db, currentHour).catch(missingTable({ weeks: {}, averages: {} })),
     loadSpotQuotes(db).catch(missingTable({})),
     loadDayAgo(db, nowSeconds),
     latestHours(db).catch(missingTable({} as Record<string, number>)),
@@ -161,6 +164,7 @@ export async function getStored(): Promise<{
   const phoenixHours = Object.entries(latest).flatMap(([key, hour]) => (key.startsWith(phoenixPrefix) ? [hour] : []));
   return {
     weeks,
+    averages: Object.fromEntries(Object.entries(averages).filter(([key]) => key.startsWith(phoenixPrefix))),
     quotes,
     dayAgoRates: Object.fromEntries(Object.entries(dayAgo).map(([key, d]) => [key, d.hourlyRate])),
     latestHistoryHour: phoenixHours.length ? Math.max(...phoenixHours) : null,
@@ -267,4 +271,65 @@ export async function getSpotRows(): Promise<SpotData> {
 export async function getEarnData(): Promise<EarnData> {
   const { fetchedAt, rows, freshness } = await getSpotRows();
   return { fetchedAt, rows, freshness };
+}
+
+/** The Phoenix market FundFlow lists under `symbol` (case-insensitive) and its spot token's mint (null without one); null for a market it doesn't list. */
+async function listedPhoenixMarket(symbol: string): Promise<{ market: Market; mint: string | null } | null> {
+  const { markets, spotMints } = await getMarketData();
+  const wanted = symbol.toUpperCase();
+  const market = markets.find((m) => m.venue.id === SPOT_PERP_VENUE_ID && m.symbol.toUpperCase() === wanted);
+  return market ? { market, mint: spotMints[market.asset.key] ?? null } : null;
+}
+
+/** A Phoenix market's last CHART_DAYS UTC days of funding, straight from Phoenix's funding history (it serves the whole range). Refreshed every 10 minutes. */
+async function phoenixDailyFunding(symbol: string, intervalHours: number): Promise<FundingHistory> {
+  "use cache";
+  cacheLife({ stale: 300, revalidate: 600, expire: 3600 });
+  const nowSeconds = Math.floor(Date.now() / 1000);
+  const points = await fetchVenueHistory(SPOT_PERP_VENUE_ID, symbol, chartStartSeconds(nowSeconds), intervalHours);
+  return dailyFunding(symbol, points, nowSeconds);
+}
+
+/** GET /api/funding-history's body for a Phoenix market; null when FundFlow doesn't list `symbol` on Phoenix. Throws when Phoenix or the market data fails. */
+export async function getFundingHistory(symbol: string): Promise<FundingHistory | null> {
+  const listed = await listedPhoenixMarket(symbol);
+  return listed && phoenixDailyFunding(listed.market.symbol, listed.market.intervalHours);
+}
+
+/** GET /api/quote's body: what a USDC amount buys of a market's spot token on Jupiter. */
+export type SpotBuyQuote = {
+  /** Fraction (0.001 = 0.1%); null when Jupiter gives none. */
+  priceImpactPct: number | null;
+  /** Raw token units. */
+  tokensOut: string;
+  decimals: number;
+  /** Unix ms. */
+  quotedAt: number;
+};
+
+/** The token's decimals from Jupiter's listing; they never change. */
+async function tokenDecimals(mint: string): Promise<number> {
+  "use cache";
+  cacheLife("days");
+  const token = (await getJupiterTokens([mint])).get(mint);
+  if (!token) throw new Error(`Jupiter doesn't list ${mint}`);
+  return token.decimals;
+}
+
+/** A keyless Jupiter quote, cached 20 seconds per mint and whole-dollar amount. */
+async function buyQuote(mint: string, amountUsd: number): Promise<SpotBuyQuote> {
+  "use cache";
+  cacheLife({ stale: 20, revalidate: 20, expire: 60 });
+  const [quote, decimals] = await Promise.all([jupiterBuyQuote(mint, amountUsd), tokenDecimals(mint)]);
+  return { ...quote, decimals, quotedAt: Date.now() };
+}
+
+/**
+ * What `amountUsd` (whole dollars) of USDC buys of a Phoenix market's spot
+ * token on Jupiter; null when FundFlow doesn't list `symbol` on Phoenix with a
+ * Solana spot token. Throws when Jupiter or the market data fails.
+ */
+export async function getSpotBuyQuote(symbol: string, amountUsd: number): Promise<SpotBuyQuote | null> {
+  const mint = (await listedPhoenixMarket(symbol))?.mint;
+  return mint ? buyQuote(mint, amountUsd) : null;
 }
