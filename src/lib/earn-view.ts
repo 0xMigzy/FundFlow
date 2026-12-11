@@ -1,5 +1,5 @@
-// Pure helpers behind Earn's view: hold assumptions per hedge type, the size
-// input, data freshness, risk labels, sorting and each row's dollar figures.
+// Pure helpers behind Earn's view: the example hold, the size input, data
+// freshness, risk labels, sorting and each row's dollar figures.
 // Every number comes from src/lib/math.ts.
 import type { Grade } from "@/lib/grades";
 import {
@@ -7,6 +7,8 @@ import {
   dailyEarnedUsd,
   efficientCapitalUsd,
   formatDecimalDays,
+  formatInteger,
+  formatUsdFine,
   hedgeReturn,
   holdNetUsd,
   rowReturn,
@@ -15,22 +17,16 @@ import {
 import type { SpotRow } from "@/lib/scanner-model";
 
 // ---------------------------------------------------------------------------
-// Hedge types and their hold assumptions (calculation assumptions, not commitments)
+// Hedge types and the example hold
 
 export type HedgeType = "standard" | "efficient";
 
-export const STANDARD_HOLD_DAYS = 7;
-export const EFFICIENT_HOLD_DAYS = 30;
-
-/** Days a hedge type's returns are projected over: Standard 7, Efficient 30. */
-export function holdDaysFor(type: HedgeType): number {
-  return type === "standard" ? STANDARD_HOLD_DAYS : EFFICIENT_HOLD_DAYS;
-}
-
-/** A row's hedge type: USDC margin is Standard; a margin token (staked or not) is Efficient. */
-export function hedgeTypeOf(row: Pick<SpotRow, "kind">): HedgeType {
-  return row.kind === "standard" ? "standard" : "efficient";
-}
+/**
+ * Days every return is worked out over, for both hedge types: an example
+ * ("hold 7 days and you'd earn X"), never a filter, a rule or a commitment.
+ * Staking yields are measured over their own window (efficient-option.ts STAKING_YIELD_DAYS).
+ */
+export const EXAMPLE_HOLD_DAYS = 7;
 
 // ---------------------------------------------------------------------------
 // Size per leg
@@ -222,4 +218,20 @@ export function rowEstimates(row: SpotRow, sizeUsd: number, holdDays: number, le
     netUsd: holdNetUsd({ fundingUsd: projected.fundingUsd, stakingUsd: projected.stakingUsd, feesUsd }),
     returnOnCapital: projected.returnOnCapital,
   };
+}
+
+/** The figures behind a hold example: rowEstimates' (or the dialog's) over `holdDays`, and the days the fees take to pay back. */
+export type HoldExample = Pick<RowEstimates, "fundingUsd" | "stakingUsd" | "feesUsd" | "netUsd"> & { holdDays: number; breakEvenDays: number | null };
+
+/**
+ * The example every row and the dialog show, never a promise:
+ * "Hold 7 days: earn $10.08 funding · fees $2.55 · net +$7.53 · fees paid back in 1.8 days".
+ * Staking shows after funding when there is any; net can be negative.
+ * Amounts under $1 keep their first significant digits, so a small hedge never reads "−$0.00".
+ */
+export function holdExample(x: HoldExample): string {
+  const earn = x.stakingUsd > 0 ? `${formatUsdFine(x.fundingUsd)} funding + ${formatUsdFine(x.stakingUsd)} staking` : `${formatUsdFine(x.fundingUsd)} funding`;
+  const payback =
+    x.breakEvenDays !== null && Number.isFinite(x.breakEvenDays) ? `fees paid back in ${formatDecimalDays(x.breakEvenDays)}` : "fees not paid back at today's rate";
+  return `Hold ${formatInteger(x.holdDays)} days: earn ${earn} · fees ${formatUsdFine(x.feesUsd)} · net ${formatUsdFine(x.netUsd, { signed: true })} · ${payback}`;
 }

@@ -15,9 +15,9 @@ import type { SpotRow } from "@/lib/scanner-model";
 
 export type OverviewData = {
   fetchedAt: number;
-  /** Earn's top three standard hedges (ranked at the Standard hold, OVERVIEW_HOLD_DAYS, and 1×), best first; the first is the hero's. */
+  /** Earn's top three standard hedges (ranked over the example hold, EXAMPLE_HOLD_DAYS, at 1×), best first; the first is the hero's. */
   top: SpotRow[];
-  /** How it works, filled in from the best hedge; null when no hedge pays after fees. */
+  /** How it works, filled in from the best hedge; null when Earn lists no hedge. */
   how: HowItWorksFigures | null;
   /** Venue logos via CoinGecko, by venue id. */
   logos: Record<string, string>;

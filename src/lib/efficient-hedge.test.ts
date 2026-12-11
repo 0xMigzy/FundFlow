@@ -5,7 +5,7 @@ import openJson from "./__fixtures__/hedge/efficient-open.json";
 import lutJson from "./__fixtures__/hedge/phoenix-lut-addresses.json";
 import partialFillSim from "./__fixtures__/hedge/simulation-hedge-partial-fill.json";
 import { buildEfficientHedge, type EfficientHedgeDeps } from "./efficient-hedge";
-import { QUOTE_TTL_MS, type HedgeEconomics } from "./hedge";
+import { QUOTE_TTL_MS } from "./hedge";
 import { computeUnitPriceOf, instructionFromJson, parseJupiterBuild } from "./hedge-tx";
 import {
   formatUnits,
@@ -80,9 +80,7 @@ function deps(overrides: Partial<EfficientHedgeDeps> = {}): { deps: EfficientHed
   };
 }
 
-// A JitoSOL row's economics: 17 bps of fees, 6% staking, $1.20 of capital per $1 (20% haircut), the 30-day Efficient hold.
-const JITO: HedgeEconomics = { feesBps: 17, stakingYield: 0.06, capitalPerDollar: 1.2, marginOption: { discountBps: 2000 }, holdDays: 30 };
-const request = { wallet: WALLET, symbol: "SOL", amountUsd: 10, margin: "JitoSOL", leverage: 1, economics: JITO };
+const request = { wallet: WALLET, symbol: "SOL", amountUsd: 10, margin: "JitoSOL", leverage: 1 };
 const lstOut = Number(openJson.jupiter.outAmount) / 1e9;
 
 describe("buildEfficientHedge", () => {
@@ -311,12 +309,7 @@ describe("buildEfficientHedge's re-checks before building", () => {
     expect(await buildEfficientHedge(request, deps({ fundingRate: async () => -0.00002 }).deps)).toMatchObject({ ok: false, kind: "fundingChanged" });
   });
 
-  it("judges the fees over the 30-day Efficient hold", async () => {
-    const noStaking = { ...request, economics: { ...JITO, stakingYield: null } };
-    expect(await buildEfficientHedge(noStaking, deps({ fundingRate: async () => 0.000002 }).deps)).toEqual({
-      ok: false,
-      kind: "fundingChanged",
-      message: "At SOL's funding now (+1.8% a year), this hedge no longer earns back its fees over the 30-day hold.",
-    });
+  it("builds when funding pays shorts but takes longer than the example hold to earn back the fees", async () => {
+    expect((await buildEfficientHedge(request, deps({ fundingRate: async () => 0.000002 }).deps)).ok).toBe(true);
   });
 });

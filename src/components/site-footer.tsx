@@ -6,7 +6,7 @@ import { connection } from "next/server";
 import { RemoteLogo } from "@/components/remote-logo";
 import { getCoinImageUrl } from "@/lib/coingecko";
 import { formatInteger } from "@/lib/math";
-import { EFFICIENT_HOLD_DAYS, STANDARD_HOLD_DAYS } from "@/lib/earn-view";
+import { EXAMPLE_HOLD_DAYS } from "@/lib/earn-view";
 
 export async function SolanaLogo() {
   await connection();
@@ -24,8 +24,8 @@ export function SiteFooter() {
   return (
     <footer className="flex flex-wrap justify-between gap-3 rounded-xl border bg-card px-4 py-3.5 text-[13px] text-muted-foreground shadow-sm">
       <p className="max-w-[680px] text-pretty">
-        Rates are annualised on notional. Returns assume a {formatInteger(STANDARD_HOLD_DAYS)}-day hold for Standard hedges and{" "}
-        {formatInteger(EFFICIENT_HOLD_DAYS)} days for Efficient ones, taker fees on both legs and the basis closing by exit.{" "}
+        Rates are annualised on notional. Returns are shown for an example {formatInteger(EXAMPLE_HOLD_DAYS)}-day hold (close any time), with taker
+        fees on both legs and the basis closing by exit.{" "}
         <Link
           href="/methodology"
           className="font-medium text-accent-foreground underline max-sm:flex max-sm:min-h-11 max-sm:w-fit max-sm:items-center"

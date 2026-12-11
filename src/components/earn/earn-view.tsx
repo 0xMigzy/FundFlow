@@ -17,8 +17,8 @@ import { EmptyResults, ScannerSkeleton } from "@/components/scanner/parts";
 import { useWatchlist } from "@/components/scanner/use-watchlist";
 import {
   DEFAULT_SIZE_USD,
+  EXAMPLE_HOLD_DAYS,
   freshnessBySource,
-  holdDaysFor,
   parseSizeUsd,
   sortRows,
   stableOrder,
@@ -56,7 +56,7 @@ export function EarnView({ initial, initialQuery, solanaLogo }: { initial: EarnD
 
   const size = parseSizeUsd(filters.sizeText);
   const amountUsd = size.ok ? size.value : DEFAULT_SIZE_USD;
-  const holdDays = holdDaysFor(type);
+  const holdDays = EXAMPLE_HOLD_DAYS;
   const data = earn.data;
 
   const filtered = useMemo(() => {
@@ -82,7 +82,9 @@ export function EarnView({ initial, initialQuery, solanaLogo }: { initial: EarnD
   }
 
   const fresh = data ? freshnessBySource(data.freshness, now) : null;
-  const stale = fresh !== null && (fresh.market === "stale" || fresh.quotes === "stale");
+  // Signing waits on Phoenix's funding and prices only. Stored Jupiter quotes just price the table's fee estimates: every
+  // build fetches a fresh Jupiter route and Phoenix price, and simulates again before the wallet opens (src/lib/hedge.ts).
+  const stale = fresh !== null && fresh.market === "stale";
 
   // After switching to Standard from the dialog, bring the row into view.
   useEffect(() => {
@@ -130,8 +132,8 @@ export function EarnView({ initial, initialQuery, solanaLogo }: { initial: EarnD
   const empty =
     allRows.length === 0
       ? type === "standard"
-        ? "Nothing pays after fees right now. When a Phoenix market's funding covers the cost of a hedge, it shows up here."
-        : "No Efficient hedge has a live quote right now. Try the Standard hedge."
+        ? "No Phoenix market with a Jupiter token pays shorts right now. When one does, it shows up here."
+        : "No Efficient hedge pays shorts with a live quote right now. Try the Standard hedge."
       : filters.watchOnly && watchlist.keys.length === 0
         ? "Nothing on your watchlist yet. Tap the star next to a coin to add it."
         : "No markets match these filters.";
@@ -215,7 +217,7 @@ export function EarnView({ initial, initialQuery, solanaLogo }: { initial: EarnD
           key={hedge.session}
           row={hedge.row}
           amountUsd={amountUsd}
-          holdDays={holdDaysFor(hedge.type)}
+          holdDays={EXAMPLE_HOLD_DAYS}
           leverage={hedge.leverage}
           margin={hedge.margin}
           review={hedge.review}

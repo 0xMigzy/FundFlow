@@ -18,7 +18,7 @@ const WORD: Record<Freshness, string> = { live: "Live", delayed: "Delayed", stal
 const ICON = { live: CircleCheck, delayed: Clock, stale: TriangleAlert } as const;
 const TONE: Record<Freshness, string> = { live: "text-positive", delayed: "text-warning", stale: "text-destructive" };
 
-/** "Hedge opportunities", the count, the hold assumption, per-source freshness and the refresh button. */
+/** "Hedge opportunities", the count, the example hold, per-source freshness and the refresh button. */
 export function OpportunitiesHeader({
   count,
   holdDays,
@@ -41,7 +41,7 @@ export function OpportunitiesHeader({
           Hedge opportunities
         </h2>
         <span role="status" className="text-sm text-muted-foreground tabular-nums">
-          {formatInteger(count)} {count === 1 ? "market" : "markets"} · {formatInteger(holdDays)}-day hold assumption
+          {formatInteger(count)} {count === 1 ? "market" : "markets"} · {formatInteger(holdDays)}-day hold example
         </span>
       </div>
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground md:ml-auto">

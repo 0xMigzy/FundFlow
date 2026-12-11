@@ -1,9 +1,8 @@
 import { z } from "zod";
 
-import { fundingRecheck, leverageRecheck, rowEconomics, type FundingChanged, type LeverageChanged } from "@/lib/hedge";
+import { fundingRecheck, leverageRecheck, type FundingChanged, type LeverageChanged } from "@/lib/hedge";
 import { simulateTransaction } from "@/lib/hedge-deps";
 import { explainSimulation, inspectTransaction, type SimulationVerdict } from "@/lib/hedge-tx";
-import { getSpotRows } from "@/lib/market-data";
 import { MAX_HEDGE_LEVERAGE } from "@/lib/math";
 import { fetchCollateralAssets } from "@/lib/phoenix-collateral";
 import { phoenixMarket } from "@/lib/phoenix-sdk";
@@ -19,7 +18,7 @@ import { DEFAULT_LEVERAGE } from "@/lib/venues";
 // margin and leverage) re-reads Phoenix's leverage limit first and refuses
 // with kind "leverageChanged" when it dropped below the quote's leverage, and
 // re-reads Phoenix's funding and refuses with kind "fundingChanged" when it no
-// longer pays shorts or no longer beats the fees over the hedge type's hold.
+// longer pays shorts.
 // Failures are logged by simulateTransaction.
 
 const rateLimit = routeRateLimiter(HEDGE_RATE_LIMIT, "hedge-simulate");
@@ -57,16 +56,11 @@ async function leverageChanged(hedge: Hedge): Promise<LeverageChanged | null> {
   });
 }
 
-/** Phoenix's funding for the quoted hedge, read again, against the listed row's fees and hold; null while it still pays. */
+/** Phoenix's funding for the quoted hedge, read again; null while it still pays shorts. */
 async function fundingChanged(hedge: Hedge): Promise<FundingChanged | null> {
-  const standard = hedge.margin.toLowerCase() === "usdc";
-  const [rates, { rows, efficientRows }] = await Promise.all([fetchPhoenixFunding(), getSpotRows()]);
-  const hourlyRate = rates[liveRateKey(hedge.symbol)];
+  const hourlyRate = (await fetchPhoenixFunding())[liveRateKey(hedge.symbol)];
   if (hourlyRate === undefined) throw new Error(`Phoenix reports no funding for ${hedge.symbol}`);
-  const row = standard
-    ? rows.find((r) => r.symbol === hedge.symbol)
-    : efficientRows.find((r) => r.symbol === hedge.symbol && r.margin === hedge.margin);
-  return fundingRecheck({ symbol: hedge.symbol, hourlyRate, economics: row ? rowEconomics(row) : null });
+  return fundingRecheck({ symbol: hedge.symbol, hourlyRate });
 }
 
 export async function POST(request: Request) {

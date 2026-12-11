@@ -17,7 +17,7 @@ import {
   type RowFilters,
 } from "./scanner-model";
 import { SPOT_QUOTE_MAX_AGE_SECONDS, type SpotQuote } from "./spot-quotes";
-import { EFFICIENT_HOLD_DAYS, STANDARD_HOLD_DAYS } from "./earn-view";
+import { EXAMPLE_HOLD_DAYS } from "./earn-view";
 import { historyKey, venueById } from "./venues";
 
 // Test inputs shaped like CoinGecko responses; values chosen for hand-checkable sums.
@@ -98,25 +98,32 @@ describe("buildSpotRows", () => {
     expect(row("JUP").feesBps).toBeCloseTo(25.5, 9);
     // $2.55 of fees ÷ $1.44 a day on $1,000.
     expect(row("JUP").breakEvenDays).toBeCloseTo(2.55 / 1.44, 9);
-    // Returns at the 7-day Standard hold: $10.08 of funding less $2.55 of fees.
-    expect(STANDARD_HOLD_DAYS).toBe(7);
+    // Returns over the 7-day example hold: $10.08 of funding less $2.55 of fees.
+    expect(EXAMPLE_HOLD_DAYS).toBe(7);
     expect(row("JUP").netApr).toBeCloseTo(((10.08 - 2.55) / 1000) * (365 / 7), 9);
     // Return on capital: the same over the $2,000 the hedge ties up (spot + USDC margin).
     expect(row("JUP").returnOnCapital).toBeCloseTo(((10.08 - 2.55) / 2000) * (365 / 7), 9);
     expect(row("JUP")).toMatchObject({ margin: "USDC", kind: "standard", stakingYield: null, capitalPerDollar: 2, marginOption: null, marginOptions: [] });
   });
 
-  it("leaves out markets whose fees eat the funding", () => {
+  it("lists a market whose fees outrun 7 days of funding, with its negative return, last", () => {
     // 500 bps of Jupiter round trip on NVDA: $50.70 of fees against $3.36 of funding over 7 days.
     const costly = buildSpotRows({ ...input, quotes: { ...QUOTES, "rwa:nvidia": quote("NVDAxmint", 500, 129, 128.5) } });
-    expect(costly.map((r) => r.symbol)).toEqual(["JUP"]);
-    expect(rows.every((r) => r.returnOnCapital > 0)).toBe(true);
+    expect(costly.map((r) => r.symbol)).toEqual(["JUP", "NVDA"]);
+    expect(costly[1].returnOnCapital).toBeLessThan(0);
   });
 
-  it("filters at the 7-day Standard hold: a hedge that pays back only after a week is left out", () => {
-    // NVDA: 7 bps + 30 bps of round trip = $3.70 of fees against $3.36 of funding in 7 days (but $14.40 in 30).
+  it("keeps a hedge that pays back only after the 7-day example hold: the hold is never a filter", () => {
+    // NVDA: 7 bps + 30 bps of round trip = $3.70 of fees against $0.48 of funding a day: 7.7 days to pay back.
     const slow = buildSpotRows({ ...input, quotes: { ...QUOTES, "rwa:nvidia": quote("NVDAxmint", 30, 129, 128.5) } });
-    expect(slow.map((r) => r.symbol)).toEqual(["JUP"]);
+    const nvda = slow.find((r) => r.symbol === "NVDA")!;
+    expect(nvda.breakEvenDays).toBeCloseTo(3.7 / 0.48, 9);
+    expect(nvda.returnOnCapital).toBeLessThan(0);
+  });
+
+  it("leaves out a market whose funding doesn't pay shorts", () => {
+    const paysLongs = markets.map((m) => (m.venue.id === "phoenix" && m.symbol === "JUP" ? { ...m, hourlyRate: -0.00001, apr: -0.0876 } : m));
+    expect(buildSpotRows({ ...input, markets: paysLongs }).map((r) => r.symbol)).toEqual(["NVDA"]);
   });
 
   it("grades a market with 7 days of history", () => {
@@ -182,11 +189,12 @@ describe("buildEfficientRows", () => {
   });
   const JITOSOL = option({ token: "JitoSOL", perpSymbol: "SOL", kind: "staked", exchangeRate: 1.3, stakingYield: 0.06, peg: { gap: -0.001, flagged: false }, buildable: true });
   const SOL = option({ token: "SOL", perpSymbol: "SOL", kind: "efficient", native: true });
-  // Phoenix ETH pays longs here: its row still shows, with a negative return.
+  // Phoenix ETH pays shorts 0.0001%/h: $0.17 over 7 days against $1.70 of fees, so its row shows a negative return.
   const WETH = option({ token: "wETH", perpSymbol: "ETH", kind: "efficient", discountBps: 2_500, peg: { gap: 0.008, flagged: true } });
   const NO_QUOTE = option({ token: "hSOL", perpSymbol: "SOL", kind: "staked", spotCostBps: null });
   const NO_MARKET = option({ token: "cbBTC", perpSymbol: "BTC", kind: "efficient" });
-  const withEth = [...markets, ...toMarkets([ticker("phoenix", "ETH", { coinId: "eth" }, -0.001)], { eth: { symbol: "ETH", name: "Ethereum", image: "https://img/eth.png" } }, {})];
+  const eth = (pctPerHour: number) => toMarkets([ticker("phoenix", "ETH", { coinId: "eth" }, pctPerHour)], { eth: { symbol: "ETH", name: "Ethereum", image: "https://img/eth.png" } }, {});
+  const withEth = [...markets, ...eth(0.0001)];
   const efficient = buildEfficientRows({
     markets: withEth,
     weeks: WEEKS,
@@ -195,20 +203,25 @@ describe("buildEfficientRows", () => {
   });
   const byToken = (token: string) => efficient.find((r) => r.margin === token)!;
 
-  it("lists every market × margin token with a Jupiter quote, paying or not, best return on capital first", () => {
+  it("lists every market × margin token with a Jupiter quote whose funding pays shorts, best return on capital first", () => {
     expect(efficient.map((r) => r.key)).toEqual(["phoenix|SOL:JitoSOL", "phoenix|SOL:SOL", "phoenix|ETH:wETH"]);
     expect(byToken("wETH").returnOnCapital).toBeLessThan(0);
   });
 
-  it("carries what any hold's return is recomputed from, and its returns at the 30-day Efficient hold", () => {
+  it("leaves out a margin token whose market pays longs", () => {
+    const paysLongs = buildEfficientRows({ markets: [...markets, ...eth(-0.001)], weeks: WEEKS, now: TUESDAY_NOON_ET, marginOptions: [JITOSOL, WETH] });
+    expect(paysLongs.map((r) => r.margin)).toEqual(["JitoSOL"]);
+  });
+
+  it("carries what any hold's return is recomputed from, and its returns over the 7-day example hold", () => {
     const jito = byToken("JitoSOL");
     // Phoenix 7 bps + 10 bps JitoSOL round trip; 1.2 per $1 hedged (20% haircut); staking counts.
     expect(jito).toMatchObject({ kind: "staked", feesBps: 17, stakingYield: 0.06, capitalPerDollar: 1.2, marginOption: JITOSOL });
-    const r = rowReturn(jito, EFFICIENT_HOLD_DAYS);
+    const r = rowReturn(jito, EXAMPLE_HOLD_DAYS);
     expect(jito.netApr).toBeCloseTo(r.netApr, 12);
     expect(jito.returnOnCapital).toBeCloseTo(r.returnOnCapital!, 12);
-    // 0.004%/h is 35.04% a year; fees 0.17% over 30 days; staking 6%.
-    expect(jito.netApr).toBeCloseTo(0.3504 - 0.0017 * (365 / 30) + 0.06, 9);
+    // 0.004%/h is 35.04% a year; fees 0.17% over 7 days; staking 6%.
+    expect(jito.netApr).toBeCloseTo(0.3504 - 0.0017 * (365 / 7) + 0.06, 9);
     expect(byToken("SOL")).toMatchObject({ kind: "efficient", stakingYield: null, capitalPerDollar: 1.2 });
     expect(byToken("wETH").capitalPerDollar).toBe(1.25);
   });
@@ -271,7 +284,7 @@ describe("topSpotRow", () => {
     expect(topSpotRow(rows, "rwa")?.symbol).toBe("NVDA");
   });
 
-  it("is null when no row of that kind pays after fees", () => {
+  it("is null when there is no row of that kind", () => {
     expect(topSpotRow(rows.filter((r) => r.asset.kind === "coin"), "rwa")).toBeNull();
   });
 });

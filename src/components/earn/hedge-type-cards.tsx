@@ -4,7 +4,7 @@ import { useRef } from "react";
 import { cn } from "cn";
 
 import { capitalRange, efficientLeverageRange } from "@/components/earn/figures";
-import { holdDaysFor, type HedgeType } from "@/lib/earn-view";
+import { EXAMPLE_HOLD_DAYS, type HedgeType } from "@/lib/earn-view";
 import { formatInteger, formatLeverage, formatUsd } from "@/lib/math";
 import type { SpotRow } from "@/lib/scanner-model";
 import { LEVERAGE_OPTIONS } from "@/lib/venues";
@@ -34,7 +34,7 @@ function factsFor(type: HedgeType, rows: readonly SpotRow[], efficientRows: read
       leverage: `Up to ${formatLeverage(Math.max(...LEVERAGE_OPTIONS))}, within each market's Phoenix limit`,
       assets:
         rows.length === 0
-          ? "No Phoenix market pays after fees right now"
+          ? "No Phoenix market pays shorts right now"
           : `${formatInteger(rows.length)} Phoenix ${rows.length === 1 ? "market" : "markets"} with a Jupiter spot asset`,
       extra: null,
     };
@@ -121,8 +121,8 @@ export function HedgeTypeCards({
             <span className="mt-auto grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-sm">
               <span className="text-muted-foreground">Max leverage</span>
               <span>{f.leverage}</span>
-              <span className="text-muted-foreground">Returns over</span>
-              <span>{formatInteger(holdDaysFor(type))} days (an assumption, not a commitment)</span>
+              <span className="text-muted-foreground">Returns shown</span>
+              <span>For an example {formatInteger(EXAMPLE_HOLD_DAYS)}-day hold; close any time</span>
               <span className="text-muted-foreground">Assets</span>
               <span>{f.assets}</span>
               {f.extra && (

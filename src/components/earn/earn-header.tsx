@@ -16,7 +16,7 @@ const SECTIONS = [
   },
   {
     title: "Funding payments",
-    text: "When funding is positive, shorts are paid every hour. Rates change hourly and can turn negative, when the short pays instead. Returns shown are annualised on the capital tied up, after fees, over an assumed hold: 7 days for Standard, 30 for Efficient. You can close any time.",
+    text: "When funding is positive, shorts are paid every hour. Rates change hourly and can turn negative, when the short pays instead. Returns shown are annualised on the capital tied up, after fees, for an example 7-day hold: an illustration, not a rule. You can close any time.",
   },
   {
     title: "Risks",

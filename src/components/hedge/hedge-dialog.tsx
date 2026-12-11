@@ -38,7 +38,7 @@ export function HedgeDialog({
   row: SpotRow;
   /** The starting hedge size. */
   amountUsd: number;
-  /** The hedge type's hold assumption (Standard 7 days, Efficient 30): what returns are worked out over, not a choice. */
+  /** The example hold (earn-view EXAMPLE_HOLD_DAYS): what returns are worked out over, not a choice or a commitment. */
   holdDays: number;
   leverage: number;
   /** "USDC" or a margin token from row.marginOptions. */

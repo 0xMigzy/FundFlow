@@ -4,7 +4,7 @@ import { z } from "zod";
 import { getDb } from "@/lib/db";
 import { isMarginBuildable } from "@/lib/efficient-hedge-config";
 import { buildEfficientHedge } from "@/lib/efficient-hedge";
-import { buildHedge, rowEconomics, type HedgeBuild } from "@/lib/hedge";
+import { buildHedge, type HedgeBuild } from "@/lib/hedge";
 import { serverEfficientHedgeDeps, serverHedgeDeps } from "@/lib/hedge-deps";
 import { loadHedges, migrateHedges } from "@/lib/hedge-records";
 import { getMarketData, getSpotRows } from "@/lib/market-data";
@@ -23,10 +23,10 @@ import { MAX_HEDGE_LEVERAGE } from "@/lib/math";
 // EFFICIENT_MARGIN_TOKENS). leverage (default 1) up to 5× and Phoenix's tier
 // for the size; an efficient hedge up to its token's 1 ÷ (1 − discount).
 // Before building, Phoenix's funding and the token's exit liquidity are read
-// again: kind "fundingChanged" when funding no longer pays or no longer beats
-// the fees over the hedge type's hold (Standard 7 days, Efficient 30), kind
+// again: kind "fundingChanged" when funding no longer pays shorts, kind
 // "exitLiquidity" when the size is too large for it to sell back (the full
-// list is at the top of src/lib/hedge.ts). Nothing is signed or sent here.
+// list is at the top of src/lib/hedge.ts). How long the fees take to pay back
+// is never a refusal. Nothing is signed or sent here.
 
 const MAX_AMOUNT_USD = 10_000_000;
 const rateLimit = routeRateLimiter(HEDGE_RATE_LIMIT, "hedge");
@@ -75,11 +75,10 @@ export async function POST(request: Request) {
         return unavailable(`Close your ${symbol} hedge with ${other.margin === "usdc" ? "USDC" : other.margin} as margin first: a market holds one kind of hedge at a time.`);
       }
     }
-    const economics = rowEconomics(row);
     return json(
       standard
-        ? await buildHedge({ wallet, symbol, mint, amountUsd, leverage, economics }, serverHedgeDeps())
-        : await buildEfficientHedge({ wallet, symbol, amountUsd, margin, leverage, economics }, serverEfficientHedgeDeps())
+        ? await buildHedge({ wallet, symbol, mint, amountUsd, leverage }, serverHedgeDeps())
+        : await buildEfficientHedge({ wallet, symbol, amountUsd, margin, leverage }, serverEfficientHedgeDeps())
     );
   } catch (error) {
     if (error instanceof PlainError) return unavailable(error.message);
