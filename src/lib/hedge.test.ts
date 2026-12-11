@@ -8,7 +8,7 @@ import blockhashSim from "./__fixtures__/hedge/simulation-blockhash-not-found.js
 import okSim from "./__fixtures__/hedge/simulation-hedge-ok.json";
 import partialFillSim from "./__fixtures__/hedge/simulation-hedge-partial-fill.json";
 import { buildHedge, exitLiquidityRefusal, fundingRecheck, fundingRefusal, QUOTE_TTL_MS, type HedgeDeps } from "./hedge";
-import { instructionFromJson } from "./hedge-tx";
+import { HEDGE_TARGET_BYTES, inspectTransaction, instructionFromJson, type SimulationResult } from "./hedge-tx";
 import { liquidationPriceUsd, liquidationRise, sellPriceLimitUsd } from "./math";
 import marketsJson from "./__fixtures__/phoenix-markets.json";
 
@@ -21,10 +21,10 @@ const NOW = 1_796_820_000_000;
 const tiersOf = (symbol: string) => marketsJson.find((m) => m.symbol === symbol)!.leverageTiers;
 const SOL_TIERS = tiersOf("SOL");
 
-type Calls = { jupiter: number[]; phoenix: unknown[]; simulated: number; funding: string[]; liquidity: string[] };
+type Calls = { jupiter: number[]; excluded: (readonly string[])[]; phoenix: unknown[]; simulated: number; funding: string[]; liquidity: string[] };
 
 function deps(overrides: Partial<HedgeDeps> = {}): { deps: HedgeDeps; calls: Calls } {
-  const calls: Calls = { jupiter: [], phoenix: [], simulated: 0, funding: [], liquidity: [] };
+  const calls: Calls = { jupiter: [], excluded: [], phoenix: [], simulated: 0, funding: [], liquidity: [] };
   return {
     calls,
     deps: {
@@ -33,10 +33,12 @@ function deps(overrides: Partial<HedgeDeps> = {}): { deps: HedgeDeps; calls: Cal
       market: async () => ({ markPriceUsd: phoenixJson.markPrice, lotDecimals: 2, leverageTiers: SOL_TIERS, maintenanceBps: 5000 }),
       balances: async () => ({ lamports: 1_000_000_000, usdcUnits: 100_000_000n }),
       spotDecimals: async () => 9,
-      jupiterBuild: async ({ maxAccounts }) => {
+      jupiterBuild: async ({ maxAccounts, excludeDexes }) => {
         calls.jupiter.push(maxAccounts);
+        calls.excluded.push(excludeDexes);
         return solBuildJson;
       },
+      dexLabel: async (programId) => DEX_LABELS[programId] ?? null,
       phoenixInstructions: async (input) => {
         calls.phoenix.push(input);
         return phoenixJson.instructions.map(instructionFromJson);
@@ -62,6 +64,27 @@ function deps(overrides: Partial<HedgeDeps> = {}): { deps: HedgeDeps; calls: Cal
 }
 
 const request = { wallet: WALLET, symbol: "SOL", mint: SOL_MINT, amountUsd: 10, leverage: 1 };
+
+// Jupiter's labels (GET /swap/v2/program-id-to-label, 11 Dec 2026) for two pools.
+const WHIRLPOOL = address("whirLbMiicVdio4qvUfM5KAg6Ct8VwpYzGff3uctyCc");
+const RAYDIUM_CLMM = address("CAMMCzo5YL8w4VFF8KVHrK22GGUsp5VTaW7grrKgrWqK");
+const DEX_LABELS: Record<string, string> = { [WHIRLPOOL]: "Whirlpool", [RAYDIUM_CLMM]: "Raydium CLMM" };
+const JUP = "JUP6LkbZbjS1jKKwapdHNy74zcZ3tLUZoi5QNyVTaV4";
+/** The swap (instruction 4) failing inside `pool`, as simulateTransaction reports it. */
+const poolFailed = (pool: string): SimulationResult => ({
+  err: { InstructionError: [4, { Custom: 6023 }] },
+  logs: [
+    `Program ${JUP} invoke [1]`,
+    "Program log: Instruction: Route",
+    `Program ${pool} invoke [2]`,
+    "Program log: Instruction: SwapV2",
+    `Program ${pool} consumed 48671 of 1388410 compute units`,
+    `Program ${pool} failed: custom program error: 0x1787`,
+    `Program ${JUP} consumed 60291 of 1400000 compute units`,
+    `Program ${JUP} failed: custom program error: 0x1787`,
+  ],
+  unitsConsumed: 60_291,
+});
 
 describe("buildHedge", () => {
   it("builds the hedge, simulates it and sets the compute limit 50% above the simulation", async () => {
@@ -100,6 +123,8 @@ describe("buildHedge", () => {
       liquidationRise: expect.closeTo(2 / 1.02 - 1, 12),
     });
     expect(result.expiresAt).toBe(NOW + QUOTE_TTL_MS);
+    expect(result.quotedAt).toBe(NOW);
+    expect(calls.excluded).toEqual([[]]);
 
     const tx = getTransactionDecoder().decode(getBase64Encoder().encode(result.transaction));
     const message = getCompiledTransactionMessageDecoder().decode(tx.messageBytes);
@@ -107,7 +132,8 @@ describe("buildHedge", () => {
     expect([...(message.instructions[0].data ?? [])]).toEqual([2, 0xb0, 0xeb, 0x06, 0x00]);
     // This RPC response didn't report loaded account data: Solana's 64 MiB maximum, still explicit.
     expect([...(message.instructions[2].data ?? [])]).toEqual([4, 0x00, 0x00, 0x00, 0x04]);
-    expect(result.quote.bytes).toBeLessThanOrEqual(1_232);
+    expect(result.quote.bytes).toBeLessThanOrEqual(HEDGE_TARGET_BYTES);
+    expect(inspectTransaction(result.transaction)).toMatchObject({ bytes: result.quote.bytes, computeUnitLimit: 453_552, computeUnitPriceMicroLamports: 16_247 });
   });
 
   it("deposits the size ÷ leverage at 3× and quotes where the short is liquidated", async () => {
@@ -225,7 +251,7 @@ describe("buildHedge", () => {
       },
     });
     const result = await buildHedge(request, d);
-    expect(calls.jupiter).toEqual([32, 24, 16]);
+    expect(calls.jupiter).toEqual([32, 24, 16, 12]);
     expect(calls.simulated).toBe(0);
     expect(result).toEqual({
       ok: false,
@@ -239,13 +265,42 @@ describe("buildHedge", () => {
     expect(result).toEqual({
       ok: false,
       kind: "simulation",
-      message: "Phoenix can't fill the whole order within 1% of the mark price right now, so neither leg would happen.",
+      reason: "priceMoved",
+      message: "Price moved, refresh the quote. Phoenix can't fill the whole order within 1% of the mark price right now, so neither leg would happen.",
     });
   });
 
   it("marks a quote whose blockhash is gone as expired, for an automatic re-quote", async () => {
     const result = await buildHedge(request, deps({ simulate: async () => blockhashSim }).deps);
-    expect(result).toEqual({ ok: false, kind: "expired", message: "The quote expired." });
+    expect(result).toEqual({ ok: false, kind: "expired", reason: "expired", message: "The quote expired." });
+  });
+
+  it("builds once more without the DEX whose pool failed the simulation", async () => {
+    const simulations = [poolFailed(WHIRLPOOL), okSim];
+    const { deps: d, calls } = deps({ simulate: async () => simulations.shift()! });
+    const result = await buildHedge({ ...request, excludeDexes: ["Scorch"] }, d);
+    expect(result.ok).toBe(true);
+    expect(calls.excluded).toEqual([["Scorch"], ["Scorch", "Whirlpool"]]);
+  });
+
+  it("returns the second pool's DEX when the route fails again without the first", async () => {
+    const simulations = [poolFailed(WHIRLPOOL), poolFailed(RAYDIUM_CLMM)];
+    const { deps: d, calls } = deps({ simulate: async () => simulations.shift()! });
+    expect(await buildHedge(request, d)).toEqual({
+      ok: false,
+      kind: "simulation",
+      reason: "routeFailed",
+      excludeDex: "Raydium CLMM",
+      message: "Pool route failed, trying another route. A pool on Jupiter's route (CAMM…rWqK) failed.",
+    });
+    expect(calls.excluded).toEqual([[], ["Whirlpool"]]);
+  });
+
+  it("doesn't build again when Jupiter doesn't name the failing pool's DEX", async () => {
+    const { deps: d, calls } = deps({ simulate: async () => poolFailed("9W959DqEETiGZocYWCQPaJ6sBmUzgfxXfqGeTEdp3aQP") });
+    expect(await buildHedge(request, d)).toMatchObject({ ok: false, kind: "simulation", reason: "routeFailed" });
+    expect(await buildHedge(request, d)).not.toHaveProperty("excludeDex");
+    expect(calls.excluded).toEqual([[], []]);
   });
 });
 

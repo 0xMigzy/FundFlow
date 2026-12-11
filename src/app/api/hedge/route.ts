@@ -5,7 +5,7 @@ import { getDb } from "@/lib/db";
 import { isMarginBuildable } from "@/lib/efficient-hedge-config";
 import { buildEfficientHedge } from "@/lib/efficient-hedge";
 import { buildHedge, type HedgeBuild } from "@/lib/hedge";
-import { serverEfficientHedgeDeps, serverHedgeDeps } from "@/lib/hedge-deps";
+import { buildLog, excludeDexesSchema, serverEfficientHedgeDeps, serverHedgeDeps } from "@/lib/hedge-deps";
 import { loadHedges, migrateHedges } from "@/lib/hedge-records";
 import { getMarketData, getSpotRows } from "@/lib/market-data";
 import { HEDGE_RATE_LIMIT } from "@/lib/rate-limit";
@@ -14,7 +14,7 @@ import { PlainError } from "@/lib/solana-rpc";
 import { DEFAULT_LEVERAGE } from "@/lib/venues";
 import { MAX_HEDGE_LEVERAGE } from "@/lib/math";
 
-// POST /api/hedge { wallet, symbol, amountUsd, margin?, leverage? } → the
+// POST /api/hedge { wallet, symbol, amountUsd, margin?, leverage?, excludeDexes? } → the
 // unsigned one-click hedge after every check, or the plain reason it can't be
 // signed. margin "usdc" (the default): Jupiter spot buy + Phoenix USDC deposit
 // of the size ÷ leverage and short. A margin token's symbol ("JitoSOL"): the
@@ -22,11 +22,14 @@ import { MAX_HEDGE_LEVERAGE } from "@/lib/math";
 // only while it's buildable (NEXT_PUBLIC_EFFICIENT_HEDGE and
 // EFFICIENT_MARGIN_TOKENS). leverage (default 1) up to 5× and Phoenix's tier
 // for the size; an efficient hedge up to its token's 1 ÷ (1 − discount).
-// Before building, Phoenix's funding and the token's exit liquidity are read
+// excludeDexes: Jupiter DEX labels the spot route must avoid (a failure's
+// `excludeDex` from an earlier build or check). Before building, Phoenix's
+// funding and the token's exit liquidity are read
 // again: kind "fundingChanged" when funding no longer pays shorts, kind
 // "exitLiquidity" when the size is too large for it to sell back (the full
 // list is at the top of src/lib/hedge.ts). How long the fees take to pay back
-// is never a refusal. Nothing is signed or sent here.
+// is never a refusal. A build's `quotedAt` is when its Jupiter route was
+// fetched. Each build logs one `hedge.build` line. Nothing is signed or sent here.
 
 const MAX_AMOUNT_USD = 10_000_000;
 const rateLimit = routeRateLimiter(HEDGE_RATE_LIMIT, "hedge");
@@ -37,6 +40,7 @@ const bodySchema = z.object({
   amountUsd: z.number().positive().max(MAX_AMOUNT_USD),
   margin: z.string().min(1).max(16).default("usdc"),
   leverage: z.number().min(1).max(MAX_HEDGE_LEVERAGE).default(DEFAULT_LEVERAGE),
+  excludeDexes: excludeDexesSchema.default([]),
 });
 
 const json = (body: HedgeBuild | { error: string }, status = 200) =>
@@ -53,10 +57,14 @@ export async function POST(request: Request) {
     );
   }
   const parsed = bodySchema.safeParse(await request.json().catch(() => null));
-  if (!parsed.success || !isAddress(parsed.data.wallet)) return json({ error: "Expected { wallet, symbol, amountUsd, margin?, leverage? }" }, 400);
-  const { wallet, symbol, amountUsd, margin, leverage } = parsed.data;
+  if (!parsed.success || !isAddress(parsed.data.wallet)) {
+    return json({ error: "Expected { wallet, symbol, amountUsd, margin?, leverage?, excludeDexes? }" }, 400);
+  }
+  const { wallet, symbol, amountUsd, margin, leverage, excludeDexes } = parsed.data;
   const standard = margin.toLowerCase() === "usdc";
   if (!standard && !isMarginBuildable(margin)) return unavailable(`FundFlow doesn't hedge with ${margin} as margin yet.`);
+  const flow = standard ? "standard-open" : "efficient-open";
+  const log = buildLog();
 
   try {
     // Only hedges Earn lists: a standard row whose spot token passed the Jupiter checks, or an efficient row for this margin token.
@@ -75,12 +83,13 @@ export async function POST(request: Request) {
         return unavailable(`Close your ${symbol} hedge with ${other.margin === "usdc" ? "USDC" : other.margin} as margin first: a market holds one kind of hedge at a time.`);
       }
     }
-    return json(
-      standard
-        ? await buildHedge({ wallet, symbol, mint, amountUsd, leverage }, serverHedgeDeps())
-        : await buildEfficientHedge({ wallet, symbol, amountUsd, margin, leverage }, serverEfficientHedgeDeps())
-    );
+    const result = standard
+      ? await buildHedge({ wallet, symbol, mint, amountUsd, leverage, excludeDexes }, log.wrap(serverHedgeDeps()))
+      : await buildEfficientHedge({ wallet, symbol, amountUsd, margin, leverage, excludeDexes }, log.wrap(serverEfficientHedgeDeps()));
+    log.write(flow, result);
+    return json(result);
   } catch (error) {
+    log.write(flow, { ok: false, kind: "unavailable" });
     if (error instanceof PlainError) return unavailable(error.message);
     console.error("Hedge build failed:", error instanceof Error ? error.message : error);
     return json({ ok: false, kind: "unavailable", message: "Couldn't build the hedge right now. Try again in a moment." }, 502);

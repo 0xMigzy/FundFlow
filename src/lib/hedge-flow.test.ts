@@ -13,16 +13,19 @@ import {
   parseHedgeResponse,
   parseSimulationCheck,
   REVERTED_MESSAGE,
+  SIGNED_TOO_LATE_NOTICE,
   WALLET_NOT_OPENED,
+  type Built,
   type HedgeFlowState,
 } from "./hedge-flow";
 
-const built: Extract<HedgeBuild, { ok: true }> = {
+const built: Built<Extract<HedgeBuild, { ok: true }>["quote"]> = {
   ok: true,
   transaction: "AQ==",
   legs: ["compute", "compute", "compute", "spot", "short"],
   lastValidBlockHeight: "400000000",
-  expiresAt: 1_000,
+  expiresAt: 31_000,
+  quotedAt: 1_000,
   quote: {
     symbol: "SOL",
     amountUsd: 10,
@@ -41,6 +44,8 @@ const built: Extract<HedgeBuild, { ok: true }> = {
 };
 const preview: HedgeFlowState = { step: "preview", build: built };
 const signing: HedgeFlowState = { step: "signing", build: built };
+const refreshing: HedgeFlowState = { step: "refreshing", build: built };
+const fresh = { ...built, transaction: "Ag==", quotedAt: 40_000, expiresAt: 70_000 };
 const SIGNATURE = "5wHu1qwD7q5ifaN5nwdcDqNFo53GJqa7nLp2BeeEpcHCusb4GzARz4GjgzsEHMkBMgCJMGa6GSQ1VG96Exv8kt2W";
 
 describe("wallet and send errors", () => {
@@ -66,6 +71,14 @@ describe("parseHedgeResponse", () => {
     expect(parseHedgeResponse(funds)).toEqual(funds);
   });
 
+  it("falls back to one quote lifetime before expiry only when quotedAt is missing", () => {
+    const { quotedAt, ...older } = built;
+    expect(quotedAt).toBe(1_000);
+    expect(parseHedgeResponse(older)).toMatchObject({ quotedAt: built.expiresAt - 30_000 });
+    expect(parseHedgeResponse({ ...built, quotedAt: 12_345 })).toMatchObject({ quotedAt: 12_345 });
+    expect(parseHedgeResponse({ ...built, quotedAt: "soon" })).toBeNull();
+  });
+
   it("refuses anything else, such as an error page or a bare error", () => {
     expect(parseHedgeResponse(null)).toBeNull();
     expect(parseHedgeResponse({ error: "Too many requests" })).toBeNull();
@@ -81,7 +94,10 @@ describe("parseSimulationCheck", () => {
       ok: false,
       expired: true,
       message: "The quote expired.",
+      reason: "other",
     });
+    const route = { ok: false, expired: false, message: "Pool route failed, trying another route.", reason: "routeFailed", excludeDex: "Whirlpool" };
+    expect(parseSimulationCheck(route)).toEqual(route);
   });
 
   it("refuses anything else, so the wallet stays closed", () => {
@@ -135,25 +151,40 @@ describe("hedgeFlow", () => {
     expect(hedgeFlow({ step: "quoting" }, { type: "quoted", result: sim })).toMatchObject({ step: "blocked", kind: "simulation" });
   });
 
-  it("simulates the exact transaction once more before the wallet opens, and only a pass opens it", () => {
-    const checking = hedgeFlow(preview, { type: "sign" });
-    expect(checking).toEqual({ step: "checking", build: built });
-    expect(hedgeFlow(checking, { type: "checked" })).toEqual(signing);
+  it("rebuilds on Sign, then simulates the new transaction, and only a pass opens the wallet", () => {
+    expect(hedgeFlow(preview, { type: "sign" })).toEqual(refreshing);
+    const checking = hedgeFlow(refreshing, { type: "quoted", result: fresh });
+    expect(checking).toEqual({ step: "checking", build: fresh });
+    expect(hedgeFlow(checking, { type: "checked" })).toEqual({ step: "signing", build: fresh });
   });
 
-  it("shows why the last check failed and never opens the wallet", () => {
-    const checking = hedgeFlow(preview, { type: "sign" });
-    const message = "The spot price moved more than 1% while building. Try again.";
-    expect(hedgeFlow(checking, { type: "checkFailed", expired: false, message })).toEqual({
+  it("blocks when the rebuild on Sign fails, and re-quotes when it expired", () => {
+    const funds: HedgeBuild = { ok: false, kind: "funds", message: "You need 15 more USDC." };
+    expect(hedgeFlow(refreshing, { type: "quoted", result: funds })).toEqual({ step: "blocked", kind: "funds", message: funds.message });
+    expect(hedgeFlow(refreshing, { type: "quoteFailed", message: "Couldn't reach FundFlow." })).toEqual({
+      step: "blocked",
+      kind: "error",
+      message: "Couldn't reach FundFlow.",
+    });
+    const expired: HedgeBuild = { ok: false, kind: "expired", message: "The quote expired." };
+    expect(hedgeFlow(refreshing, { type: "quoted", result: expired })).toEqual({ step: "quoting", notice: EXPIRED_NOTICE });
+  });
+
+  it("shows why the last check failed, with its reason and failing DEX, and never opens the wallet", () => {
+    const checking: HedgeFlowState = { step: "checking", build: built };
+    const message = "Pool route failed, trying another route.";
+    expect(hedgeFlow(checking, { type: "checkFailed", expired: false, message, reason: "routeFailed", excludeDex: "Whirlpool" })).toEqual({
       step: "blocked",
       kind: "simulation",
       message: `${message} ${WALLET_NOT_OPENED}`,
+      reason: "routeFailed",
+      excludeDex: "Whirlpool",
     });
   });
 
   it("re-quotes when the last check finds the blockhash expired", () => {
-    const checking = hedgeFlow(preview, { type: "sign" });
-    expect(hedgeFlow(checking, { type: "checkFailed", expired: true, message: "The quote expired." })).toEqual({
+    const checking: HedgeFlowState = { step: "checking", build: built };
+    expect(hedgeFlow(checking, { type: "checkFailed", expired: true, reason: "expired", message: "The quote expired." })).toEqual({
       step: "quoting",
       notice: EXPIRED_NOTICE,
     });
@@ -161,6 +192,11 @@ describe("hedgeFlow", () => {
 
   it("goes back to the preview with 'Cancelled. Nothing was sent.' when the wallet rejects", () => {
     expect(hedgeFlow(signing, { type: "rejected" })).toEqual({ step: "preview", build: built, notice: CANCELLED_MESSAGE });
+  });
+
+  it("re-quotes without sending when the signature took too long in the wallet", () => {
+    expect(hedgeFlow(signing, { type: "signedTooLate" })).toEqual({ step: "quoting", notice: SIGNED_TOO_LATE_NOTICE });
+    expect(hedgeFlow(preview, { type: "signedTooLate" })).toEqual(preview);
   });
 
   it("re-quotes when the signed transaction's blockhash expired before it was sent", () => {

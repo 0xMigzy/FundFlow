@@ -1,5 +1,6 @@
 import "server-only";
 
+import { cacheLife } from "next/cache";
 import { setTimeout as sleep } from "node:timers/promises";
 import { z } from "zod";
 
@@ -83,7 +84,8 @@ export async function getJupiterTokens(mints: readonly string[]): Promise<Map<st
  * (https://developers.jup.ag/docs/api-reference/swap/build.md). v0 with lookup
  * tables; `maxAccounts` keeps the route small enough to share a transaction.
  * `destinationTokenAccount` sends the output to that token account instead of
- * the taker's (an efficient hedge: Phoenix's custody account).
+ * the taker's (an efficient hedge: Phoenix's custody account). `excludeDexes`:
+ * Jupiter's DEX labels (getJupiterDexLabels) the route must not use.
  */
 export async function fetchJupiterBuild(input: {
   inputMint: string;
@@ -93,6 +95,7 @@ export async function fetchJupiterBuild(input: {
   maxAccounts: number;
   slippageBps: number;
   destinationTokenAccount?: string;
+  excludeDexes?: readonly string[];
 }): Promise<unknown> {
   const apiKey = process.env.JUPITER_API_KEY;
   const params = new URLSearchParams({
@@ -105,6 +108,7 @@ export async function fetchJupiterBuild(input: {
     transactionVersion: "0",
   });
   if (input.destinationTokenAccount) params.set("destinationTokenAccount", input.destinationTokenAccount);
+  if (input.excludeDexes?.length) params.set("excludeDexes", input.excludeDexes.join(","));
   const res = await fetch(`${BASE_URL}/build?${params}`, {
     headers: apiKey ? { "x-api-key": apiKey } : {},
     signal: AbortSignal.timeout(10_000),
@@ -112,6 +116,23 @@ export async function fetchJupiterBuild(input: {
   if (res.ok) return res.json();
   const body = z.object({ error: z.string() }).safeParse(await res.json().catch(() => null));
   throw new JupiterBuildError(res.status, body.success ? body.data.error : null);
+}
+
+/**
+ * Jupiter's DEX label for each program id it routes through ("whirLb…" →
+ * "Whirlpool"), the names /build's `excludeDexes` takes. Cached for days: the
+ * list only changes when Jupiter adds a DEX.
+ */
+export async function getJupiterDexLabels(): Promise<Record<string, string>> {
+  "use cache";
+  cacheLife("days");
+  const apiKey = process.env.JUPITER_API_KEY;
+  const res = await fetch(`${BASE_URL}/program-id-to-label`, {
+    headers: apiKey ? { "x-api-key": apiKey } : {},
+    signal: AbortSignal.timeout(10_000),
+  });
+  if (!res.ok) throw new Error(`Jupiter program-id-to-label returned ${res.status}`);
+  return z.record(z.string(), z.string()).parse(await res.json());
 }
 
 export class JupiterBuildError extends Error {

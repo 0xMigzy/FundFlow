@@ -74,6 +74,7 @@ export type EfficientHedgeDeps = Pick<
   | "traderActivated"
   | "balances"
   | "jupiterBuild"
+  | "dexLabel"
   | "phoenixInstructions"
   | "missingAccounts"
   | "simulate"
@@ -94,8 +95,8 @@ export type EfficientHedgeDeps = Pick<
   depositSink(input: { authority: Address; mint: string | null; realloc: boolean }): Promise<{ destination: Address; before: Instruction[]; after: Instruction[] }>;
 };
 
-/** `leverage`: 1× (the full haircut topped up in USDC) up to the token's 1 ÷ (1 − discount) (no top-up). */
-export type EfficientHedgeRequest = { wallet: Address; symbol: string; amountUsd: number; margin: string; leverage: number };
+/** `leverage`: 1× (the full haircut topped up in USDC) up to the token's 1 ÷ (1 − discount) (no top-up). `excludeDexes`: as HedgeRequest. */
+export type EfficientHedgeRequest = { wallet: Address; symbol: string; amountUsd: number; margin: string; leverage: number; excludeDexes?: readonly string[] };
 
 /** The registry's entry for `margin` when it can back a `symbol` short right now, or why not. */
 function usableMargin(assets: readonly MarginAsset[], margin: string, symbol: string): { asset: MarginAsset } | HedgeFailure {
@@ -282,7 +283,7 @@ export async function buildEfficientHedge(req: EfficientHedgeRequest, deps: Effi
       const short = await deps.phoenixInstructions({ authority: wallet, symbol, baseUnits, priceLimitUsd, depositUnits: topUpUnits });
       return [...(ctx.native ? [solTransfer(wallet, sink.destination, units)] : []), ...sink.after, ...short];
     },
-    jupiterBuild: async (maxAccounts) =>
+    jupiterBuild: async (maxAccounts, excludeDexes) =>
       withoutUnusedTokenAccounts(
         await deps.jupiterBuild({
           inputMint: USDC_MINT,
@@ -290,9 +291,11 @@ export async function buildEfficientHedge(req: EfficientHedgeRequest, deps: Effi
           amountUnits: swapUnits,
           taker: wallet,
           maxAccounts,
+          excludeDexes,
           ...(ctx.native ? {} : { destinationTokenAccount: sink.destination }),
         })
       ),
+    excludeDexes: req.excludeDexes,
     shortfalls: (lamportsNeeded) => [
       ...unitsShort(ctx.balances.usdcUnits, swapUnits + topUpUnits, USDC_DECIMALS, "USDC"),
       ...unitsShort(BigInt(ctx.balances.lamports), lamportsNeeded + reallocLamports(ctx), SOL_DECIMALS, "SOL"),
@@ -311,6 +314,7 @@ export async function buildEfficientHedge(req: EfficientHedgeRequest, deps: Effi
     legs: built.legs,
     lastValidBlockHeight: built.lastValidBlockHeight.toString(),
     expiresAt: deps.now() + QUOTE_TTL_MS,
+    quotedAt: built.quotedAt,
     quote: {
       symbol,
       amountUsd,

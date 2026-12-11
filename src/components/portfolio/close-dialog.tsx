@@ -29,6 +29,7 @@ export function CloseDialog({
 }) {
   return (
     <TransactionDialog<CloseQuote>
+      flow={margin === "usdc" ? "standard-close" : "efficient-close"}
       title={`Close the ${symbol} hedge in one transaction`}
       description={
         margin === "usdc"
