@@ -18,9 +18,8 @@
 //      size, the 5× ceiling, an efficient token's 1 ÷ (1 − discount) and the
 //      tier's initial margin (kind "leverage");
 //   4. Phoenix's current funding rate, read now (executionRecheck, kind
-//      "fundingChanged"): it must still pay shorts, and funding (plus staking)
-//      over the hedge type's hold must still beat the fees (the row's fees:
-//      Phoenix taker fee twice, its spread, the Jupiter round trip);
+//      "fundingChanged"): it must still pay shorts. How long the fees take to
+//      pay back is never a reason to refuse: Earn's hold is only an example;
 //   5. exit liquidity of the token bought (the margin token for an efficient
 //      hedge), pool reserves via CoinGecko at most 10 minutes old (kind
 //      "exitLiquidity"): the size must stay within MAX_EXIT_LIQUIDITY_SHARE;
@@ -34,7 +33,8 @@
 //      limits set from what the simulation used.
 // - POST /api/hedge/simulate, right before signing: Phoenix's leverage limit
 //   read again (kind "leverageChanged"), Phoenix's funding read again (kind
-//   "fundingChanged"), and the exact transaction simulated once more.
+//   "fundingChanged" when it no longer pays shorts), and the exact transaction
+//   simulated once more.
 import type { Address, Instruction } from "@solana/kit";
 
 import {
@@ -51,7 +51,6 @@ import {
   type Leg,
   type SimulationResult,
 } from "@/lib/hedge-tx";
-import { hedgeTypeOf, holdDaysFor } from "@/lib/earn-view";
 import { MAX_EXIT_LIQUIDITY_SHARE } from "@/lib/hedge-checks";
 import {
   baseUnitsForUsd,
@@ -60,7 +59,6 @@ import {
   efficientTopUpUsd,
   exitLiquidityLimitUsd,
   formatCompactUsd,
-  formatInteger,
   formatLeverage,
   formatPercent,
   fundingAprFromHourlyRate,
@@ -77,13 +75,10 @@ import {
   lotSize,
   MAX_COMPUTE_UNITS,
   networkFeeLamports,
-  rowReturn,
   sellPriceLimitUsd,
   shortfallUnits,
   usdToUnits,
-  type RowReturnInputs,
 } from "@/lib/math";
-import type { SpotRow } from "@/lib/scanner-model";
 import { USDC_MINT } from "@/lib/wallet";
 
 /** How long a preview's quote stands before it's fetched again. Blockhashes last about 60–90 seconds. */
@@ -139,26 +134,8 @@ export type PhoenixMarket = {
   maintenanceBps: number | null;
 };
 
-/**
- * What the funding re-check prices a hedge with: the row's fees, staking and
- * capital per $1 (src/lib/math.ts rowReturn) and its hedge type's hold
- * (src/lib/earn-view.ts holdDaysFor). The funding rate itself is read again.
- */
-export type HedgeEconomics = Omit<RowReturnInputs, "hourlyRate"> & { holdDays: number };
-
-/** A listed row's economics for the re-check, at its hedge type's hold. */
-export function rowEconomics(row: SpotRow): HedgeEconomics {
-  return {
-    feesBps: row.feesBps,
-    stakingYield: row.stakingYield,
-    capitalPerDollar: row.capitalPerDollar,
-    marginOption: row.marginOption,
-    holdDays: holdDaysFor(hedgeTypeOf(row)),
-  };
-}
-
 /** `leverage`: the short's size ÷ the margin behind it (1×–5×; an efficient hedge up to its token's 1 ÷ (1 − discount)). */
-export type HedgeRequest = { wallet: Address; symbol: string; mint: string; amountUsd: number; leverage: number; economics: HedgeEconomics };
+export type HedgeRequest = { wallet: Address; symbol: string; mint: string; amountUsd: number; leverage: number };
 
 /** What the preview shows; raw amounts as strings so they survive JSON. */
 export type HedgeQuote = {
@@ -301,26 +278,11 @@ export function leverageRecheck(input: {
   return { ok: false, expired: false, kind: "leverageChanged", message: `Phoenix lowered its limit since this quote. ${allowed.message} Choose a lower leverage.` };
 }
 
-/**
- * Refuses a hedge whose funding, read now, no longer pays shorts, or no longer
- * earns back the fees over the hold (kind "fundingChanged"); null while it
- * does. Without `economics` (Earn no longer lists the row) only the first holds.
- */
-export function fundingRefusal(input: { symbol: string; hourlyRate: number; economics: HedgeEconomics | null }): HedgeFailure | null {
-  const { symbol, hourlyRate, economics } = input;
-  const apr = formatPercent(fundingAprFromHourlyRate(hourlyRate), { signed: true });
-  if (hourlyRate <= 0) {
-    return fail("fundingChanged", `Funding on ${symbol} no longer pays shorts (${apr} a year now), so this hedge would lose money.`);
-  }
-  if (!economics) return null;
-  const { returnOnCapital } = rowReturn({ ...economics, hourlyRate }, economics.holdDays);
-  if (returnOnCapital === null || returnOnCapital <= 0) {
-    return fail(
-      "fundingChanged",
-      `At ${symbol}'s funding now (${apr} a year), this hedge no longer earns back its fees over the ${formatInteger(economics.holdDays)}-day hold.`
-    );
-  }
-  return null;
+/** Refuses a hedge whose funding, read now, no longer pays shorts (kind "fundingChanged"); null while it does. */
+export function fundingRefusal(input: { symbol: string; hourlyRate: number }): HedgeFailure | null {
+  if (input.hourlyRate > 0) return null;
+  const apr = formatPercent(fundingAprFromHourlyRate(input.hourlyRate), { signed: true });
+  return fail("fundingChanged", `Funding on ${input.symbol} no longer pays shorts (${apr} a year now), so this hedge would lose money.`);
 }
 
 /** Refuses a size over MAX_EXIT_LIQUIDITY_SHARE of `token`'s exit liquidity (kind "exitLiquidity"); null while it fits or liquidity is unknown. */
@@ -340,13 +302,13 @@ export function exitLiquidityRefusal(input: { token: string; amountUsd: number; 
  * funding (fundingRefusal) and the exit liquidity of `mint` (exitLiquidityRefusal).
  */
 export async function executionRecheck(
-  input: { symbol: string; mint: string; token: string; amountUsd: number; economics: HedgeEconomics },
+  input: { symbol: string; mint: string; token: string; amountUsd: number },
   deps: Pick<HedgeDeps, "fundingRate" | "exitLiquidityUsd">
 ): Promise<HedgeFailure | null> {
   const [hourlyRate, liquidityUsd] = await Promise.all([deps.fundingRate(input.symbol), deps.exitLiquidityUsd(input.mint)]);
   if (hourlyRate === null) return fail("unavailable", `Phoenix isn't reporting ${input.symbol}'s funding right now, so FundFlow can't check this hedge still pays.`);
   return (
-    fundingRefusal({ symbol: input.symbol, hourlyRate, economics: input.economics }) ??
+    fundingRefusal({ symbol: input.symbol, hourlyRate }) ??
     exitLiquidityRefusal({ token: input.token, amountUsd: input.amountUsd, liquidityUsd })
   );
 }
@@ -354,8 +316,8 @@ export async function executionRecheck(
 /** The simulate step's refusal when Phoenix's funding, read again, no longer pays (fundingRefusal). */
 export type FundingChanged = { ok: false; expired: false; kind: "fundingChanged"; message: string };
 
-/** fundingRefusal in the simulate step's shape: null while the hedge still pays. */
-export function fundingRecheck(input: { symbol: string; hourlyRate: number; economics: HedgeEconomics | null }): FundingChanged | null {
+/** fundingRefusal in the simulate step's shape: null while funding still pays shorts. */
+export function fundingRecheck(input: { symbol: string; hourlyRate: number }): FundingChanged | null {
   const refusal = fundingRefusal(input);
   return refusal && { ok: false, expired: false, kind: "fundingChanged", message: refusal.message };
 }
@@ -377,10 +339,7 @@ export async function buildHedge(req: HedgeRequest, deps: HedgeDeps): Promise<He
   }
   const allowed = leverageAllowed({ symbol: req.symbol, leverage: req.leverage, notionalUsd: req.amountUsd, market, margin: "usdc" });
   if ("ok" in allowed) return allowed;
-  const refusal = await executionRecheck(
-    { symbol: req.symbol, mint: req.mint, token: req.symbol, amountUsd: req.amountUsd, economics: req.economics },
-    deps
-  );
+  const refusal = await executionRecheck({ symbol: req.symbol, mint: req.mint, token: req.symbol, amountUsd: req.amountUsd }, deps);
   if (refusal) return refusal;
 
   // The margin deposited for the short: its size ÷ leverage.

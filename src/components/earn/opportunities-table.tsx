@@ -10,13 +10,13 @@ import { AssetCell, criticalWarnings, InfoTip, RowActions, SignedPercent } from 
 import { GradeBadge } from "@/components/grade-badge";
 import type { Activation } from "@/components/hedge/use-phoenix-activation";
 import type { CheckLine } from "@/components/scanner/check-list";
-import { breakEvenLabel, rowEstimates, type EarnSortKey, type SortDir } from "@/lib/earn-view";
+import { breakEvenLabel, holdExample, rowEstimates, type EarnSortKey, type SortDir } from "@/lib/earn-view";
 import { formatInteger } from "@/lib/math";
 import type { SpotRow } from "@/lib/scanner-model";
 
 export type EarnSort = { key: EarnSortKey; dir: SortDir };
 
-type Prepared = { row: SpotRow; lines: CheckLine[]; warnings: string[]; roc: number | null; breakEven: string };
+type Prepared = { row: SpotRow; lines: CheckLine[]; warnings: string[]; roc: number | null; breakEven: string; example: string };
 
 type TableProps = {
   rows: readonly SpotRow[];
@@ -40,7 +40,7 @@ const COLUMNS: { key: EarnSortKey; label: string; numeric: boolean; tip?: (holdD
     label: "Net ROC",
     numeric: true,
     tip: (d) =>
-      `Net return on capital: what the hedge earns a year on everything it ties up, after trading fees, assuming you hold it ${formatInteger(d)} days. Estimates at today's rate, not guaranteed.`,
+      `Net return on capital: what the hedge would earn a year on everything it ties up, after trading fees, for an example ${formatInteger(d)}-day hold (you can close any time). Estimates at today's rate, not guaranteed.`,
   },
   {
     key: "funding",
@@ -84,12 +84,14 @@ export function OpportunitiesTable(props: TableProps) {
     () =>
       rows.map((row) => {
         const lines = checkLinesFor(row, checksFor(row, amountUsd));
+        const e = rowEstimates(row, amountUsd, holdDays);
         return {
           row,
           lines,
           warnings: criticalWarnings(row, lines),
-          roc: rowEstimates(row, amountUsd, holdDays).returnOnCapital,
+          roc: e.returnOnCapital,
           breakEven: breakEvenLabel(row),
+          example: holdExample({ holdDays, ...e, breakEvenDays: row.breakEvenDays }),
         };
       }),
     [rows, amountUsd, holdDays]
@@ -137,20 +139,20 @@ function DesktopTable({ prepared, holdDays, amountUsd, sizeValid, sort, onSort, 
             return (
               <Fragment key={p.row.key}>
                 <tr className={cn("border-t first:border-t-0", open && "bg-muted/30")}>
-                  <td className="py-2.5 pr-3 pl-4">
+                  <td className="pt-2.5 pr-3 pb-1 pl-4">
                     <AssetCell row={p.row} warnings={p.warnings} starred={watched.includes(p.row.asset.key)} onStar={() => onStar(p.row.asset.key)} />
                   </td>
-                  <td className="px-3 py-2.5 text-right">
+                  <td className="px-3 pt-2.5 pb-1 text-right">
                     <SignedPercent value={p.roc} className="text-base font-semibold" />
                   </td>
-                  <td className="px-3 py-2.5 text-right">
+                  <td className="px-3 pt-2.5 pb-1 text-right">
                     <SignedPercent value={p.row.apr} className="text-foreground" />
                   </td>
-                  <td className="px-3 py-2.5 text-right whitespace-nowrap tabular-nums">{p.breakEven}</td>
-                  <td className="px-3 py-2.5">
+                  <td className="px-3 pt-2.5 pb-1 text-right whitespace-nowrap tabular-nums">{p.breakEven}</td>
+                  <td className="px-3 pt-2.5 pb-1">
                     <GradeBadge state={p.row} labels="risk" />
                   </td>
-                  <td className="py-2.5 pr-4 pl-3">
+                  <td className="pt-2.5 pr-4 pb-1 pl-3">
                     <RowActions
                       row={p.row}
                       activation={activation}
@@ -160,6 +162,11 @@ function DesktopTable({ prepared, holdDays, amountUsd, sizeValid, sort, onSort, 
                       onHedge={() => onHedge(p.row)}
                       onToggle={() => onToggle(p.row.key)}
                     />
+                  </td>
+                </tr>
+                <tr className={cn(open && "bg-muted/30")}>
+                  <td colSpan={6} className="px-4 pb-2.5 text-[13px] text-muted-foreground tabular-nums">
+                    {p.example}
                   </td>
                 </tr>
                 {open && (
@@ -233,6 +240,7 @@ function MobileCards({ prepared, holdDays, amountUsd, sizeValid, sort, onSort, e
                   <dd className="tabular-nums">{p.breakEven}</dd>
                 </div>
               </dl>
+              <p className="text-[13px] text-muted-foreground tabular-nums">{p.example}</p>
               <RowActions
                 row={p.row}
                 activation={activation}

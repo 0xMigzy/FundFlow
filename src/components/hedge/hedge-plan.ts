@@ -1,13 +1,17 @@
+import { holdExample } from "@/lib/earn-view";
 import { MAX_MARGIN_PEG_GAP } from "@/lib/efficient-option";
 import { failedChecks, hedgeChecks, NO_CHECK_INPUTS, type HedgeChecks } from "@/lib/hedge-checks";
 import type { MarginOption } from "@/lib/hedge-row";
 import {
   bpsOfUsd,
+  breakEvenDays,
+  dailyEarnedUsd,
   efficientCapitalUsd,
   efficientMaxLeverage,
   efficientTopUpUsd,
   formatLeverage,
   hedgeReturn,
+  holdNetUsd,
   liquidationPriceUsd,
   liquidationRise,
   MAX_HEDGE_LEVERAGE,
@@ -32,6 +36,8 @@ export type Plan = {
   /** USDC on Phoenix: the margin (Standard) or the haircut top-up (Efficient). */
   usdcOnPhoenixUsd: number;
   returnOnCapital: number | null;
+  /** "Hold 7 days: earn … · fees … · net … · fees paid back in …" (earn-view holdExample); null without a fee figure. */
+  example: string | null;
   /** Efficient only: the leverage it reaches with no top-up. */
   efficientMax: number | null;
   /** The market's limit at this size (5× without Phoenix's figures). */
@@ -52,11 +58,19 @@ export function plan(row: SpotRow, input: { amountUsd: number; holdDays: number;
   const feesUsd = feesBps === null ? null : bpsOfUsd(amountUsd, feesBps);
   const capitalUsd = option ? efficientCapitalUsd(amountUsd, option.discountBps, leverage) : standardCapitalUsd(amountUsd, leverage);
   const stakingYield = option?.kind === "staked" ? option.stakingYield : null;
-  const returnOnCapital = ownMargin
-    ? rowReturn(row, holdDays, leverage).returnOnCapital
-    : feesUsd === null
-      ? null
-      : hedgeReturn({ amountUsd, hourlyRate: row.hourlyRate, stakingYield, feesUsd, capitalUsd, holdDays }).returnOnCapital;
+  const projected = feesUsd === null ? null : hedgeReturn({ amountUsd, hourlyRate: row.hourlyRate, stakingYield, feesUsd, capitalUsd, holdDays });
+  const returnOnCapital = ownMargin ? rowReturn(row, holdDays, leverage).returnOnCapital : (projected?.returnOnCapital ?? null);
+  const example =
+    projected && feesUsd !== null
+      ? holdExample({
+          holdDays,
+          fundingUsd: projected.fundingUsd,
+          stakingUsd: projected.stakingUsd,
+          feesUsd,
+          netUsd: holdNetUsd({ fundingUsd: projected.fundingUsd, stakingUsd: projected.stakingUsd, feesUsd }),
+          breakEvenDays: breakEvenDays(feesUsd, dailyEarnedUsd(amountUsd, row.hourlyRate, stakingYield)),
+        })
+      : null;
   const limits = row.leverageLimits;
   const liquidationAt =
     limits && row.markPriceUsd !== null
@@ -88,6 +102,7 @@ export function plan(row: SpotRow, input: { amountUsd: number; holdDays: number;
     capitalUsd,
     usdcOnPhoenixUsd: option ? efficientTopUpUsd(amountUsd, option.discountBps, leverage) : capitalUsd - amountUsd,
     returnOnCapital,
+    example,
     efficientMax,
     marketMax: limits ? maxLeverageAt(limits, amountUsd) : MAX_HEDGE_LEVERAGE,
     liquidation:

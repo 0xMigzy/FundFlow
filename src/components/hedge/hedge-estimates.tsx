@@ -90,9 +90,9 @@ export function Estimates({
               />
             </div>
           </div>
-          <p>
-            <span className="font-mono tabular-nums">{formatInteger(p.holdDays)}</span>-day hold assumption
-            <span className="sr-only">: returns are estimated over this hold; you can close any time.</span>
+          <p className="basis-full tabular-nums">
+            {p.example ?? `${formatInteger(p.holdDays)}-day hold example`}
+            <span className="sr-only">. An example at today&apos;s rate, not a promise; you can close any time.</span>
           </p>
           {!sizeValid && (
             <span id={`${ids}-size-error`} className="basis-full text-destructive">
@@ -115,7 +115,7 @@ export function Estimates({
       </fieldset>
 
       <dl className="grid grid-cols-2 gap-2">
-        <Tile label="Return on capital" sub={`A year, after fees, ${formatInteger(p.holdDays)}-day hold, ${formatLeverage(p.leverage)}`}>
+        <Tile label="Return on capital" sub={`A year, after fees, ${formatInteger(p.holdDays)}-day example, ${formatLeverage(p.leverage)}`}>
           {p.returnOnCapital === null ? (
             "—"
           ) : (

@@ -3,11 +3,10 @@ import { describe, expect, it } from "vitest";
 import {
   breakEvenLabel,
   DEFAULT_SIZE_USD,
-  EFFICIENT_HOLD_DAYS,
+  EXAMPLE_HOLD_DAYS,
   freshnessBySource,
   freshnessOf,
-  hedgeTypeOf,
-  holdDaysFor,
+  holdExample,
   parseSizeUsd,
   riskLabel,
   riskRank,
@@ -16,7 +15,6 @@ import {
   sortRows,
   SOURCE_EXPECTED_MS,
   stableOrder,
-  STANDARD_HOLD_DAYS,
   worstFreshness,
   type EarnSortKey,
 } from "./earn-view";
@@ -46,19 +44,6 @@ function row(fields: Partial<RowFields> & { key: string }): SpotRow {
     asset: { key: `coin:${fields.symbol ?? "sol"}`, kind: "coin", symbol: fields.symbol ?? "SOL", name: "", image: "" },
   } as unknown as SpotRow;
 }
-
-describe("hold assumptions", () => {
-  it("are 7 days for Standard and 30 for Efficient", () => {
-    expect([holdDaysFor("standard"), holdDaysFor("efficient")]).toEqual([STANDARD_HOLD_DAYS, EFFICIENT_HOLD_DAYS]);
-    expect([STANDARD_HOLD_DAYS, EFFICIENT_HOLD_DAYS]).toEqual([7, 30]);
-  });
-
-  it("type a row by its margin: USDC is Standard, staked and unstaked tokens are Efficient", () => {
-    expect(hedgeTypeOf({ kind: "standard" })).toBe("standard");
-    expect(hedgeTypeOf({ kind: "staked" })).toBe("efficient");
-    expect(hedgeTypeOf({ kind: "efficient" })).toBe("efficient");
-  });
-});
 
 describe("parseSizeUsd", () => {
   it("reads plain and formatted dollars", () => {
@@ -158,7 +143,7 @@ describe("sortRows", () => {
   const c = row({ key: "k-c", symbol: "ETH", hourlyRate: 0.00005, breakEvenDays: null, grade: null });
   const d = row({ key: "k-d", symbol: "BTC", margin: "cbBTC", hourlyRate: 0.00005, breakEvenDays: 1, grade: "B" });
   const rows = [d, c, b, a];
-  const order = (key: EarnSortKey, dir: "asc" | "desc") => sortRows(rows, key, dir, STANDARD_HOLD_DAYS).map((r) => r.key);
+  const order = (key: EarnSortKey, dir: "asc" | "desc") => sortRows(rows, key, dir, EXAMPLE_HOLD_DAYS).map((r) => r.key);
 
   it("sorts by return on capital at the hold, ties by row key either way", () => {
     expect(order("roc", "desc")).toEqual(["k-a", "k-c", "k-d", "k-b"]);
@@ -194,7 +179,7 @@ describe("sortRows", () => {
   });
 
   it("leaves its input alone", () => {
-    sortRows(rows, "roc", "desc", STANDARD_HOLD_DAYS);
+    sortRows(rows, "roc", "desc", EXAMPLE_HOLD_DAYS);
     expect(rows.map((r) => r.key)).toEqual(["k-d", "k-c", "k-b", "k-a"]);
   });
 });
@@ -228,9 +213,9 @@ describe("rowEstimates", () => {
     marginOption: { discountBps: 2000 } as SpotRow["marginOption"],
   });
 
-  it.each([100, 1_000, 10_000])("prices a $%i standard hedge over the 7-day hold", (size) => {
+  it.each([100, 1_000, 10_000])("prices a $%i standard hedge over the 7-day example hold", (size) => {
     const k = size / 1000;
-    const e = rowEstimates(standard, size, STANDARD_HOLD_DAYS);
+    const e = rowEstimates(standard, size, EXAMPLE_HOLD_DAYS);
     expect(e.spotUsd).toBe(size);
     expect(e.shortUsd).toBe(size);
     expect(e.capitalUsd).toBeCloseTo(2000 * k, 9);
@@ -240,33 +225,67 @@ describe("rowEstimates", () => {
     expect(e.netUsd).toBeCloseTo(7.53 * k, 9);
     expect(e.returnOnCapital).toBeCloseTo((7.53 / 2000) * (365 / 7), 9);
     // The same yearly return as the row ranks by.
-    expect(e.returnOnCapital).toBeCloseTo(rowReturn(standard, STANDARD_HOLD_DAYS).returnOnCapital!, 12);
+    expect(e.returnOnCapital).toBeCloseTo(rowReturn(standard, EXAMPLE_HOLD_DAYS).returnOnCapital!, 12);
   });
 
-  it.each([100, 1_000, 10_000])("prices a $%i efficient JitoSOL hedge over the 30-day hold, staking included", (size) => {
+  it.each([100, 1_000, 10_000])("prices a $%i efficient JitoSOL hedge over the 7-day example hold, staking included", (size) => {
     const k = size / 1000;
-    const staking = (1000 * 0.06 * 30) / 365;
-    const e = rowEstimates(jito, size, EFFICIENT_HOLD_DAYS);
+    const staking = (1000 * 0.06 * 7) / 365;
+    const e = rowEstimates(jito, size, EXAMPLE_HOLD_DAYS);
     expect(e.capitalUsd).toBeCloseTo(1200 * k, 9);
-    expect(e.fundingUsd).toBeCloseTo(28.8 * k, 9);
+    expect(e.fundingUsd).toBeCloseTo(6.72 * k, 9);
     expect(e.stakingUsd).toBeCloseTo(staking * k, 9);
     expect(e.feesUsd).toBeCloseTo(1.7 * k, 9);
-    expect(e.netUsd).toBeCloseTo((28.8 + staking - 1.7) * k, 9);
-    expect(e.returnOnCapital).toBeCloseTo(((28.8 + staking - 1.7) / 1200) * (365 / 30), 9);
-    expect(e.returnOnCapital).toBeCloseTo(rowReturn(jito, EFFICIENT_HOLD_DAYS).returnOnCapital!, 12);
+    expect(e.netUsd).toBeCloseTo((6.72 + staking - 1.7) * k, 9);
+    expect(e.returnOnCapital).toBeCloseTo(((6.72 + staking - 1.7) / 1200) * (365 / 7), 9);
+    expect(e.returnOnCapital).toBeCloseTo(rowReturn(jito, EXAMPLE_HOLD_DAYS).returnOnCapital!, 12);
   });
 
   it("ties up less capital with leverage: USDC margin of size ÷ leverage, or no top-up at the token's maximum", () => {
-    expect(rowEstimates(standard, 1000, STANDARD_HOLD_DAYS, 2).capitalUsd).toBeCloseTo(1500, 9);
-    expect(rowEstimates(jito, 1000, EFFICIENT_HOLD_DAYS, 1.25).capitalUsd).toBeCloseTo(1000, 9);
-    expect(rowEstimates(standard, 1000, STANDARD_HOLD_DAYS, 2).returnOnCapital).toBeCloseTo(rowReturn(standard, STANDARD_HOLD_DAYS, 2).returnOnCapital!, 12);
+    expect(rowEstimates(standard, 1000, EXAMPLE_HOLD_DAYS, 2).capitalUsd).toBeCloseTo(1500, 9);
+    expect(rowEstimates(jito, 1000, EXAMPLE_HOLD_DAYS, 1.25).capitalUsd).toBeCloseTo(1000, 9);
+    expect(rowEstimates(standard, 1000, EXAMPLE_HOLD_DAYS, 2).returnOnCapital).toBeCloseTo(rowReturn(standard, EXAMPLE_HOLD_DAYS, 2).returnOnCapital!, 12);
   });
 
   it("shows a loss when fees outweigh the hold's funding", () => {
     const costly = row({ key: "phoenix|X", hourlyRate: 0.00001, feesBps: 50 });
-    const e = rowEstimates(costly, 1000, STANDARD_HOLD_DAYS);
+    const e = rowEstimates(costly, 1000, EXAMPLE_HOLD_DAYS);
     // $1.68 of funding against $5 of fees.
     expect(e.netUsd).toBeCloseTo(1.68 - 5, 9);
     expect(e.returnOnCapital!).toBeLessThan(0);
+  });
+});
+
+describe("holdExample", () => {
+  it("reads as the example sentence: funding, fees, net and payback over the hold", () => {
+    const standard = row({ key: "phoenix|JUP", hourlyRate: 0.00006, feesBps: 25.5 });
+    const e = rowEstimates(standard, 1000, EXAMPLE_HOLD_DAYS);
+    expect(holdExample({ holdDays: EXAMPLE_HOLD_DAYS, ...e, breakEvenDays: 2.55 / 1.44 })).toBe(
+      "Hold 7 days: earn $10.08 funding · fees $2.55 · net +$7.53 · fees paid back in 1.8 days"
+    );
+  });
+
+  it("shows a negative net honestly when the fees take longer than the hold", () => {
+    // $1.68 of funding against $5 of fees: 20.8 days to pay back.
+    const slow = rowEstimates(row({ key: "phoenix|X", hourlyRate: 0.00001, feesBps: 50 }), 1000, EXAMPLE_HOLD_DAYS);
+    expect(holdExample({ holdDays: EXAMPLE_HOLD_DAYS, ...slow, breakEvenDays: 5 / 0.24 })).toBe(
+      "Hold 7 days: earn $1.68 funding · fees $5 · net −$3.32 · fees paid back in 20.8 days"
+    );
+  });
+
+  it("adds staking after funding, and says when the fees aren't paid back at today's rate", () => {
+    expect(holdExample({ holdDays: 7, fundingUsd: 6.72, stakingUsd: 1.15, feesUsd: 1.7, netUsd: 6.17, breakEvenDays: 1.5 })).toBe(
+      "Hold 7 days: earn $6.72 funding + $1.15 staking · fees $1.70 · net +$6.17 · fees paid back in 1.5 days"
+    );
+    expect(holdExample({ holdDays: 7, fundingUsd: 0, stakingUsd: 0, feesUsd: 2, netUsd: -2, breakEvenDays: null })).toBe(
+      "Hold 7 days: earn $0 funding · fees $2 · net −$2 · fees not paid back at today's rate"
+    );
+  });
+
+  it("keeps a small hedge's cents readable instead of rounding them to $0.00", () => {
+    // $10 at 0.0015%/h: $0.0252 of funding over 7 days against $0.0284 of fees.
+    expect(holdExample({ holdDays: 7, fundingUsd: 0.0252, stakingUsd: 0, feesUsd: 0.0284, netUsd: -0.0032, breakEvenDays: 7.9 })).toBe(
+      "Hold 7 days: earn $0.025 funding · fees $0.028 · net −$0.0032 · fees paid back in 7.9 days"
+    );
   });
 });

@@ -7,7 +7,7 @@ import phoenixJson from "./__fixtures__/hedge/phoenix-hedge-ixs-sol.json";
 import blockhashSim from "./__fixtures__/hedge/simulation-blockhash-not-found.json";
 import okSim from "./__fixtures__/hedge/simulation-hedge-ok.json";
 import partialFillSim from "./__fixtures__/hedge/simulation-hedge-partial-fill.json";
-import { buildHedge, exitLiquidityRefusal, fundingRecheck, fundingRefusal, QUOTE_TTL_MS, type HedgeDeps, type HedgeEconomics } from "./hedge";
+import { buildHedge, exitLiquidityRefusal, fundingRecheck, fundingRefusal, QUOTE_TTL_MS, type HedgeDeps } from "./hedge";
 import { instructionFromJson } from "./hedge-tx";
 import { liquidationPriceUsd, liquidationRise, sellPriceLimitUsd } from "./math";
 import marketsJson from "./__fixtures__/phoenix-markets.json";
@@ -61,9 +61,7 @@ function deps(overrides: Partial<HedgeDeps> = {}): { deps: HedgeDeps; calls: Cal
   };
 }
 
-// A standard row's economics: 25 bps of fees, $2 of capital per $1, the 7-day Standard hold.
-const STANDARD: HedgeEconomics = { feesBps: 25, stakingYield: null, capitalPerDollar: 2, marginOption: null, holdDays: 7 };
-const request = { wallet: WALLET, symbol: "SOL", mint: SOL_MINT, amountUsd: 10, leverage: 1, economics: STANDARD };
+const request = { wallet: WALLET, symbol: "SOL", mint: SOL_MINT, amountUsd: 10, leverage: 1 };
 
 describe("buildHedge", () => {
   it("builds the hedge, simulates it and sets the compute limit 50% above the simulation", async () => {
@@ -253,44 +251,27 @@ describe("buildHedge", () => {
 
 describe("fundingRefusal", () => {
   it("refuses funding that no longer pays shorts", () => {
-    expect(fundingRefusal({ symbol: "SOL", hourlyRate: -0.00002, economics: STANDARD })).toEqual({
+    expect(fundingRefusal({ symbol: "SOL", hourlyRate: -0.00002 })).toEqual({
       ok: false,
       kind: "fundingChanged",
       message: "Funding on SOL no longer pays shorts (−17.5% a year now), so this hedge would lose money.",
     });
-    expect(fundingRefusal({ symbol: "SOL", hourlyRate: 0, economics: null })?.kind).toBe("fundingChanged");
+    expect(fundingRefusal({ symbol: "SOL", hourlyRate: 0 })?.kind).toBe("fundingChanged");
   });
 
-  it("refuses funding that no longer earns back the fees over the hold, and judges it at the row's hold", () => {
-    // 0.001%/h over 7 days is 16.8 bps, under 25 bps of fees; over 30 days it is 72 bps.
-    expect(fundingRefusal({ symbol: "SOL", hourlyRate: 0.00001, economics: STANDARD })).toEqual({
-      ok: false,
-      kind: "fundingChanged",
-      message: "At SOL's funding now (+8.8% a year), this hedge no longer earns back its fees over the 7-day hold.",
-    });
-    expect(fundingRefusal({ symbol: "SOL", hourlyRate: 0.00001, economics: { ...STANDARD, holdDays: 30 } })).toBeNull();
-  });
-
-  it("counts staking towards the fees", () => {
-    // 0.0002%/h over 30 days is 14.4 bps, under 17 bps of fees; 6% staking adds 49 bps.
-    const efficient: HedgeEconomics = { feesBps: 17, stakingYield: null, capitalPerDollar: 1.2, marginOption: { discountBps: 2000 }, holdDays: 30 };
-    expect(fundingRefusal({ symbol: "SOL", hourlyRate: 0.000002, economics: efficient })?.kind).toBe("fundingChanged");
-    expect(fundingRefusal({ symbol: "SOL", hourlyRate: 0.000002, economics: { ...efficient, stakingYield: 0.06 } })).toBeNull();
-  });
-
-  it("lets a paying hedge through, and without the row checks only that funding pays", () => {
-    expect(fundingRefusal({ symbol: "SOL", hourlyRate: 0.0001, economics: STANDARD })).toBeNull();
-    expect(fundingRefusal({ symbol: "SOL", hourlyRate: 0.00001, economics: null })).toBeNull();
+  it("lets any funding that pays shorts through, however slowly it earns back the fees", () => {
+    expect(fundingRefusal({ symbol: "SOL", hourlyRate: 0.0001 })).toBeNull();
+    expect(fundingRefusal({ symbol: "SOL", hourlyRate: 0.000001 })).toBeNull();
   });
 
   it("comes back from the simulate step in its verdict shape", () => {
-    expect(fundingRecheck({ symbol: "SOL", hourlyRate: -0.00002, economics: STANDARD })).toEqual({
+    expect(fundingRecheck({ symbol: "SOL", hourlyRate: -0.00002 })).toEqual({
       ok: false,
       expired: false,
       kind: "fundingChanged",
       message: "Funding on SOL no longer pays shorts (−17.5% a year now), so this hedge would lose money.",
     });
-    expect(fundingRecheck({ symbol: "SOL", hourlyRate: 0.0001, economics: STANDARD })).toBeNull();
+    expect(fundingRecheck({ symbol: "SOL", hourlyRate: 0.0001 })).toBeNull();
   });
 });
 
@@ -323,8 +304,9 @@ describe("buildHedge's re-checks before building", () => {
     expect(calls.jupiter).toEqual([]);
   });
 
-  it("refuses when funding no longer beats the fees over the 7-day hold", async () => {
-    expect(await buildHedge(request, deps({ fundingRate: async () => 0.00001 }).deps)).toMatchObject({ ok: false, kind: "fundingChanged" });
+  it("builds a hedge whose fees take longer than the 7-day example hold to pay back", async () => {
+    // 0.001%/h is 8.8% a year: 25 bps of fees take 10 days to earn back, and the hedge is still built.
+    expect((await buildHedge(request, deps({ fundingRate: async () => 0.00001 }).deps)).ok).toBe(true);
   });
 
   it("can't check a market Phoenix reports no funding for", async () => {

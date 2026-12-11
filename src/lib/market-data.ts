@@ -185,7 +185,7 @@ export type SpotData = {
   fetchedAt: number;
   /** When each source behind the rows last updated (src/lib/earn-view.ts). */
   freshness: SourceFreshness;
-  /** Standard hedges (USDC margin) that pay after fees at STANDARD_HOLD_DAYS, each with the margin tokens its perp takes. */
+  /** Standard hedges (USDC margin) on markets whose funding pays shorts, ranked over EXAMPLE_HOLD_DAYS, each with the margin tokens its perp takes. */
   rows: SpotRow[];
   /** Efficient hedges: every Phoenix market × margin token with a Jupiter quote, paying or not, best return on capital first. */
   efficientRows: SpotRow[];
@@ -327,8 +327,8 @@ async function loadMarginOptions(registry: readonly MarginAsset[], data: MarketD
 }
 
 /**
- * Earn's rows: standard hedges on Phoenix markets whose spot token passed the
- * Jupiter checks and that pay after fees, and efficient hedges on every
+ * Earn's rows: standard hedges on Phoenix markets that pay shorts and whose
+ * spot token passed the Jupiter checks, and efficient hedges on every paying
  * Phoenix market a margin token backs, with CoinGecko checks and grades.
  * Refreshed every 30 seconds with the market data; each slower source keeps
  * its own cache (stored data 5 minutes, checks 10, staking 15).

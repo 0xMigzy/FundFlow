@@ -9,7 +9,7 @@ export function EarnFooter({ holdDays, solanaLogo }: { holdDays: number; solanaL
     <footer className="flex flex-col gap-2 border-t pt-4 text-[13px] text-muted-foreground">
       <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
         <p className="flex flex-wrap items-center gap-x-2">
-          <span>Annualised returns after fees · {formatInteger(holdDays)}-day hold assumption</span>
+          <span>Annualised returns after fees · {formatInteger(holdDays)}-day hold example</span>
           <span aria-hidden="true">·</span>
           <Link href="/methodology" className="font-medium text-accent-foreground underline max-sm:inline-flex max-sm:min-h-11 max-sm:items-center">
             Data &amp; methodology

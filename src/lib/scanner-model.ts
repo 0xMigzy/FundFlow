@@ -21,7 +21,7 @@ import {
   type LeverageLimits,
 } from "@/lib/math";
 import { SPOT_QUOTE_MAX_AGE_SECONDS, type SpotQuote } from "@/lib/spot-quotes";
-import { EFFICIENT_HOLD_DAYS, STANDARD_HOLD_DAYS } from "@/lib/earn-view";
+import { EXAMPLE_HOLD_DAYS } from "@/lib/earn-view";
 import { historyKey, marketUrl, SPOT_PERP_SIZE_USD, SPOT_PERP_VENUE_ID, type VenueId } from "@/lib/venues";
 
 /** Market data older than this shows "Data delayed". */
@@ -39,8 +39,8 @@ export type ScannerVenue = { id: VenueId; name: string };
 /**
  * One hedge on a Phoenix market. `hourlyRate`, `feesBps`, `stakingYield` and
  * `capitalPerDollar` are what any hold's return is recomputed from (math.ts
- * rowReturn); `netApr` and `returnOnCapital` are that at the row's hold
- * (earn-view.ts holdDaysFor: Standard 7 days, Efficient 30).
+ * rowReturn); `netApr` and `returnOnCapital` are that over the example hold
+ * (earn-view.ts EXAMPLE_HOLD_DAYS), negative when the fees take longer.
  */
 export type SpotRow = HedgeRowFigures & {
   /** The market's history key; an efficient row's adds ":<token>". */
@@ -199,11 +199,12 @@ function hedgeRow(
 }
 
 /**
- * Standard hedges (USDC margin): one row per Phoenix market whose spot token
- * passes the Jupiter checks and that pays after fees at STANDARD_HOLD_DAYS,
- * best return on capital first. Fees, break-even and returns don't depend on
- * the amount: every cost and the funding scale with it. Each row carries the
- * margin tokens its perp takes, for the dialog's margin choice.
+ * Standard hedges (USDC margin): one row per Phoenix market whose funding pays
+ * shorts and whose spot token passes the Jupiter checks, however long its fees
+ * take to pay back, best return on capital over EXAMPLE_HOLD_DAYS first. Fees,
+ * break-even and returns don't depend on the amount: every cost and the
+ * funding scale with it. Each row carries the margin tokens its perp takes,
+ * for the dialog's margin choice.
  */
 export function buildSpotRows(input: {
   markets: readonly Market[];
@@ -234,7 +235,7 @@ export function buildSpotRows(input: {
       usdcSpotCostBps: quote.costBps,
       checkInputs: input.checkInputs?.[m.asset.key] ?? null,
       marginPeg: null,
-      holdDays: STANDARD_HOLD_DAYS,
+      holdDays: EXAMPLE_HOLD_DAYS,
       figures: {
         margin: "USDC",
         kind: "standard",
@@ -244,19 +245,18 @@ export function buildSpotRows(input: {
         marginOptions: marginOptionsFor(input.marginOptions ?? [], m.symbol),
       },
     });
-    // Only hedges that pay after fees.
-    if (row.returnOnCapital > 0) rows.push(row);
+    rows.push(row);
   }
   return rows.sort((a, b) => b.returnOnCapital - a.returnOnCapital || b.apr - a.apr);
 }
 
 /**
- * Efficient hedges: for each margin option with a Jupiter quote, one row on
- * the Phoenix market it backs, whether it pays or not. Fees are Phoenix's
- * (taker twice, spread) plus a $1,000 Jupiter round trip of the margin token.
- * The checks read the market's coin (will it last, entry basis against its
- * CoinGecko price) and the margin token (exit liquidity, peg). Best return on
- * capital at EFFICIENT_HOLD_DAYS first.
+ * Efficient hedges: for each margin option with a Jupiter quote whose market's
+ * funding pays shorts, one row on the Phoenix market it backs. Fees are
+ * Phoenix's (taker twice, spread) plus a $1,000 Jupiter round trip of the
+ * margin token. The checks read the market's coin (will it last, entry basis
+ * against its CoinGecko price) and the margin token (exit liquidity, peg).
+ * Best return on capital over EXAMPLE_HOLD_DAYS first.
  */
 export function buildEfficientRows(input: {
   markets: readonly Market[];
@@ -277,7 +277,7 @@ export function buildEfficientRows(input: {
   for (const option of input.marginOptions) {
     if (option.spotCostBps === null) continue;
     const m = input.markets.find((x) => x.venue.id === SPOT_PERP_VENUE_ID && x.symbol.toUpperCase() === option.perpSymbol);
-    if (!m) continue;
+    if (!m || m.apr <= 0) continue;
     const quote = input.quotes?.[m.asset.key];
     rows.push(
       hedgeRow(m, ctx, {
@@ -286,7 +286,7 @@ export function buildEfficientRows(input: {
         usdcSpotCostBps: quote && isSpotLegVerified(quote, input.spotMints?.[m.asset.key], nowSeconds) ? quote.costBps : null,
         checkInputs: { ...(input.checkInputs?.[m.asset.key] ?? NO_CHECK_INPUTS), liquidityUsd: option.exitLiquidityUsd, rwaUsd: null },
         marginPeg: option.peg && { symbol: option.token, limit: MAX_MARGIN_PEG_GAP, ...option.peg },
-        holdDays: EFFICIENT_HOLD_DAYS,
+        holdDays: EXAMPLE_HOLD_DAYS,
         figures: {
           margin: option.token,
           kind: option.kind,
@@ -307,7 +307,7 @@ export function gradeSummary(grade: Grade | null, facts: readonly string[]): str
   return facts.length ? `${head}: ${facts.join(", ")}` : head;
 }
 
-/** Overview's pick: the first coin (or TradFi market) in Earn's order; every row pays after fees. */
+/** Overview's pick: the first coin (or TradFi market) in Earn's order, the best return over the example hold. */
 export function topSpotRow(rows: readonly SpotRow[], kind: ScannerAsset["kind"]): SpotRow | null {
   return rows.find((r) => r.asset.kind === kind) ?? null;
 }

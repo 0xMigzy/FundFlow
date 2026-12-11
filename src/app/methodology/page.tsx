@@ -45,7 +45,7 @@ import {
 import { FUNDING_ROUNDING_PERCENT } from "@/lib/other-venues";
 import { SPOT_PRICE_MAX_DEVIATION } from "@/lib/scanner-model";
 import { SPOT_QUOTE_MAX_AGE_SECONDS } from "@/lib/spot-quotes";
-import { EFFICIENT_HOLD_DAYS, STANDARD_HOLD_DAYS } from "@/lib/earn-view";
+import { EXAMPLE_HOLD_DAYS } from "@/lib/earn-view";
 import { SPOT_PERP_SIZE_USD, VENUES } from "@/lib/venues";
 
 export const metadata: Metadata = { title: "Data & methodology" };
@@ -66,9 +66,9 @@ function workedExamples() {
   const daily = dailyFundingUsd(amount, hourlyRate);
   const fees = bpsOfUsd(amount, feesBps);
   const days = breakEvenDays(fees, daily) ?? 0;
-  const week = fundingOverDaysUsd(amount, hourlyRate, STANDARD_HOLD_DAYS);
+  const week = fundingOverDaysUsd(amount, hourlyRate, EXAMPLE_HOLD_DAYS);
   const rate = formatPercent(hourlyRate, { decimals: 4 });
-  const hold = formatInteger(STANDARD_HOLD_DAYS);
+  const hold = formatInteger(EXAMPLE_HOLD_DAYS);
   const intervalHours = 8;
   const perInterval = hourlyRate * 100 * intervalHours;
   return [
@@ -112,7 +112,7 @@ function workedExamples() {
       formula: `(${hold} days of earnings − fees) ÷ amount × 365 ÷ ${hold}`,
       plain: `What you keep over a ${hold}-day hold, as a yearly figure.`,
       example: `(${formatUsd(week)} − ${formatUsd(fees)}) ÷ ${formatUsd(amount)} × 365 ÷ ${hold} ≈ ${formatPercent(
-        netApr({ amountUsd: amount, hourlyRate, feesUsd: fees, holdDays: STANDARD_HOLD_DAYS })
+        netApr({ amountUsd: amount, hourlyRate, feesUsd: fees, holdDays: EXAMPLE_HOLD_DAYS })
       )}`,
     },
     {
@@ -120,7 +120,7 @@ function workedExamples() {
       formula: `(${hold} days of funding − fees) ÷ capital × 365 ÷ ${hold}`,
       plain: "Net APR divides by the hedge size; this divides by everything the hedge ties up: the spot plus the same in USDC margin.",
       example: `(${formatUsd(week)} − ${formatUsd(fees)}) ÷ ${formatUsd(standardCapitalUsd(amount))} × 365 ÷ ${hold} ≈ ${formatPercent(
-        returnOnCapital({ fundingUsd: week, stakingUsd: 0, feesUsd: fees, capitalUsd: standardCapitalUsd(amount), holdDays: STANDARD_HOLD_DAYS }) ?? 0
+        returnOnCapital({ fundingUsd: week, stakingUsd: 0, feesUsd: fees, capitalUsd: standardCapitalUsd(amount), holdDays: EXAMPLE_HOLD_DAYS }) ?? 0
       )}`,
     },
   ];
@@ -317,9 +317,12 @@ export default function MethodologyPage() {
             Buy a coin&apos;s Solana token on Jupiter with USDC, deposit the same amount of USDC on Phoenix as margin and
             short the same dollar size of the coin&apos;s perpetual there. If the price rises, the spot gains what the
             short loses, and the other way round. While shorts are paid, you collect funding every hour. The USDC margin
-            means a hedge ties up twice its size, so hedges are ranked by return on capital: {formatInteger(STANDARD_HOLD_DAYS)}{" "}
-            days of funding minus fees, over the spot plus the margin, as a yearly figure (Efficient hedges assume{" "}
-            {formatInteger(EFFICIENT_HOLD_DAYS)} days). Holds are calculation assumptions, not commitments. Both legs open in one
+            means a hedge ties up twice its size, so hedges are ranked by return on capital: {formatInteger(EXAMPLE_HOLD_DAYS)}{" "}
+            days of funding minus fees, over the spot plus the margin, as a yearly figure. The {formatInteger(EXAMPLE_HOLD_DAYS)}-day
+            hold is only an example (&ldquo;hold {formatInteger(EXAMPLE_HOLD_DAYS)} days and you&apos;d earn this&rdquo;), the same for
+            Standard and Efficient hedges: it never hides a market or blocks a hedge, and you can close any time. Earn lists
+            every market whose funding pays shorts and whose Solana token checks out on Jupiter, even when its fees take longer
+            than {formatInteger(EXAMPLE_HOLD_DAYS)} days to pay back; break-even shows how long. Both legs open in one
             transaction: it fills in full or not at all.
           </p>
         </div>
