@@ -40,11 +40,11 @@ import { otherVenueMarkets } from "@/lib/other-venues";
 import { fetchCollateralAssets, type MarginAsset } from "@/lib/phoenix-collateral";
 import { phoenixLeverageTiers } from "@/lib/phoenix-sdk";
 import { fetchStakePoolRate } from "@/lib/stake-pool";
-import { fetchPhoenixMarks, fetchSolanaFunding, withVenueFunding } from "@/lib/solana-funding";
+import { fetchPhoenixMarks, fetchSolanaFunding, liveRateKey, withVenueFunding, type SolanaFunding } from "@/lib/solana-funding";
 import { loadDayAgo } from "@/lib/day-ago";
 import { buildEfficientRows, buildSpotRows, xstockCoinId, type PhoenixLeverageTiers, type SpotRow } from "@/lib/scanner-model";
 import { loadSpotQuotes, type SpotQuote } from "@/lib/spot-quotes";
-import { historyKey, SOLANA_VENUE_IDS, SPOT_PERP_SIZE_USD, SPOT_PERP_VENUE_ID } from "@/lib/venues";
+import { historyKey, SOLANA_VENUE_IDS, SPOT_PERP_SIZE_USD, SPOT_PERP_VENUE_ID, type VenueId } from "@/lib/venues";
 
 const IDS_PER_REQUEST = 250;
 const HOUR = 3600;
@@ -65,10 +65,14 @@ export type MarketData = {
   spotMints: Record<string, string>;
   /** CoinGecko coin id of that token (the coin, or a stock's xStocks token), per asset key. */
   spotCoinIds: Record<string, string>;
+  /** Unix ms when each Solana venue's own funding API last answered; absent when it didn't. */
+  venueFetchedAt: Partial<Record<VenueId, number>>;
+  /** historyKey(venue, symbol) of markets whose current rate came from the venue's own API (the rest are CoinGecko's). */
+  venueRated: string[];
 };
 
-/** Joins CoinGecko tickers, coins, RWAs (with their xStocks token), mints and venue logos. */
-export async function buildMarketData(tickers: readonly IntervalTicker[], fetchedAt: number): Promise<MarketData> {
+/** Joins CoinGecko tickers, coins, RWAs (with their xStocks token), mints and venue logos; `live` is what the Solana venues' own APIs answered. */
+export async function buildMarketData(tickers: readonly IntervalTicker[], fetchedAt: number, live: SolanaFunding): Promise<MarketData> {
   const coinIds = tickers.flatMap((t) => (t.coinId ? [t.coinId] : []));
   const rwaIds = [...new Set(tickers.flatMap((t) => (t.rwaId ? [t.rwaId] : [])))].sort();
   const [coins, rwas, logos, mints, xstocks] = await Promise.all([
@@ -93,15 +97,19 @@ export async function buildMarketData(tickers: readonly IntervalTicker[], fetche
       spotCoinIds[m.asset.key] = coinId;
     }
   }
-  return { fetchedAt, markets, logos: venueLogos, spotMints, spotCoinIds };
+  const venueRated = tickers.flatMap((t) =>
+    live.rates[t.venueId as VenueId]?.[liveRateKey(t.symbol)] === undefined ? [] : [historyKey(t.venueId, t.symbol)]
+  );
+  return { fetchedAt, markets, logos: venueLogos, spotMints, spotCoinIds, venueFetchedAt: live.fetchedAt, venueRated };
 }
 
 /**
  * Market data's lifetime: CoinGecko updates /derivatives every 30 seconds on
- * every plan, and the Solana venues' tickers are one 250-ticker page, so a
- * refresh is one CoinGecko call plus the venues' own funding (free APIs): at
- * most 2 calls a minute per server instance against the plan's 500 a minute
- * and 500,000 a month.
+ * every plan, and the four Solana venues' ~310 perps take two 250-ticker pages
+ * (read one after the other), so a refresh is two CoinGecko calls plus the
+ * venues' own funding (free APIs): at most 4 calls a minute per server instance
+ * (~173,000 a month if refreshed nonstop) against the plan's 500 a minute and
+ * 500,000 a month; the other venues' 10-minute refresh adds ~225,000.
  */
 const MARKET_CACHE = { stale: 30, revalidate: 30, expire: 3600 };
 
@@ -119,7 +127,7 @@ export async function getMarketData(): Promise<MarketData> {
     db ? loadFundingIntervals(db).catch(missingTable(NO_INTERVALS)) : NO_INTERVALS,
     fetchSolanaFunding(),
   ]);
-  return buildMarketData(withVenueFunding(withFundingIntervals(tickers, intervals), live), fetchedAt);
+  return buildMarketData(withVenueFunding(withFundingIntervals(tickers, intervals), live.rates), fetchedAt, live);
 }
 
 /**

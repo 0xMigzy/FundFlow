@@ -1,4 +1,4 @@
-// Current funding on the three Solana venues, from each venue's own API (one
+// Current funding on the four Solana venues, from each venue's own API (one
 // call per venue for every market), so their markets use the venue's
 // full-precision rate. Checked 9 Dec 2026 against CoinGecko for three markets
 // each: same rate, same unit.
@@ -41,6 +41,19 @@ export async function fetchPhoenixFunding(): Promise<LiveRates> {
   return parsePhoenixStats(await res.json());
 }
 
+// Pacifica: GET https://api.pacifica.fi/api/v1/info/prices, a fraction per hour,
+// positive = longs pay shorts (https://docs.pacifica.fi/trading-on-pacifica/funding-rates.md).
+// `funding` is used, not `next_funding`: docs.pacifica.fi/api-documentation/api/rest-api/markets/get-prices.md
+// define `funding` as the rate of the funding epoch (hour) just past and `next_funding` as a
+// running TWAP estimate that moves every 5 s until settlement. `funding` is a fixed rate,
+// like the settled hours stored as history, so a market's current rate and its history
+// never mix an estimate with settled hours.
+// Keyed like CoinGecko's symbol ("BTC" → "BTC-PERP_USDC", upper case).
+export function parsePacificaPrices(json: unknown): LiveRates {
+  const { data } = z.object({ data: z.array(z.object({ symbol: z.string(), funding: num })) }).parse(json);
+  return upper(data.map((m) => [`${m.symbol}-PERP_USDC`, m.funding]));
+}
+
 // BULK: GET https://mainnet-api1.bulk.trade/api/v1/stats, funding.rates[symbol].current
 // as a fraction per hour (the response is cached by BULK for up to 10 minutes).
 export function parseBulkStats(json: unknown): LiveRates {
@@ -62,25 +75,35 @@ export function liveRateKey(coingeckoSymbol: string): string {
 
 const SOURCES: Partial<Record<VenueId, { url: string; parse: (json: unknown) => LiveRates }>> = {
   phoenix: { url: "https://perp-api.phoenix.trade/v1/markets/stats/latest", parse: parsePhoenixStats },
+  pacifica: { url: "https://api.pacifica.fi/api/v1/info/prices", parse: parsePacificaPrices },
   bulk: { url: "https://mainnet-api1.bulk.trade/api/v1/stats", parse: parseBulkStats },
   "backpack-futures": { url: "https://api.backpack.exchange/api/v1/markPrices", parse: parseBackpackMarkPrices },
 };
 
+export type SolanaFunding = {
+  rates: Partial<Record<VenueId, LiveRates>>;
+  /** Unix ms when each venue's API answered; a venue that didn't is absent. */
+  fetchedAt: Partial<Record<VenueId, number>>;
+};
+
 /** Each Solana venue's current rates; a venue that doesn't answer is left out (its CoinGecko rates stand). */
-export async function fetchSolanaFunding(): Promise<Partial<Record<VenueId, LiveRates>>> {
-  const entries = await Promise.all(
-    Object.entries(SOURCES).map(async ([venueId, source]) => {
+export async function fetchSolanaFunding(): Promise<SolanaFunding> {
+  const result: SolanaFunding = { rates: {}, fetchedAt: {} };
+  await Promise.all(
+    (Object.entries(SOURCES) as [VenueId, NonNullable<(typeof SOURCES)[VenueId]>][]).map(async ([venueId, source]) => {
       try {
         const res = await fetch(source.url, { signal: AbortSignal.timeout(8_000) });
         if (!res.ok) throw new Error(`returned ${res.status}`);
-        return [[venueId, source.parse(await res.json())] as const];
+        const json: unknown = await res.json();
+        result.fetchedAt[venueId] = Date.now();
+        result.rates[venueId] = source.parse(json);
       } catch (error) {
+        delete result.fetchedAt[venueId];
         console.error(`Funding from ${venueId}'s API unavailable, using CoinGecko's:`, error instanceof Error ? error.message : error);
-        return [];
       }
     })
   );
-  return Object.fromEntries(entries.flat());
+  return result;
 }
 
 /**

@@ -124,7 +124,12 @@ export async function getOtherPerpTickers(): Promise<{ tickers: PerpTicker[]; fe
   return { tickers: pages.flat(), fetchedAt: Date.now() };
 }
 
-/** Solana perp tickers, refreshed every 30 seconds: CoinGecko updates /derivatives every 30 seconds, and these venues fit one page. */
+/**
+ * Solana perp tickers, refreshed every 30 seconds (CoinGecko updates /derivatives
+ * every 30 seconds). The four venues list ~310 perps (11 Dec 2026: Phoenix 116,
+ * Backpack 89, Pacifica 80, BULK 35), so a refresh reads two 250-ticker pages:
+ * 2 calls per 30 s, at most 4 a minute per server instance.
+ */
 export async function getSolanaPerpTickers(): Promise<{ tickers: PerpTicker[]; fetchedAt: number }> {
   "use cache";
   cacheLife({ stale: 30, revalidate: 30, expire: 3600 });

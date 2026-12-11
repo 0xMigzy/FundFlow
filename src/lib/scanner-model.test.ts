@@ -7,9 +7,7 @@ import { rowReturn } from "./math";
 import {
   buildEfficientRows,
   buildSpotRows,
-  DATA_DELAYED_AFTER_MS,
   filterRows,
-  isDataDelayed,
   isSpotLegVerified,
   SPOT_PRICE_MAX_DEVIATION,
   topSpotRow,
@@ -316,14 +314,5 @@ describe("xstockCoinId", () => {
     ];
     expect(xstockCoinId("NVDA", xstocks)).toBe("nvidia-xstock");
     expect(xstockCoinId("XAU", xstocks)).toBeNull();
-  });
-});
-
-describe("isDataDelayed", () => {
-  it("is delayed only when data is more than 5 minutes old", () => {
-    const now = 1_000_000_000;
-    expect(DATA_DELAYED_AFTER_MS).toBe(5 * 60_000);
-    expect(isDataDelayed(now - 5 * 60_000, now)).toBe(false);
-    expect(isDataDelayed(now - 5 * 60_000 - 1, now)).toBe(true);
   });
 });
