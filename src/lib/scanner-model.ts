@@ -19,6 +19,7 @@ import {
 } from "@/lib/math";
 import { SPOT_QUOTE_MAX_AGE_SECONDS, type SpotQuote } from "@/lib/spot-quotes";
 import { EXAMPLE_HOLD_DAYS } from "@/lib/earn-view";
+import type { FundingAverage } from "@/lib/history";
 import { historyKey, marketUrl, SPOT_PERP_SIZE_USD, SPOT_PERP_VENUE_ID, type VenueId } from "@/lib/venues";
 
 export type Flag = "thinBook" | "fundingFlipped" | "marketClosed";
@@ -27,10 +28,43 @@ export type ScannerAsset = Pick<Asset, "key" | "kind" | "symbol" | "name" | "ima
 export type ScannerVenue = { id: VenueId; name: string };
 
 /**
- * One hedge on a Phoenix market. `hourlyRate`, `feesBps` and
- * `capitalPerDollar` are what any hold's return is recomputed from (math.ts
- * rowReturn); `netApr` and `returnOnCapital` are that over the example hold
+ * "Will it last" in three words, from the lasting check (CoinGecko median of
+ * other venues) and the stored history:
+ * - marketWide: Phoenix within ±50% of the median, or below it (the funding is paid across the market);
+ * - aboveMost: Phoenix above that band, up to "Phoenix only" (over twice the median, or the market pays shorts nothing);
+ * - unproven: no median (under 3 venues) or under 7 days of history (no grade yet).
+ */
+export type Lasting = "marketWide" | "aboveMost" | "unproven";
+
+/** See Lasting. */
+export function lastingOf(lasting: HedgeChecks["lasting"], history: readonly number[] | null): Lasting {
+  if (!lasting || history === null) return "unproven";
+  return lasting.verdict === "marketWide" || lasting.verdict === "belowMarket" ? "marketWide" : "aboveMost";
+}
+
+/** The market's tag: Crypto for a coin; a tokenised real-world asset's type (Stock, ETF, Commodity), TradFi when CoinGecko gives none we know. */
+export function marketCategory(asset: Pick<Asset, "kind" | "assetType">): string {
+  if (asset.kind === "coin") return "Crypto";
+  switch (asset.assetType) {
+    case "stock":
+      return "Stock";
+    case "etf":
+      return "ETF";
+    case "commodity":
+      return "Commodity";
+    default:
+      return "TradFi";
+  }
+}
+
+/**
+ * One hedge on a Phoenix market. Yields are on the funding basis
+ * `avgHourlyRate` (the 7-day average of Phoenix's hourly funding): any hold's
+ * return is recomputed from it, `feesBps` and `capitalPerDollar` (earn-view.ts
+ * earnReturn); `netApr` and `returnOnCapital` are that over the example hold
  * (earn-view.ts EXAMPLE_HOLD_DAYS), negative when the fees take longer.
+ * `hourlyRate` and `apr` stay live: the listing rule, the checks and the
+ * pre-sign rechecks read them.
  */
 export type SpotRow = {
   /** The market's history key. */
@@ -39,8 +73,16 @@ export type SpotRow = {
   venue: ScannerVenue;
   symbol: string;
   marketUrl: string;
+  /** Phoenix's current hourly rate (live): who pays whom now, the checks and execution's rechecks. */
   hourlyRate: number;
+  /** fundingAprFromHourlyRate(hourlyRate): live, like hourlyRate. */
   apr: number;
+  /** The yields' funding basis: mean of the stored hourly rates over the last 7 days (what exists when under 7), `hourlyRate` with none. */
+  avgHourlyRate: number;
+  /** Days of hours behind avgHourlyRate (hours ÷ 24, at most 7); null when it fell back to the current rate. */
+  avgDays: number | null;
+  /** The current rate shown as the next hour's estimate (= hourlyRate); not used in the yields. */
+  nextHourRate: number;
   openInterestUsd: number;
   volume24hUsd: number;
   spreadPercent: number | null;
@@ -60,6 +102,13 @@ export type SpotRow = {
   checks: HedgeChecks;
   /** What the checks read, for that rerun; null without CoinGecko data. */
   checkInputs: CheckInputs | null;
+  /** Venues behind the CoinGecko median; null without one. */
+  medianVenues: number | null;
+  lasting: Lasting;
+  /** The spot token's exit liquidity (CoinGecko, top Solana pools); null without data. */
+  spotLiquidityUsd: number | null;
+  /** "Crypto", "Stock", "ETF", "Commodity" or "TradFi". */
+  category: string;
   /** graded, or building while the market has under 7 days of history. */
   status: "graded" | "building";
   grade: Grade | null;
@@ -103,6 +152,7 @@ const isThin = (m: { openInterestUsd: number; volume24hUsd: number }) =>
 
 type RowContext = {
   weeks: Record<string, number[] | null>;
+  averages?: Record<string, FundingAverage>;
   dayAgoRates?: Record<string, number>;
   usOpen: boolean;
   leverageTiers?: PhoenixLeverageTiers;
@@ -127,8 +177,10 @@ function hedgeRow(m: Market, ctx: RowContext, row: { spotCostBps: number; checkI
   const perpFeesBps = spotPerpFeesBps({ perpTakerFeeBps: m.venue.takerFeeBps, perpSpreadPercent: m.spreadPercent ?? 0, spotCostBps: 0 });
   const feesBps = perpFeesBps + row.spotCostBps;
   const capitalPerDollar = standardCapitalUsd(1);
-  const projected = rowReturn({ hourlyRate: m.hourlyRate, feesBps, stakingYield: null, capitalPerDollar }, row.holdDays);
-  const days = breakEvenDays(bpsOfUsd(SPOT_PERP_SIZE_USD, feesBps), dailyEarnedUsd(SPOT_PERP_SIZE_USD, m.hourlyRate, null));
+  const average = ctx.averages?.[marketKey] ?? null;
+  const avgHourlyRate = average?.hourlyRate ?? m.hourlyRate;
+  const projected = rowReturn({ hourlyRate: avgHourlyRate, feesBps, stakingYield: null, capitalPerDollar }, row.holdDays);
+  const days = breakEvenDays(bpsOfUsd(SPOT_PERP_SIZE_USD, feesBps), dailyEarnedUsd(SPOT_PERP_SIZE_USD, avgHourlyRate, null));
   const checks = hedgeChecks({
     ...(row.checkInputs ?? NO_CHECK_INPUTS),
     apr: m.apr,
@@ -154,6 +206,9 @@ function hedgeRow(m: Market, ctx: RowContext, row: { spotCostBps: number; checkI
     marketUrl: marketUrl(m.venue.id, m.symbol),
     hourlyRate: m.hourlyRate,
     apr: m.apr,
+    avgHourlyRate,
+    avgDays: average?.days ?? null,
+    nextHourRate: m.hourlyRate,
     openInterestUsd: m.openInterestUsd,
     volume24hUsd: m.volume24hUsd,
     spreadPercent: m.spreadPercent,
@@ -166,6 +221,10 @@ function hedgeRow(m: Market, ctx: RowContext, row: { spotCostBps: number; checkI
     returnOnCapital: projected.returnOnCapital ?? 0,
     checks,
     checkInputs: row.checkInputs,
+    medianVenues: row.checkInputs?.median?.venues ?? null,
+    lasting: lastingOf(checks.lasting, history),
+    spotLiquidityUsd: row.checkInputs?.liquidityUsd ?? null,
+    category: marketCategory(m.asset),
     status: graded.grade === null ? "building" : "graded",
     grade: graded.grade,
     failed: graded.failed,
@@ -186,6 +245,8 @@ function hedgeRow(m: Market, ctx: RowContext, row: { spotCostBps: number; checkI
 export function buildSpotRows(input: {
   markets: readonly Market[];
   weeks: Record<string, number[] | null>;
+  /** Mean hourly funding over the last 7 days per history key (history.ts fundingAverage); absent: the yields use the current rate. */
+  averages?: Record<string, FundingAverage>;
   quotes: Record<string, SpotQuote>;
   /** Solana mint of each asset's spot token, from CoinGecko. */
   spotMints: Record<string, string>;
@@ -197,7 +258,13 @@ export function buildSpotRows(input: {
   /** Phoenix's leverage tiers per market (phoenix-sdk.ts phoenixLeverageTiers). */
   leverageTiers?: PhoenixLeverageTiers;
 }): SpotRow[] {
-  const ctx: RowContext = { weeks: input.weeks, dayAgoRates: input.dayAgoRates, usOpen: isUsStockMarketOpen(input.now), leverageTiers: input.leverageTiers };
+  const ctx: RowContext = {
+    weeks: input.weeks,
+    averages: input.averages,
+    dayAgoRates: input.dayAgoRates,
+    usOpen: isUsStockMarketOpen(input.now),
+    leverageTiers: input.leverageTiers,
+  };
   const nowSeconds = input.now.getTime() / 1000;
   const rows: SpotRow[] = [];
   for (const m of input.markets) {

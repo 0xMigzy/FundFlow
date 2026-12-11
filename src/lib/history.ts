@@ -4,7 +4,7 @@
 import type { Client } from "@libsql/client";
 import { z } from "zod";
 
-import { hourlyRateFromPercent } from "@/lib/math";
+import { fundingAprFromHourlyRate, hourlyRateFromPercent, mean } from "@/lib/math";
 import { historyKey, historySymbol, type VenueId } from "@/lib/venues";
 
 const HOUR = 3600;
@@ -12,7 +12,10 @@ const HOUR = 3600;
 export const HISTORY_HOURS = 168;
 /** Hours that must be present in that window; a few may be missing, none are filled in. */
 export const HISTORY_MIN_HOURS = 160;
-const RETENTION_SECONDS = 8 * 24 * HOUR;
+const DAY = 24 * HOUR;
+const RETENTION_SECONDS = 8 * DAY;
+/** Days the funding history chart shows, today (UTC, so far) included. */
+export const CHART_DAYS = 30;
 
 export type HistoryPoint = { hour: number; ratePerHour: number };
 
@@ -146,6 +149,71 @@ export function weekFrom(points: readonly HistoryPoint[], currentHour: number): 
   return [...inWindow.entries()].sort((a, b) => a[0] - b[0]).map(([, rate]) => rate);
 }
 
+/** A market's mean hourly funding over the 7-day window and the days of hours behind it (hours present ÷ 24, at most 7). */
+export type FundingAverage = { hourlyRate: number; days: number };
+
+/**
+ * The mean of the stored hourly rates in the 168 hours up to and including
+ * `currentHour`, however few there are (a market under 7 days old averages
+ * what exists); null with none. Missing hours are left out, never filled in.
+ */
+export function fundingAverage(points: readonly HistoryPoint[], currentHour: number): FundingAverage | null {
+  const start = currentHour - (HISTORY_HOURS - 1) * HOUR;
+  const inWindow = new Map<number, number>();
+  for (const p of points) if (p.hour >= start && p.hour <= currentHour) inWindow.set(p.hour, p.ratePerHour);
+  const hourlyRate = mean([...inWindow.values()]);
+  return hourlyRate === null ? null : { hourlyRate, days: inWindow.size / 24 };
+}
+
+/** One UTC day of the funding chart: "2026-12-01" and that day's mean hourly rate as a yearly rate; null for a day without data. */
+export type FundingDay = { date: string; apr: number | null };
+
+/** GET /api/funding-history's body. */
+export type FundingHistory = {
+  symbol: string;
+  /** CHART_DAYS UTC days, oldest first, ending today. */
+  days: FundingDay[];
+  /** Mean of the days with data; null with none. */
+  averageApr: number | null;
+  /** Share (0–1) of the days with data whose funding paid shorts; null with none. */
+  positiveShare: number | null;
+  daysWithData: number;
+  from: string;
+  to: string;
+};
+
+/** The first hour of the chart window ending on `nowSeconds`'s UTC day: midnight UTC CHART_DAYS − 1 days earlier. */
+export function chartStartSeconds(nowSeconds: number): number {
+  return Math.floor(nowSeconds / DAY) * DAY - (CHART_DAYS - 1) * DAY;
+}
+
+/**
+ * The CHART_DAYS UTC days ending on `nowSeconds`'s day, each the yearly rate of
+ * the mean of that day's observed hourly rates (today's so far), null for a
+ * day with none, with their summary. Points outside the window are ignored.
+ */
+export function dailyFunding(symbol: string, points: readonly HistoryPoint[], nowSeconds: number): FundingHistory {
+  const start = chartStartSeconds(nowSeconds);
+  const hours = new Map<number, number>();
+  for (const p of points) if (p.hour >= start && p.hour < start + CHART_DAYS * DAY) hours.set(p.hour, p.ratePerHour);
+  const byDay: number[][] = Array.from({ length: CHART_DAYS }, () => []);
+  for (const [hour, rate] of hours) byDay[Math.floor((hour - start) / DAY)].push(rate);
+  const days = byDay.map((rates, i) => {
+    const hourly = mean(rates);
+    return { date: new Date((start + i * DAY) * 1000).toISOString().slice(0, 10), apr: hourly === null ? null : fundingAprFromHourlyRate(hourly) };
+  });
+  const aprs = days.flatMap((d) => (d.apr === null ? [] : [d.apr]));
+  return {
+    symbol,
+    days,
+    averageApr: mean(aprs),
+    positiveShare: mean(aprs.map((apr) => (apr > 0 ? 1 : 0))),
+    daysWithData: aprs.length,
+    from: days[0].date,
+    to: days[CHART_DAYS - 1].date,
+  };
+}
+
 /** The 168 hours up to and including `currentHour`, oldest first, null for each hour with no stored point. */
 export function hourlySlots(points: readonly HistoryPoint[], currentHour: number): (number | null)[] {
   const start = currentHour - (HISTORY_HOURS - 1) * HOUR;
@@ -206,10 +274,20 @@ async function loadPoints(db: Client, currentHour: number): Promise<Map<string, 
   return points;
 }
 
-/** Every stored market's last 7 days (see weekFrom), keyed by historyKey; null while still building. */
-export async function loadWeeks(db: Client, currentHour: number): Promise<Record<string, number[] | null>> {
+/** Every stored market's last 7 days (see weekFrom) and its mean hourly funding over them (see fundingAverage), keyed by historyKey. */
+export async function loadWeekStats(
+  db: Client,
+  currentHour: number
+): Promise<{ weeks: Record<string, number[] | null>; averages: Record<string, FundingAverage> }> {
   const points = await loadPoints(db, currentHour);
-  return Object.fromEntries([...points].map(([key, list]) => [key, weekFrom(list, currentHour)]));
+  const weeks: Record<string, number[] | null> = {};
+  const averages: Record<string, FundingAverage> = {};
+  for (const [key, list] of points) {
+    weeks[key] = weekFrom(list, currentHour);
+    const average = fundingAverage(list, currentHour);
+    if (average) averages[key] = average;
+  }
+  return { weeks, averages };
 }
 
 /** Every stored market's 168 hours ending at `currentHour`, hour-aligned (see hourlySlots), keyed by historyKey. */

@@ -15,10 +15,13 @@ const KEYED_GAP_MS = 1_100;
 const orderSchema = z.object({
   inAmount: z.string(),
   outAmount: z.string(),
+  /** A fraction despite its name (0.0006 = 0.06%), as a decimal string. */
+  priceImpactPct: z.string().nullable().optional(),
   errorMessage: z.string().nullable().optional(),
 });
 
-async function quote(inputMint: string, outputMint: string, amount: bigint) {
+/** One /order quote without a taker: no transaction, just the route's amounts. */
+async function order(inputMint: string, outputMint: string, amount: bigint) {
   const apiKey = process.env.JUPITER_API_KEY;
   const params = new URLSearchParams({ inputMint, outputMint, amount: amount.toString() });
   const res = await fetch(`${BASE_URL}/order?${params}`, {
@@ -26,10 +29,22 @@ async function quote(inputMint: string, outputMint: string, amount: bigint) {
     signal: AbortSignal.timeout(10_000),
   });
   if (!res.ok) throw new Error(`Jupiter /order returned ${res.status}`);
-  const order = orderSchema.parse(await res.json());
-  if (order.errorMessage) throw new Error(`Jupiter /order: ${order.errorMessage}`);
-  await sleep(apiKey ? KEYED_GAP_MS : KEYLESS_GAP_MS);
-  return BigInt(order.outAmount);
+  const parsed = orderSchema.parse(await res.json());
+  if (parsed.errorMessage) throw new Error(`Jupiter /order: ${parsed.errorMessage}`);
+  return parsed;
+}
+
+async function quote(inputMint: string, outputMint: string, amount: bigint) {
+  const { outAmount } = await order(inputMint, outputMint, amount);
+  await sleep(process.env.JUPITER_API_KEY ? KEYED_GAP_MS : KEYLESS_GAP_MS);
+  return BigInt(outAmount);
+}
+
+/** What `amountUsd` of USDC buys of a token on Jupiter now: raw units out and the price impact as a fraction (null when Jupiter gives none). */
+export async function jupiterBuyQuote(mint: string, amountUsd: number): Promise<{ tokensOut: string; priceImpactPct: number | null }> {
+  const { outAmount, priceImpactPct } = await order(USDC_MINT, mint, BigInt(Math.round(amountUsd * 10 ** USDC_DECIMALS)));
+  const impact = priceImpactPct == null ? NaN : Number(priceImpactPct);
+  return { tokensOut: outAmount, priceImpactPct: Number.isFinite(impact) ? impact : null };
 }
 
 /**

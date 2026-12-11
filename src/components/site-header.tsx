@@ -21,11 +21,12 @@ async function WalletWithPrices() {
   return <WalletButton prices={prices} />;
 }
 
+/** Floating header bar: logo (to Earn), the main nav, the theme switch and the wallet. */
 export function SiteHeader() {
   return (
-    <header className="border-b">
-      <div className="mx-auto box-content flex max-w-[960px] items-center gap-4 px-6 py-3 max-sm:gap-2 max-sm:px-4 max-sm:py-2.5">
-        <Link href="/" aria-label="FundFlow home" className="flex min-h-11 min-w-0 shrink items-center">
+    <header className="px-6 pt-4 max-sm:px-3 max-sm:pt-3">
+      <div className="mx-auto flex max-w-[1248px] items-center gap-4 rounded-lg border bg-background px-3 py-2 max-sm:gap-2 max-sm:px-2 max-sm:py-1.5">
+        <Link href="/earn" aria-label="FundFlow, go to Earn" className="flex min-h-11 min-w-0 shrink items-center px-1">
           <Image
             src="/fundflow-logo-light.png"
             alt="FundFlow"

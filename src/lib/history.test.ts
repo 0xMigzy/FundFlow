@@ -5,11 +5,14 @@ import backpackHistory from "./__fixtures__/venues/backpack-funding-history.json
 import pacificaJson from "./__fixtures__/pacifica-funding-btc.json";
 import phoenixJson from "./__fixtures__/phoenix-funding-jup.json";
 import {
+  CHART_DAYS,
+  dailyFunding,
+  fundingAverage,
   HISTORY_HOURS,
   HISTORY_MIN_HOURS,
   hourlySlots,
   latestHours,
-  loadWeeks,
+  loadWeekStats,
   migrateHistory,
   parseBackpackRates,
   parseBulkRates,
@@ -125,10 +128,15 @@ describe("history store", () => {
     await saveHistory(db, "phoenix", "SOL", week);
     await saveHistory(db, "bulk", "SOL-USD", week.slice(0, 3));
 
-    const weeks = await loadWeeks(db, now);
+    const { weeks, averages } = await loadWeekStats(db, now);
     expect(weeks["phoenix|SOL"]).toHaveLength(168);
     expect(weeks["phoenix|SOL"]![167]).toBe(0.00002); // newest last
     expect(weeks["bulk|SOL-USD"]).toBeNull();
+    expect(averages["phoenix|SOL"].hourlyRate).toBeCloseTo(0.000015, 15);
+    expect(averages["phoenix|SOL"].days).toBe(7);
+    // Still building, but its 3 hours are averaged.
+    expect(averages["bulk|SOL-USD"].hourlyRate).toBeCloseTo(0.00002 * (2 / 3) + 0.00001 / 3, 15);
+    expect(averages["bulk|SOL-USD"].days).toBe(3 / 24);
   });
 
   it("replaces a stored hour instead of duplicating it", async () => {
@@ -164,5 +172,64 @@ describe("Backpack funding history", () => {
       { hour: Date.parse("2026-12-09T15:00:00Z") / 1000, ratePerHour: -0.000009833 },
       { hour: Date.parse("2026-12-09T14:00:00Z") / 1000, ratePerHour: -0.000019524 },
     ]);
+  });
+});
+
+describe("fundingAverage", () => {
+  const now = 1796763600;
+
+  it("averages the hours stored in the last 7 days, over 7 days at most", () => {
+    const points = Array.from({ length: 200 }, (_, i) => ({ hour: now - i * HOUR, ratePerHour: i < HISTORY_HOURS ? 0.00001 : 1 }));
+    expect(fundingAverage(points, now)).toEqual({ hourlyRate: expect.closeTo(0.00001, 15), days: 7 });
+  });
+
+  it("averages what exists under 7 days and leaves gaps out", () => {
+    const fourDays = Array.from({ length: 96 }, (_, i) => ({ hour: now - i * HOUR, ratePerHour: i % 2 ? -0.00001 : 0.00003 }));
+    expect(fundingAverage(fourDays, now)).toEqual({ hourlyRate: expect.closeTo(0.00001, 15), days: 4 });
+    // Hours after the current one don't count.
+    expect(fundingAverage([{ hour: now + HOUR, ratePerHour: 0.00001 }], now)).toBeNull();
+  });
+
+  it("is null without history, so the row falls back to the current rate", () => {
+    expect(fundingAverage([], now)).toBeNull();
+  });
+});
+
+describe("dailyFunding", () => {
+  // 11 Dec 2026, 06:30 UTC.
+  const day = 24 * HOUR;
+  const midnight = Math.floor(Date.UTC(2026, 11, 11) / 1000);
+  const nowSeconds = midnight + 6.5 * HOUR;
+
+  it("buckets 30 UTC days ending today, each the yearly rate of that day's mean hourly rate", () => {
+    const points = [
+      // Today so far: two hours.
+      { hour: midnight, ratePerHour: 0.00002 },
+      { hour: midnight + 5 * HOUR, ratePerHour: 0.00004 },
+      // Yesterday's last hour.
+      { hour: midnight - HOUR, ratePerHour: -0.00001 },
+      // The first day of the window.
+      { hour: midnight - 29 * day, ratePerHour: 0.00001 },
+      // Before the window: ignored.
+      { hour: midnight - 29 * day - HOUR, ratePerHour: 1 },
+    ];
+    const h = dailyFunding("SOL", points, nowSeconds);
+    expect(h.days).toHaveLength(CHART_DAYS);
+    expect(h.from).toBe("2026-11-12");
+    expect(h.to).toBe("2026-12-11");
+    expect(h.days[0]).toEqual({ date: "2026-11-12", apr: expect.closeTo(0.00001 * 8760, 9) });
+    expect(h.days[28]).toEqual({ date: "2026-12-10", apr: expect.closeTo(-0.00001 * 8760, 9) });
+    expect(h.days[29]).toEqual({ date: "2026-12-11", apr: expect.closeTo(0.00003 * 8760, 9) });
+    // Days without data stay null, never filled in.
+    expect(h.days.slice(1, 28).every((d) => d.apr === null)).toBe(true);
+    expect(h.daysWithData).toBe(3);
+    expect(h.positiveShare).toBeCloseTo(2 / 3, 12);
+    expect(h.averageApr).toBeCloseTo(((0.00001 - 0.00001 + 0.00003) * 8760) / 3, 9);
+  });
+
+  it("reports no average or positive share without data", () => {
+    const h = dailyFunding("SOL", [], nowSeconds);
+    expect(h).toMatchObject({ symbol: "SOL", averageApr: null, positiveShare: null, daysWithData: 0 });
+    expect(h.days.every((d) => d.apr === null)).toBe(true);
   });
 });

@@ -14,7 +14,7 @@ export default function ScanPage() {
   return (
     <Suspense
       fallback={
-        <div className="mx-auto flex w-full max-w-[1200px] flex-col gap-6 max-sm:gap-5">
+        <div className="mx-auto flex w-full max-w-[1200px] flex-col gap-5">
           <ScanHeader />
           <ScannerSkeleton />
         </div>

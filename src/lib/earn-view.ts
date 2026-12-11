@@ -11,18 +11,64 @@ import {
   holdNetUsd,
   rowReturn,
   standardCapitalUsd,
+  type HedgeReturn,
 } from "@/lib/math";
-import type { SpotRow } from "@/lib/scanner-model";
+import type { Lasting, SpotRow } from "@/lib/scanner-model";
 
 // ---------------------------------------------------------------------------
 // The example hold
 
 /**
- * Days every return is worked out over: an example ("hold 7 days and you'd
- * earn X"), never a filter, a rule or a commitment. A row whose example nets
- * below zero is still listed, as it is.
+ * The hold every row is listed and ranked by: the scanner lists the rows that
+ * net above zero over it (scannerRows); the hold you pick only changes the
+ * figures.
  */
 export const EXAMPLE_HOLD_DAYS = 7;
+
+/** The holds Earn's scanner offers: Net APR spreads the round trip's fees over each. */
+export const HOLD_OPTIONS = [7, 30, 90] as const;
+
+// ---------------------------------------------------------------------------
+// The funding basis
+
+type BasisRow = Pick<SpotRow, "avgHourlyRate" | "feesBps" | "stakingYield" | "capitalPerDollar">;
+
+/**
+ * A row's projected return held `holdDays` at `leverage`, per $1 hedged, on its
+ * funding basis (avgHourlyRate, the 7-day average): math.ts rowReturn
+ * unchanged. `.netApr` is the Net APR at that hold (fees spread over it),
+ * `.returnOnCapital` the yearly return on everything the hedge ties up. The
+ * size doesn't change either: every cost and the funding scale with it.
+ */
+export function earnReturn(row: BasisRow, holdDays: number, leverage = 1): HedgeReturn {
+  return rowReturn({ hourlyRate: row.avgHourlyRate, feesBps: row.feesBps, stakingYield: row.stakingYield, capitalPerDollar: row.capitalPerDollar }, holdDays, leverage);
+}
+
+/** "7d", "4d" or "18h": the history behind the funding basis; "now" when it fell back to the current rate. */
+export function fundingBasisLabel(row: Pick<SpotRow, "avgDays">): string {
+  if (row.avgDays === null) return "now";
+  const hours = Math.round(row.avgDays * 24);
+  return hours < 24 ? `${formatInteger(hours)}h` : `${formatInteger(Math.round(hours / 24))}d`;
+}
+
+const LASTING: Record<Lasting, string> = { marketWide: "Market-wide", aboveMost: "Above most venues", unproven: "Unproven" };
+
+/** "Will it last" in words (scanner-model.ts Lasting). */
+export function lastingLabel(lasting: Lasting): string {
+  return LASTING[lasting];
+}
+
+/**
+ * The scanner's rows: those that net above zero at the example hold, by risk
+ * grade, then Net APR at `holdDays` (the hold changes the order of equal
+ * grades and the figures, never which rows are listed).
+ */
+export function scannerRows(rows: readonly SpotRow[], holdDays: number): SpotRow[] {
+  const netAt = new Map(rows.map((r) => [r.key, earnReturn(r, holdDays).netApr]));
+  return rows
+    .filter((r) => earnReturn(r, EXAMPLE_HOLD_DAYS).netApr > 0)
+    .sort((a, b) => riskRank(a) - riskRank(b) || netAt.get(b.key)! - netAt.get(a.key)! || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
+}
 
 // ---------------------------------------------------------------------------
 // Size per leg
@@ -104,10 +150,10 @@ export function riskRank(row: Pick<SpotRow, "grade">): number {
 // ---------------------------------------------------------------------------
 // Break-even
 
-/** "3.0 days"; "Not at today's rate" when funding earns nothing; "—" without a figure. */
-export function breakEvenLabel(row: Pick<SpotRow, "breakEvenDays" | "hourlyRate">): string {
+/** "3.0 days"; "Not at this funding" when the funding basis earns nothing; "—" without a figure. */
+export function breakEvenLabel(row: Pick<SpotRow, "breakEvenDays" | "avgHourlyRate">): string {
   if (row.breakEvenDays !== null) return Number.isFinite(row.breakEvenDays) ? formatDecimalDays(row.breakEvenDays) : "—";
-  return row.hourlyRate <= 0 ? "Not at today's rate" : "—";
+  return row.avgHourlyRate <= 0 ? "Not at this funding" : "—";
 }
 
 // ---------------------------------------------------------------------------
@@ -120,7 +166,7 @@ export type SortDir = "asc" | "desc";
 function sortValue(row: SpotRow, key: Exclude<EarnSortKey, "asset">, holdDays: number): number | null {
   switch (key) {
     case "roc":
-      return rowReturn(row, holdDays).returnOnCapital;
+      return earnReturn(row, holdDays).returnOnCapital;
     case "breakEven":
       return row.breakEvenDays !== null && Number.isFinite(row.breakEvenDays) ? row.breakEvenDays : null;
     case "risk":
@@ -171,7 +217,7 @@ export type RowEstimates = {
   shortUsd: number;
   /** Everything the hedge ties up at this leverage: spot plus USDC margin (size ÷ leverage). */
   capitalUsd: number;
-  /** Funding over the hold at today's rate. */
+  /** Funding over the hold on the funding basis (the 7-day average). */
   fundingUsd: number;
   /** Every cost to open and close. */
   feesUsd: number;
@@ -181,11 +227,11 @@ export type RowEstimates = {
   returnOnCapital: number | null;
 };
 
-/** A row's figures for a hedge of `sizeUsd` per leg held `holdDays` at `leverage`. */
+/** A row's figures for a hedge of `sizeUsd` per leg held `holdDays` at `leverage`, on its funding basis (avgHourlyRate). */
 export function rowEstimates(row: SpotRow, sizeUsd: number, holdDays: number, leverage = 1): RowEstimates {
   const capitalUsd = standardCapitalUsd(sizeUsd, leverage);
   const feesUsd = bpsOfUsd(sizeUsd, row.feesBps);
-  const projected = hedgeReturn({ amountUsd: sizeUsd, hourlyRate: row.hourlyRate, stakingYield: null, feesUsd, capitalUsd, holdDays });
+  const projected = hedgeReturn({ amountUsd: sizeUsd, hourlyRate: row.avgHourlyRate, stakingYield: null, feesUsd, capitalUsd, holdDays });
   return {
     spotUsd: sizeUsd,
     shortUsd: sizeUsd,

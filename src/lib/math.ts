@@ -581,6 +581,16 @@ export function hedgedCapitalUsd(hedges: readonly { spotCostUsd: number; marginU
   return hedges.reduce((sum, h) => sum + h.spotCostUsd + h.marginUsd, 0);
 }
 
+/** Open positions' net P&L summed; null when any position's is unknown. */
+export function totalNetPnlUsd(values: readonly (number | null)[]): number | null {
+  let sum = 0;
+  for (const v of values) {
+    if (v === null) return null;
+    sum += v;
+  }
+  return sum;
+}
+
 /** Return on capital so far, as a yearly rate; null before a full day has passed (too short to annualise). */
 export function returnOnCapitalSoFar(input: { fundingUsd: number; stakingUsd: number; feesUsd: number; capitalUsd: number; holdDays: number }): number | null {
   return input.holdDays < 1 ? null : returnOnCapital(input);
@@ -666,6 +676,15 @@ export function rowReturn(row: RowReturnInputs, holdDays: number, leverage = 1):
 /** USDC a standard hedge deposits on Phoenix as margin for the short: the size ÷ leverage, so capital is the spot plus this. */
 export function usdcMarginUsd(amountUsd: number, leverage = 1): number {
   return standardCapitalUsd(amountUsd, leverage) - amountUsd;
+}
+
+/**
+ * USDC a new hedge takes from the wallet: the spot buy plus the margin the
+ * idle USDC already on Phoenix doesn't cover (the open flow deposits only the
+ * shortfall). Unknown idle USDC (null) counts as none: the full margin.
+ */
+export function walletUsdcNeededUsd(amountUsd: number, marginUsd: number, idleMarginUsd: number | null): number {
+  return amountUsd + Math.max(0, marginUsd - (idleMarginUsd ?? 0));
 }
 
 // ---------------------------------------------------------------------------
