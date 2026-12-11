@@ -7,20 +7,6 @@
   "swapMode": "ExactIn",
   "slippageBps": 100,
   "priceImpactPct": "0.0001561048234423358840587058",
-  "routePlan": [
-    {
-      "percent": 100,
-      "bps": 10000,
-      "swapInfo": {
-        "ammKey": "FpCMFDFGYotvufJ7HrFHsWEiiQCGbkLCtwHiDnh7o28Q",
-        "label": "Whirlpool",
-        "inputMint": "So11111111111111111111111111111111111111112",
-        "outputMint": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
-        "inAmount": "161500645",
-        "outAmount": "9344138"
-      }
-    }
-  ],
   "computeBudgetInstructions": [
     {
       "programId": "ComputeBudget111111111111111111111111111111",

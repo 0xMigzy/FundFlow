@@ -13,3 +13,8 @@
 0ca63f6171c4e118720d64269f3316c72bd1fd4c:src/lib/__fixtures__/hedge/efficient-open.json:generic-api-key:166
 0ca63f6171c4e118720d64269f3316c72bd1fd4c:src/lib/__fixtures__/hedge/efficient-open.json:generic-api-key:178
 0ca63f6171c4e118720d64269f3316c72bd1fd4c:src/lib/__fixtures__/hedge/efficient-open.json:generic-api-key:190
+# Public Solana addresses (Jupiter route ammKey) in the maxAccounts-16 fixtures, flagged by generic-api-key in 8ea8dfa.
+# The fixtures no longer carry routePlan.
+8ea8dfa0747307c3612730a2d83ac856478ec614:src/lib/__fixtures__/hedge/jupiter-build-jitosol-usdc-max16.json:generic-api-key:15
+8ea8dfa0747307c3612730a2d83ac856478ec614:src/lib/__fixtures__/hedge/jupiter-build-usdc-jitosol-max16.json:generic-api-key:15
+8ea8dfa0747307c3612730a2d83ac856478ec614:src/lib/__fixtures__/hedge/jupiter-build-sol-usdc-max16.json:generic-api-key:15
