@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { Suspense } from "react";
 
+import { DataSources } from "@/components/data-sources";
 import { SnapshotHealthLine } from "@/components/methodology/snapshot-health";
 import { VenueTable, VenueTableWithLogos } from "@/components/methodology/venue-table";
 import { PageHeading } from "@/components/page-heading";
@@ -51,7 +52,7 @@ import { SOLANA_VENUES, SPOT_PERP_SIZE_USD, VENUES, venueById } from "@/lib/venu
 
 export const metadata: Metadata = { title: "Data & methodology" };
 
-const CARD = "rounded-[14px] border bg-card p-6 shadow-sm max-sm:p-5";
+const SECTION = "border-t pt-6";
 const H2 = "mb-1 text-lg font-semibold";
 const LEAD = "mb-4 text-sm text-muted-foreground";
 
@@ -297,30 +298,52 @@ const COINGECKO_CHECKS = [
 ];
 
 const GRADES = [
-  { grade: "A", rule: "passes every check", className: "bg-grade-a-bg text-grade-a" },
-  { grade: "B", rule: "one issue", className: "bg-grade-b-bg text-grade-b" },
-  { grade: "C", rule: "two or more", className: "bg-grade-c-bg text-grade-c" },
+  { grade: "A", rule: "passes every check" },
+  { grade: "B", rule: "one issue" },
+  { grade: "C", rule: "two or more" },
+] as const;
+
+/** Where each figure on FundFlow comes from, in one place; pages link here instead of labelling cells. */
+const FIGURE_SOURCES = [
+  { figure: "Funding rates", source: `${supportedNames} from their own APIs; every other venue from CoinGecko` },
+  { figure: "Open interest, volume, prices, coin data, logos and the market median", source: "CoinGecko" },
+  { figure: "Spot quotes and route costs", source: "Jupiter" },
+  { figure: "Leverage tiers and collateral", source: "Phoenix" },
+  { figure: "Staking yields", source: "The stake pools and CoinGecko" },
 ] as const;
 
 export default function MethodologyPage() {
   const formulas = workedExamples();
   return (
-    <section aria-labelledby="method-title" className="flex max-w-[920px] flex-col gap-5">
-      <div>
-        <div className="mb-1.5">
-          <PageHeading id="method-title">Data &amp; methodology</PageHeading>
-        </div>
+    <section aria-labelledby="method-title" className="mx-auto flex w-full max-w-[960px] flex-col gap-6">
+      <div className="flex flex-col gap-1">
+        <PageHeading id="method-title">Data &amp; methodology</PageHeading>
         <p className="text-muted-foreground">
           Where every number in FundFlow comes from, how it is worked out, and what it can&apos;t tell you.
         </p>
+        <DataSources />
       </div>
 
-      <section aria-labelledby="method-strategies" className={CARD}>
+      <section id="data-sources" aria-labelledby="method-data-sources" className={SECTION}>
+        <h2 id="method-data-sources" className={H2}>
+          Data sources
+        </h2>
+        <dl className="mt-2 grid grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)] gap-x-6 text-sm max-sm:grid-cols-1">
+          {FIGURE_SOURCES.map((s) => (
+            <div key={s.figure} className="col-span-full grid grid-cols-subgrid border-t py-2.5 first:border-t-0 max-sm:gap-0.5">
+              <dt className="font-medium">{s.figure}</dt>
+              <dd className="text-muted-foreground">{s.source}</dd>
+            </div>
+          ))}
+        </dl>
+      </section>
+
+      <section aria-labelledby="method-strategies" className={SECTION}>
         <h2 id="method-strategies" className={H2}>
           How the hedge works
         </h2>
         <p className={LEAD}>One position cancels the other&apos;s price moves, so what&apos;s left is the funding.</p>
-        <div className="flex flex-col gap-1.5 rounded-[10px] border px-4 py-3.5">
+        <div className="flex flex-col gap-1.5 rounded-md border px-4 py-3.5">
           <h3 className="font-semibold">Cash and carry: buy on Jupiter, short on Phoenix</h3>
           <p className="text-sm text-muted-foreground">
             Buy a coin&apos;s Solana token on Jupiter with USDC, deposit the same amount of USDC on Phoenix as margin and
@@ -337,14 +360,14 @@ export default function MethodologyPage() {
         </div>
       </section>
 
-      <section aria-labelledby="method-pages" className={CARD}>
+      <section aria-labelledby="method-pages" className={SECTION}>
         <h2 id="method-pages" className={H2}>
           What each page shows
         </h2>
         <ul className="mt-2 flex list-disc flex-col gap-2 pl-5 text-sm text-muted-foreground">
           <li>
-            <b className="font-semibold text-foreground">Overview.</b> The best hedge right now (the top Earn row) worked
-            through step by step with its own figures, and the next best hedges.
+            <b className="font-semibold text-foreground">Home.</b> The best hedge right now in one sentence, and the next
+            best hedges.
           </li>
           <li>
             <b className="font-semibold text-foreground">Earn.</b> Every Phoenix market whose spot token Jupiter can
@@ -365,7 +388,7 @@ export default function MethodologyPage() {
         </ul>
       </section>
 
-      <section aria-labelledby="method-markets" className={CARD}>
+      <section aria-labelledby="method-markets" className={SECTION}>
         <h2 id="method-markets" className={H2}>
           Supported markets and token eligibility
         </h2>
@@ -391,7 +414,7 @@ export default function MethodologyPage() {
         <p className="text-sm text-muted-foreground">Markets that fail a check are left out, not estimated.</p>
       </section>
 
-      <section aria-labelledby="method-scan" className={CARD}>
+      <section aria-labelledby="method-scan" className={SECTION}>
         <h2 id="method-scan" className={H2}>
           Scan routes
         </h2>
@@ -455,7 +478,7 @@ export default function MethodologyPage() {
         </ul>
       </section>
 
-      <section aria-labelledby="method-venues" className={CARD}>
+      <section aria-labelledby="method-venues" className={SECTION}>
         <h2 id="method-venues" className={H2}>
           Venues
         </h2>
@@ -492,9 +515,9 @@ export default function MethodologyPage() {
         </Suspense>
       </section>
 
-      <section aria-labelledby="method-sources" className={CARD}>
+      <section aria-labelledby="method-sources" className={SECTION}>
         <h2 id="method-sources" className={H2}>
-          Where the data comes from
+          Every source in detail
         </h2>
         <p className={LEAD}>
           Market data is from the CoinGecko API, with fees and funding history from Jupiter and the venues. Your balances
@@ -523,7 +546,7 @@ export default function MethodologyPage() {
                 <tr key={s.endpoint} className="border-t">
                   <td className="row-full py-3 pr-2 align-top">
                     <div className="font-medium">{s.name}</div>
-                    <div className="font-mono text-xs text-muted-foreground">{s.endpoint}</div>
+                    <div className="text-xs text-muted-foreground">{s.endpoint}</div>
                   </td>
                   <td data-label="What we use it for" className="row-full px-2 py-3 align-top text-muted-foreground">
                     {s.use}
@@ -538,7 +561,7 @@ export default function MethodologyPage() {
         </div>
       </section>
 
-      <section aria-labelledby="method-math" className={CARD}>
+      <section aria-labelledby="method-math" className={SECTION}>
         <h2 id="method-math" className={H2}>
           How the numbers are worked out
         </h2>
@@ -548,9 +571,9 @@ export default function MethodologyPage() {
         </p>
         <dl className="grid grid-cols-[repeat(auto-fit,minmax(min(380px,100%),1fr))] gap-3">
           {formulas.map((f) => (
-            <div key={f.term} className="flex flex-col gap-1.5 rounded-[10px] border px-4 py-3.5">
+            <div key={f.term} className="flex flex-col gap-1.5 rounded-md border px-4 py-3.5">
               <dt className="font-semibold">{f.term}</dt>
-              <dd className="rounded-lg bg-muted px-2.5 py-2 font-mono text-[13px]">{f.formula}</dd>
+              <dd className="text-[13px] tabular-nums">{f.formula}</dd>
               <dd className="text-sm text-muted-foreground">{f.plain}</dd>
               <dd className="text-[13px]">
                 <span className="text-muted-foreground">Example: </span>
@@ -561,7 +584,7 @@ export default function MethodologyPage() {
         </dl>
       </section>
 
-      <section aria-labelledby="method-grades" className={CARD}>
+      <section aria-labelledby="method-grades" className={SECTION}>
         <h2 id="method-grades" className={H2}>
           Risk grades
         </h2>
@@ -577,7 +600,7 @@ export default function MethodologyPage() {
             </li>
           ))}
         </ul>
-        <p className="mb-2 text-sm font-semibold">Via CoinGecko</p>
+        <p className="mb-2 text-sm font-semibold">CoinGecko checks</p>
         <ul className="mb-4 flex list-disc flex-col gap-1.5 pl-5">
           {COINGECKO_CHECKS.map((c) => (
             <li key={c.name}>
@@ -585,13 +608,16 @@ export default function MethodologyPage() {
             </li>
           ))}
         </ul>
-        <div className="mb-4 flex flex-wrap gap-2.5">
+        <ul className="mb-4 flex flex-col gap-1 text-sm">
           {GRADES.map((g) => (
-            <span key={g.grade} className={`rounded-lg px-2.5 py-1 text-[13px] font-medium ${g.className}`}>
-              {g.grade} · {GRADE_LABEL[g.grade]}: {g.rule}
-            </span>
+            <li key={g.grade}>
+              <b className="font-semibold">
+                {g.grade} · {GRADE_LABEL[g.grade]}:
+              </b>{" "}
+              {g.rule}
+            </li>
           ))}
-        </div>
+        </ul>
         <p className="text-sm text-muted-foreground">
           <b className="font-semibold text-foreground">Building history.</b> A market needs at least{" "}
           {formatInteger(HISTORY_MIN_HOURS)} of the last {formatInteger(HISTORY_HOURS)} hourly rates before it gets a
@@ -600,13 +626,13 @@ export default function MethodologyPage() {
         </p>
       </section>
 
-      <section aria-labelledby="method-execution" className={CARD}>
+      <section aria-labelledby="method-execution" className={SECTION}>
         <h2 id="method-execution" className={H2}>
           What you can do in FundFlow today
         </h2>
         <ul className="mt-2 flex list-disc flex-col gap-2 pl-5 text-sm text-muted-foreground">
           <li>
-            <b className="font-semibold text-foreground">Find and compare hedges.</b> Overview, Earn and Scan update
+            <b className="font-semibold text-foreground">Find and compare hedges.</b> Home, Earn and Scan update
             from live market data every few minutes.
           </li>
           {ONE_CLICK && (
@@ -646,8 +672,8 @@ export default function MethodologyPage() {
         </ul>
       </section>
 
-      <div className="grid grid-cols-[repeat(auto-fit,minmax(min(380px,100%),1fr))] gap-4">
-        <section aria-labelledby="method-limits" className={CARD}>
+      <div className={`${SECTION} grid grid-cols-[repeat(auto-fit,minmax(min(380px,100%),1fr))] gap-6`}>
+        <section aria-labelledby="method-limits">
           <h2 id="method-limits" className={H2}>
             Risks and limits
           </h2>
@@ -675,7 +701,7 @@ export default function MethodologyPage() {
             </li>
           </ul>
         </section>
-        <section aria-labelledby="method-safety" className={CARD}>
+        <section aria-labelledby="method-safety">
           <h2 id="method-safety" className={H2}>
             Your safety
           </h2>

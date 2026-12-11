@@ -29,7 +29,7 @@ export function MarginChoice({ row, value, onChange }: { row: SpotRow; value: st
         {choices.map((c) => (
           <label
             key={c.token}
-            className="flex min-h-11 cursor-pointer flex-col justify-center rounded-lg border px-3 py-1.5 has-checked:border-primary has-checked:bg-muted has-focus-visible:ring-3 has-focus-visible:ring-ring/50"
+            className="flex min-h-11 cursor-pointer flex-col justify-center rounded-md border px-3 py-1.5 has-checked:border-foreground has-checked:bg-muted has-focus-visible:ring-3 has-focus-visible:ring-ring/50"
           >
             <input type="radio" name={name} value={c.token} checked={value === c.token} onChange={() => onChange(c.token)} className="sr-only" />
             <span className="font-medium">{c.token}</span>
@@ -41,8 +41,9 @@ export function MarginChoice({ row, value, onChange }: { row: SpotRow; value: st
   );
 }
 
-const PILL =
-  "inline-flex min-h-[30px] items-center justify-center rounded-md px-3 py-1 text-sm font-medium text-muted-foreground aria-pressed:bg-card aria-pressed:text-foreground aria-pressed:shadow-sm disabled:cursor-not-allowed disabled:opacity-50 focus-visible:ring-3 focus-visible:ring-ring/50 outline-none max-sm:min-h-11 max-sm:min-w-11";
+/** Segmented look (scanner/segmented.tsx): the chosen leverage outlined in the text colour on the page colour. */
+const OPTION =
+  "inline-flex min-h-[30px] items-center justify-center rounded-md border border-transparent px-3 py-1 text-sm font-medium text-muted-foreground aria-pressed:border-foreground aria-pressed:bg-background aria-pressed:text-foreground disabled:cursor-not-allowed disabled:opacity-50 focus-visible:ring-3 focus-visible:ring-ring/50 outline-none max-sm:min-h-11 max-sm:min-w-11";
 
 /** 1×–5× (Efficient: 1× and Max; 2×+ points to the Standard hedge), liquidation price live. */
 export function LeverageChoice({
@@ -77,7 +78,7 @@ export function LeverageChoice({
       <span id={`${ids}-label`} className="text-[13px] text-muted-foreground">
         Leverage
       </span>
-      <div role="group" aria-labelledby={`${ids}-label`} className="flex w-fit flex-wrap gap-0.5 rounded-[10px] bg-muted p-[3px]">
+      <div role="group" aria-labelledby={`${ids}-label`} className="flex w-fit flex-wrap gap-0.5 rounded-md bg-muted p-[3px]">
         {choices.map((c) => (
           <button
             key={c.label}
@@ -86,7 +87,7 @@ export function LeverageChoice({
             disabled={c.value > p.marketMax}
             aria-describedby={c.value > p.marketMax ? `${ids}-cap` : undefined}
             onClick={() => onChange(c.value)}
-            className={PILL}
+            className={OPTION}
           >
             {c.label}
           </button>
@@ -98,7 +99,7 @@ export function LeverageChoice({
         </p>
       )}
       {aboveEfficientMax ? (
-        <div role="note" className="flex flex-col items-start gap-2 rounded-lg bg-muted px-3 py-2.5 text-pretty">
+        <div role="note" className="flex flex-col items-start gap-2 text-pretty">
           <p>The Efficient hedge already uses about $1,000–1,200 per $1,000. Higher leverage only works on the Standard hedge.</p>
           <Button variant="outline" className="h-11" onClick={onSwitchToStandard}>
             Switch to Standard at {formatLeverage(requested)}
@@ -108,7 +109,7 @@ export function LeverageChoice({
         <p className="text-[13px]" aria-live="polite">
           {liquidation ? (
             <>
-              Liquidation at <span className="font-mono font-medium">{formatUsd(liquidation.priceUsd)}</span>
+              Liquidation at <span className="font-medium tabular-nums">{formatUsd(liquidation.priceUsd)}</span>
               <span className="text-muted-foreground"> · {formatPercent(liquidation.rise, { decimals: 0 })} price rise away</span>
             </>
           ) : (

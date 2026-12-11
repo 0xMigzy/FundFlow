@@ -1,23 +1,20 @@
 "use client";
 
 import { useId } from "react";
-import { Check, Minus, TriangleAlert } from "lucide-react";
 import { cn } from "cn";
 
 import { GradeBadge } from "@/components/grade-badge";
 import { MarginChoice, LeverageChoice } from "@/components/hedge/hedge-choices";
 import { USDC, type Plan } from "@/components/hedge/hedge-plan";
 import { Sub } from "@/components/hedge/transaction-dialog";
-import { CHECK_STATE_WORD, hedgeCheckList, type CheckState } from "@/components/scanner/check-list";
+import { CHECK_STATE_WORD, hedgeCheckList } from "@/components/scanner/check-list";
 import { FIELD } from "@/components/scanner/parts";
-import { CoinGeckoCredit } from "@/components/coingecko-credit";
 import { RiskLine } from "@/components/risk-line";
-import { Badge } from "@/components/ui/badge";
 import type { HedgeQuote } from "@/lib/hedge";
 import { formatBps, formatInteger, formatLeverage, formatPercent, formatUsd, formatUsdFine } from "@/lib/math";
 import type { SpotRow } from "@/lib/scanner-model";
 
-/** Everything known before the quote: size, hold, margin, leverage, four figures, why it's safe and the steps. */
+/** Everything known before the quote: size, hold, margin, leverage, four figures, the market checks and the steps. */
 export function Estimates({
   row,
   p,
@@ -73,7 +70,7 @@ export function Estimates({
           <div className="flex flex-wrap items-center gap-2">
             <label htmlFor={`${ids}-size`}>Size</label>
             <div className="relative">
-              <span aria-hidden="true" className="pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 font-mono text-foreground">
+              <span aria-hidden="true" className="pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 text-foreground">
                 $
               </span>
               <input
@@ -85,7 +82,7 @@ export function Estimates({
                 aria-describedby={sizeValid ? undefined : `${ids}-size-error`}
                 className={cn(
                   FIELD,
-                  "h-9 w-[130px] pr-2.5 pl-6 font-mono text-[15px] text-foreground outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 aria-invalid:border-destructive max-sm:h-11"
+                  "h-9 w-[130px] pr-2.5 pl-6 text-[15px] text-foreground tabular-nums outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 aria-invalid:border-destructive max-sm:h-11"
                 )}
               />
             </div>
@@ -114,7 +111,7 @@ export function Estimates({
         />
       </fieldset>
 
-      <dl className="grid grid-cols-2 gap-2">
+      <dl className="grid grid-cols-2 gap-x-4 gap-y-3 border-t pt-3">
         <Tile label="Return on capital" sub={`A year, after fees, ${formatInteger(p.holdDays)}-day example, ${formatLeverage(p.leverage)}`}>
           {p.returnOnCapital === null ? (
             "—"
@@ -129,7 +126,7 @@ export function Estimates({
           {formatPercent(row.apr, { signed: true })}
         </Tile>
         {option?.kind === "staked" && option.stakingYield !== null ? (
-          <Tile label="Staking" sub={`${option.token}, 30-day, via CoinGecko`}>
+          <Tile label="Staking" sub={`${option.token}, 30-day`}>
             {formatPercent(option.stakingYield, { signed: true })}
           </Tile>
         ) : (
@@ -139,66 +136,46 @@ export function Estimates({
         )}
       </dl>
 
-      <section aria-labelledby={`${ids}-safe`} className="rounded-lg border p-3">
-        <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-          <h3 id={`${ids}-safe`} className="text-sm font-semibold">
-            Why this is safe
+      <section aria-labelledby={`${ids}-checks`} className="flex flex-col gap-2 border-t pt-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h3 id={`${ids}-checks`} className="text-sm font-semibold">
+            Market checks
           </h3>
           <GradeBadge state={row} labels="risk" />
         </div>
         <ul className="flex flex-col gap-2">
           {lines.map((l) => (
-            <li key={l.key} className="flex items-start gap-2">
-              <Badge variant={STATE_VARIANT[l.state]} className="mt-0.5 min-w-[68px]">
-                <StateIcon state={l.state} />
-                {CHECK_STATE_WORD[l.state]}
-              </Badge>
-              <span>
-                <span className="font-medium">{l.key === "exit" && option ? `${l.label} (${option.token})` : l.label}</span>
-                <Sub>{l.detail}</Sub>
+            <li key={l.key}>
+              <span className="font-medium">
+                {l.key === "exit" && option ? `${l.label} (${option.token})` : l.label}: {CHECK_STATE_WORD[l.state]}
               </span>
+              <Sub>{l.detail}</Sub>
             </li>
           ))}
         </ul>
-        <CoinGeckoCredit className="mt-2">Checks via</CoinGeckoCredit>
-        <RiskLine className="mt-2 border-t pt-2" />
+        <RiskLine />
       </section>
 
-      <section aria-labelledby={`${ids}-steps`} className="rounded-lg border p-3">
-        <h3 id={`${ids}-steps`} className="mb-2 text-sm font-semibold">
+      <section aria-labelledby={`${ids}-steps`} className="flex flex-col gap-2 border-t pt-3">
+        <h3 id={`${ids}-steps`} className="text-sm font-semibold">
           In one transaction
         </h3>
-        <ol className="flex flex-col gap-1.5">
-          {steps.map((s, i) => (
-            <li key={s} className="flex items-start gap-2">
-              <span
-                aria-hidden="true"
-                className="inline-flex size-5 shrink-0 items-center justify-center rounded-full bg-muted font-mono text-xs font-semibold"
-              >
-                {i + 1}
-              </span>
-              <span>{s}</span>
-            </li>
+        <ul className="flex list-disc flex-col gap-1.5 pl-5">
+          {steps.map((s) => (
+            <li key={s}>{s}</li>
           ))}
-        </ol>
-        <p className="mt-2 text-[13px] text-muted-foreground">Every step fills in full, or the whole transaction reverts and nothing happens.</p>
+        </ul>
+        <p className="text-[13px] text-muted-foreground">Every step fills in full, or the whole transaction reverts and nothing happens.</p>
       </section>
     </div>
   );
 }
 
-const STATE_VARIANT = { pass: "positive", warn: "warning", none: "secondary" } as const;
-
-function StateIcon({ state }: { state: CheckState }) {
-  const Icon = state === "pass" ? Check : state === "warn" ? TriangleAlert : Minus;
-  return <Icon aria-hidden="true" strokeWidth={2.5} />;
-}
-
 function Tile({ label, sub, children }: { label: string; sub: React.ReactNode; children: React.ReactNode }) {
   return (
-    <div className="rounded-lg border px-3 py-2.5">
+    <div>
       <dt className="text-xs text-muted-foreground">{label}</dt>
-      <dd className="mt-0.5 font-mono text-lg font-semibold tabular-nums">{children}</dd>
+      <dd className="mt-0.5 text-lg font-semibold tabular-nums">{children}</dd>
       <dd className="text-xs text-muted-foreground">{sub}</dd>
     </div>
   );

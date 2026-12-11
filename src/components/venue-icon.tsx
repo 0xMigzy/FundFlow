@@ -3,8 +3,6 @@
 import { useState } from "react";
 import { cn } from "cn";
 
-import { VENUE_TYPE_LABEL, type VenueType } from "@/lib/venues";
-
 /** The letter a venue's icon falls back to: its first letter or digit, upper case. */
 export function venueInitial(name: string): string {
   return (/[a-z0-9]/i.exec(name)?.[0] ?? "?").toUpperCase();
@@ -56,14 +54,5 @@ export function VenueIcon({
       // A faint ring: some CoinGecko logos are white JPGs that would vanish on a white surface.
       className={cn(size, "object-cover ring-1 ring-border", className)}
     />
-  );
-}
-
-/** "Solana", "CEX" or "DEX" next to a venue's name. */
-export function VenueTypeBadge({ type }: { type: VenueType }) {
-  return (
-    <span className="inline-flex h-[18px] items-center rounded-[5px] border px-1 text-[11px] leading-none font-medium text-muted-foreground">
-      {VENUE_TYPE_LABEL[type]}
-    </span>
   );
 }

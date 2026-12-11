@@ -12,13 +12,16 @@ import { decodeScanData, type ScanData, type ScanWire } from "@/lib/scan-routes"
  */
 export const SCAN_POLL_MS = 60_000;
 
+const wireFetchedAt = (wire: ScanWire) => wire.fetchedAt;
+
 /**
  * Scan's routes from /api/scan, polled every minute while the tab is visible
  * (src/components/use-polled-data.ts). The server sends them packed
- * (ScanWire); each new payload is unpacked once.
+ * (ScanWire); each new payload is unpacked once. A payload older than a
+ * poll interval (the server cache served an old entry) is refetched at once.
  */
 export function useScanData(initial: ScanWire | null): PolledState<ScanData> & { refresh: () => void } {
-  const polled = usePolledData("/api/scan", initial, SCAN_POLL_MS);
+  const polled = usePolledData("/api/scan", initial, SCAN_POLL_MS, wireFetchedAt);
   const data = useMemo(() => (polled.data ? decodeScanData(polled.data) : null), [polled.data]);
   return { ...polled, data };
 }

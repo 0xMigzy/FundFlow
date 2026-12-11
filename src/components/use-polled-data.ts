@@ -14,12 +14,30 @@ export type PolledState<T> = {
 };
 
 /**
+ * Whether the server's payload needs replacing at once rather than after a
+ * full interval: there's none, or it was fetched (`fetchedAtMs`) more than
+ * `intervalMs` before `nowMs`. The shared server cache can serve an old entry
+ * while a fresh one builds, so a first visit after a quiet spell may get
+ * minutes-old data. Without a timestamp, the payload is trusted as current.
+ */
+export function initialNeedsFetch(hasInitial: boolean, fetchedAtMs: number | null, nowMs: number, intervalMs: number): boolean {
+  if (!hasInitial) return true;
+  return fetchedAtMs !== null && nowMs - fetchedAtMs > intervalMs;
+}
+
+/**
  * JSON from `url`, polled every `intervalMs` while the tab is visible and
  * refetched on return, one request at a time (a manual refresh replaces a
  * background one), keeping the last good payload when a refresh fails. Data
- * only changes on a successful response.
+ * only changes on a successful response. With `fetchedAt`, an initial payload
+ * older than one interval is refetched on mount instead of after a wait.
  */
-export function usePolledData<T>(url: string, initial: T | null, intervalMs: number): PolledState<T> & { refresh: () => void } {
+export function usePolledData<T>(
+  url: string,
+  initial: T | null,
+  intervalMs: number,
+  fetchedAt?: (data: T) => number
+): PolledState<T> & { refresh: () => void } {
   const [state, setState] = useState<PolledState<T>>({ data: initial, error: null, refreshing: false, manualCount: 0 });
   const inFlight = useRef<{ controller: AbortController; manual: boolean } | null>(null);
 
@@ -68,8 +86,9 @@ export function usePolledData<T>(url: string, initial: T | null, intervalMs: num
       start();
     };
     if (!document.hidden) start();
-    // Without a server payload, fetch at once (after mount, so the effect itself sets no state).
-    const first = initial ? undefined : setTimeout(() => void load(false), 0);
+    // Without a server payload, or with one older than an interval, fetch at once (after mount, so the effect itself sets no state).
+    const stale = initialNeedsFetch(initial !== null, initial !== null && fetchedAt ? fetchedAt(initial) : null, Date.now(), intervalMs);
+    const first = stale ? setTimeout(() => void load(false), 0) : undefined;
     document.addEventListener("visibilitychange", onVisibility);
     return () => {
       clearTimeout(first);
@@ -78,7 +97,7 @@ export function usePolledData<T>(url: string, initial: T | null, intervalMs: num
       inFlight.current?.controller.abort();
       inFlight.current = null;
     };
-    // `initial` only matters on mount.
+    // `initial` and `fetchedAt` only matter on mount.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [load, intervalMs]);
 

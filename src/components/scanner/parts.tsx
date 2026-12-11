@@ -7,7 +7,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 
 /** Bordered control height and look shared by the filter row (design: 36px, 44px on phones). */
 export const FIELD =
-  "min-h-9 rounded-lg border border-input bg-card shadow-xs max-sm:min-h-11";
+  "min-h-9 rounded-md border border-input bg-card max-sm:min-h-11";
 
 // ---------------------------------------------------------------------------
 // Filters
@@ -120,7 +120,7 @@ export function TradeLink({
 /** Rows of shimmering bars while rates load (design: five rows in a card). */
 export function ScannerSkeleton() {
   return (
-    <div className="flex flex-col gap-[18px] rounded-[14px] border bg-card px-4 py-[18px] shadow-sm">
+    <div className="flex flex-col gap-[18px] rounded-md border px-4 py-[18px]">
       <span className="sr-only" role="status">
         Loading rates from CoinGecko
       </span>
@@ -139,7 +139,7 @@ export function ScannerSkeleton() {
 
 export function EmptyResults({ children }: { children: React.ReactNode }) {
   return (
-    <p className="rounded-[14px] border border-dashed border-input bg-card p-5 text-center text-muted-foreground">
+    <p className="rounded-md border border-dashed border-input p-5 text-center text-muted-foreground">
       {children}
     </p>
   );

@@ -1,15 +1,14 @@
 "use client";
 
-import { ChevronDown, Info, TriangleAlert } from "lucide-react";
-import { cn } from "cn";
+import { Info } from "lucide-react";
 
+import { checksPassed } from "@/components/earn/figures";
 import { HedgeButton, ONE_CLICK_READY } from "@/components/hedge/hedge-button";
 import type { Activation } from "@/components/hedge/use-phoenix-activation";
 import { RemoteLogo } from "@/components/remote-logo";
-import type { CheckLine } from "@/components/scanner/check-list";
-import { StarButton } from "@/components/scanner/parts";
+import { CHECK_STATE_WORD, type CheckLine } from "@/components/scanner/check-list";
+import { StarButton, TradeLink } from "@/components/scanner/parts";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { formatPercent } from "@/lib/math";
 import type { Flag, SpotRow } from "@/lib/scanner-model";
 
 /** Earn's names for the row flags ("Low liquidity", not Scan's "Thin book"). */
@@ -19,14 +18,15 @@ const FLAG_WORD: Record<Flag, string> = {
   marketClosed: "Market closed",
 };
 
-/** Warnings that stay visible with the row collapsed: flags and a margin token off its peg. */
+/** Warnings shown on the row itself: flags and a margin token off its peg. */
 export function criticalWarnings(row: SpotRow, lines: readonly CheckLine[]): string[] {
   const out = row.flags.map((f) => FLAG_WORD[f]);
   if (row.marginOption && lines.some((l) => l.key === "peg" && l.state === "warn")) out.push(`${row.margin} off peg`);
   return out;
 }
 
-export function AssetCell({
+/** Star, logo and symbol, with any critical warnings as one plain line under it. */
+export function TokenCell({
   row,
   warnings,
   starred,
@@ -42,31 +42,15 @@ export function AssetCell({
       <StarButton starred={starred} symbol={row.asset.symbol} onToggle={onStar} />
       <RemoteLogo src={row.asset.image} size={24} />
       <div className="min-w-0">
-        <div className="font-semibold">
-          {row.asset.symbol}
-          {row.marginOption && <span className="ml-1.5 text-xs font-normal text-muted-foreground">{row.margin} margin</span>}
-        </div>
-        {warnings.map((w) => (
-          <div key={w} className="mt-0.5 flex items-center gap-1 text-xs whitespace-nowrap text-warning">
-            <TriangleAlert aria-hidden="true" className="size-3" strokeWidth={2.5} />
-            <span>
-              <span className="sr-only">Warning: </span>
-              {w}
-            </span>
+        <div className="font-semibold">{row.asset.symbol}</div>
+        {warnings.length > 0 && (
+          <div className="text-xs font-medium">
+            <span className="sr-only">Warning: </span>
+            {warnings.join(" · ")}
           </div>
-        ))}
+        )}
       </div>
     </div>
-  );
-}
-
-/** A signed percentage, green above zero and red below; the sign carries it without colour. */
-export function SignedPercent({ value, className }: { value: number | null; className?: string }) {
-  if (value === null) return <span aria-label="No figure">—</span>;
-  return (
-    <span className={cn("font-mono tabular-nums", value > 0 ? "text-positive" : value < 0 ? "text-destructive" : undefined, className)}>
-      {formatPercent(value, { signed: true })}
-    </span>
   );
 }
 
@@ -85,49 +69,44 @@ export function InfoTip({ label, children }: { label: string; children: React.Re
   );
 }
 
-/** The row's actions: Hedge (when one-click hedges are set up) and the details chevron. */
-export function RowActions({
-  row,
-  activation,
-  sizeValid,
-  expanded,
-  detailsId,
-  onHedge,
-  onToggle,
-}: {
-  row: SpotRow;
-  activation: Activation;
-  sizeValid: boolean;
-  expanded: boolean;
-  detailsId: string;
-  onHedge: () => void;
-  onToggle: () => void;
-}) {
-  const buildable = !row.marginOption || row.marginOption.buildable;
+/** "4/4 passed"; hover or focus lists each CoinGecko check with its result and figure. */
+export function ChecksCell({ lines }: { lines: readonly CheckLine[] }) {
   return (
-    <div className="flex items-center justify-end gap-2 max-md:[&>:first-child]:flex-1">
-      {ONE_CLICK_READY &&
-        (buildable ? (
-          <HedgeButton symbol={row.asset.symbol} activation={activation} disabled={!sizeValid} label="Hedge" onHedge={onHedge} />
-        ) : (
-          // Not a button: this margin can't be signed until FundFlow's mainnet test, so purple stays for actions you can take.
-          <span className="max-w-[9rem] text-right text-xs leading-snug text-muted-foreground max-md:max-w-none max-md:text-left">
-            Opens after mainnet test
-          </span>
-        ))}
-      <button
-        type="button"
-        aria-expanded={expanded}
-        aria-controls={detailsId}
-        onClick={onToggle}
-        className="inline-flex size-[38px] flex-none items-center justify-center rounded-lg border border-input hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none max-md:size-11"
-      >
-        <ChevronDown aria-hidden="true" className={cn("size-4 transition-transform motion-reduce:transition-none", expanded && "rotate-180")} />
+    <Tooltip>
+      <TooltipTrigger className="relative cursor-help whitespace-nowrap tabular-nums underline decoration-muted-foreground decoration-dotted underline-offset-4 after:absolute after:-inset-x-1 after:-inset-y-3 focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none">
+        {checksPassed(lines)}
         <span className="sr-only">
-          {expanded ? "Hide" : "Show"} details for {row.asset.symbol}
-          {row.marginOption ? ` with ${row.margin} margin` : ""}
+          . {lines.map((l) => `${l.label}: ${CHECK_STATE_WORD[l.state]}. ${l.detail}`).join(" ")}
         </span>
-      </button>
-    </div>
+      </TooltipTrigger>
+      <TooltipContent className="max-w-[320px] flex-col items-start gap-1.5 text-pretty">
+        <ul className="flex flex-col gap-1.5">
+          {lines.map((l) => (
+            <li key={l.key}>
+              <span className="font-semibold">
+                {l.label}: {CHECK_STATE_WORD[l.state]}.
+              </span>{" "}
+              {l.detail}
+            </li>
+          ))}
+        </ul>
+        <p>They re-run live when you open the hedge.</p>
+      </TooltipContent>
+    </Tooltip>
   );
+}
+
+/** The row's action: Hedge (outline), plain text for a margin not yet buildable, or Phoenix's market without one-click hedges. */
+export function RowAction({ row, activation, onHedge }: { row: SpotRow; activation: Activation; onHedge: () => void }) {
+  if (!ONE_CLICK_READY) {
+    return (
+      <TradeLink href={row.marketUrl} srText={`short ${row.asset.symbol} on Phoenix`}>
+        Trade on Phoenix
+      </TradeLink>
+    );
+  }
+  if (row.marginOption && !row.marginOption.buildable) {
+    return <span className="text-xs leading-snug text-muted-foreground">Opens after mainnet test</span>;
+  }
+  return <HedgeButton symbol={row.asset.symbol} activation={activation} disabled={false} label="Hedge" variant="outline" onHedge={onHedge} />;
 }

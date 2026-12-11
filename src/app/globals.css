@@ -10,13 +10,18 @@
   --text-sm--line-height: 1.5;
   --text-base--line-height: 1.5;
   --text-lg--line-height: 1.5;
+
+  /* Flat look: no shadow utilities at all. */
+  --shadow-*: initial;
+  --inset-shadow-*: initial;
+  --drop-shadow-*: initial;
 }
 
 @theme inline {
   --color-background: var(--background);
   --color-foreground: var(--foreground);
   --font-sans: var(--font-sans);
-  --font-mono: var(--font-jetbrains-mono);
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, monospace;
   --font-heading: var(--font-sans);
   --color-ring: var(--ring);
   --color-input: var(--input);
@@ -36,67 +41,26 @@
   --color-card: var(--card);
 
   /* FundFlow tokens without a shadcn slot. */
-  --color-subtle-foreground: var(--subtle-foreground);
   --color-positive: var(--positive);
   --color-positive-bg: var(--positive-bg);
   --color-negative: var(--negative);
   --color-warning: var(--warning);
   --color-warning-bg: var(--warning-bg);
-  --color-brand-data: var(--brand-data);
-  --color-wordmark: var(--wordmark);
-  --color-row-highlight: var(--row-highlight);
-  --color-overlay: var(--overlay);
-  --color-grade-a: var(--grade-a);
-  --color-grade-a-bg: var(--grade-a-bg);
-  --color-grade-b: var(--grade-b);
-  --color-grade-b-bg: var(--grade-b-bg);
-  --color-grade-c: var(--grade-c);
-  --color-grade-c-bg: var(--grade-c-bg);
-  --color-solana-purple: var(--solana-purple);
-  --color-solana-green: var(--solana-green);
-  --color-coingecko-lime: var(--coingecko-lime);
 
-  --shadow-xs: var(--shadow-xs);
-  --shadow-sm: var(--shadow-sm);
-  --shadow-md: var(--shadow-md);
-  --shadow-lg: var(--shadow-lg);
-
-  /* --radius is 10px: md 8px (buttons, badges, tab pills), lg 10px (tab bars), xl 14px (cards). */
-  --radius-sm: calc(var(--radius) * 0.6);
-  --radius-md: calc(var(--radius) * 0.8);
+  /* Small corners everywhere: nothing rounder than --radius (6px) except rounded-full. */
+  --radius-xs: calc(var(--radius) * 0.34);
+  --radius-sm: calc(var(--radius) * 0.67);
+  --radius-md: var(--radius);
   --radius-lg: var(--radius);
-  --radius-xl: calc(var(--radius) * 1.4);
-  --radius-2xl: calc(var(--radius) * 1.8);
-  --radius-3xl: calc(var(--radius) * 2.2);
-  --radius-4xl: calc(var(--radius) * 2.6);
-
-  --animate-live-ping: live-ping 2.4s cubic-bezier(0, 0, 0.2, 1) infinite;
-  @keyframes live-ping {
-    0% {
-      transform: scale(1);
-      opacity: 0.7;
-    }
-    75%,
-    100% {
-      transform: scale(2.8);
-      opacity: 0;
-    }
-  }
-
-  --animate-skeleton: skeleton-shimmer 1.4s linear infinite;
-  @keyframes skeleton-shimmer {
-    from {
-      background-position: 200% 0;
-    }
-    to {
-      background-position: -200% 0;
-    }
-  }
+  --radius-xl: var(--radius);
+  --radius-2xl: var(--radius);
+  --radius-3xl: var(--radius);
+  --radius-4xl: var(--radius);
 }
 
-/* Values copied from the .ff block of design/Main.dc.html. */
+/* Plain white with grey lines; purple is kept for the page's main button only. */
 :root {
-  --background: #f1f4f6;
+  --background: #ffffff;
   --foreground: #0f172a;
   --card: #ffffff;
   --card-foreground: #0f172a;
@@ -104,88 +68,53 @@
   --popover-foreground: #0f172a;
   --primary: #7b2fd6;
   --primary-foreground: #ffffff;
-  --secondary: #e8ecf0;
+  --secondary: #f1f4f7;
   --secondary-foreground: #0f172a;
-  --muted: #e8ecf0;
+  --muted: #f1f4f7;
   --muted-foreground: #475569;
-  --accent: #f3ecfd;
-  --accent-foreground: #6d28c9;
+  --accent: #eceff3;
+  --accent-foreground: #0f172a;
   --destructive: #b42318;
   --border: #e2e8f0;
   --input: #7a8699;
-  --ring: #7b2fd6;
-  --radius: 10px;
+  --ring: #334155;
+  --radius: 6px;
 
-  --solana-purple: #9945ff;
-  --solana-green: #14f195;
-  --coingecko-lime: #8dc63f;
-  --overlay: rgba(241, 244, 246, 0.86);
   --subtle-foreground: #556274;
-  --wordmark: #5b21f5;
   --positive: #047a4c;
   --positive-bg: #e7f6ee;
   --negative: #b42318;
   --warning: #8a4b00;
   --warning-bg: #fef3c7;
-  --brand-data: #4b7a12;
-  --row-highlight: #eef9f3;
-  --grade-a-bg: #dcfce7;
-  --grade-a: #14532d;
-  --grade-b-bg: #fef3c7;
-  --grade-b: #78350f;
-  --grade-c-bg: #e2e8f0;
-  --grade-c: #1e293b;
-  --bg-image: url(/fundflow-bg-light.webp);
-
-  --shadow-xs: 0 1px 2px 0 rgb(0 0 0 / 0.05);
-  --shadow-sm: 0 1px 3px 0 rgb(0 0 0 / 0.08), 0 1px 2px -1px rgb(0 0 0 / 0.08);
-  --shadow-md: 0 4px 6px -1px rgb(0 0 0 / 0.08), 0 2px 4px -2px rgb(0 0 0 / 0.06);
-  --shadow-lg: 0 10px 15px -3px rgb(0 0 0 / 0.08), 0 4px 6px -4px rgb(0 0 0 / 0.06);
 }
 
-/* Values copied from the .ff.dark block of design/Main.dc.html. */
+/* Plain near-black. */
 .dark {
-  --background: #090b10;
+  --background: #0b0d11;
   --foreground: #f1f5f9;
-  --card: #141922;
+  --card: #0b0d11;
   --card-foreground: #f1f5f9;
-  --popover: #141922;
+  --popover: #14181f;
   --popover-foreground: #f1f5f9;
   --primary: #8b3df5;
   --primary-foreground: #ffffff;
-  --secondary: #1a202b;
+  --secondary: #1a1f27;
   --secondary-foreground: #f1f5f9;
-  --muted: #1a202b;
+  --muted: #1a1f27;
   --muted-foreground: #b0bac9;
-  --accent: #241a38;
-  --accent-foreground: #c4a1ff;
+  --accent: #222833;
+  --accent-foreground: #f1f5f9;
   --destructive: #ff8a80;
-  --border: #232b38;
+  --border: #2a313d;
   --input: #6b778a;
-  --ring: #b78bff;
+  --ring: #cbd5e1;
 
-  --overlay: rgba(9, 11, 16, 0.85);
   --subtle-foreground: #97a3b6;
-  --wordmark: #a68bff;
   --positive: #14f195;
   --positive-bg: #0d2e22;
   --negative: #ff8a80;
   --warning: #fbbf24;
   --warning-bg: #33260a;
-  --brand-data: #8dc63f;
-  --row-highlight: #0f2a20;
-  --grade-a-bg: #0e3b2a;
-  --grade-a: #a7f3d0;
-  --grade-b-bg: #3d2a06;
-  --grade-b: #fde68a;
-  --grade-c-bg: #273041;
-  --grade-c: #e2e8f0;
-  --bg-image: url(/fundflow-bg-dark.webp);
-
-  --shadow-xs: 0 1px 2px 0 rgb(0 0 0 / 0.35);
-  --shadow-sm: 0 1px 3px 0 rgb(0 0 0 / 0.45), 0 1px 2px -1px rgb(0 0 0 / 0.45);
-  --shadow-md: 0 4px 6px -1px rgb(0 0 0 / 0.5), 0 2px 4px -2px rgb(0 0 0 / 0.4);
-  --shadow-lg: 0 10px 15px -3px rgb(0 0 0 / 0.55), 0 4px 6px -4px rgb(0 0 0 / 0.45);
 }
 
 @layer base {
@@ -196,14 +125,10 @@
     @apply font-sans;
   }
   body {
-    @apply text-foreground;
+    @apply bg-background text-foreground;
     font-size: 15px;
     line-height: 1.5;
     font-variant-numeric: tabular-nums;
-    background:
-      linear-gradient(var(--overlay), var(--overlay)),
-      var(--bg-image) center top / cover no-repeat fixed,
-      var(--background);
   }
   ::placeholder {
     color: var(--subtle-foreground);
@@ -212,17 +137,6 @@
   button:not(:disabled),
   [role="button"]:not(:disabled) {
     cursor: pointer;
-  }
-}
-
-/* Card lift on hover (design .ff-lift). */
-@utility card-lift {
-  transition:
-    transform 0.2s ease-out,
-    box-shadow 0.2s ease-out;
-  &:hover {
-    transform: translateY(-2px);
-    box-shadow: var(--shadow-lg);
   }
 }
 
@@ -328,10 +242,9 @@
   flex-direction: column;
   max-width: 400px;
   border: 1px solid var(--border);
-  border-radius: 14px;
+  border-radius: var(--radius);
   background: var(--card);
   color: var(--foreground);
-  box-shadow: var(--shadow-lg);
   font-family: var(--font-sans);
 }
 .wallet-adapter-modal-title {
@@ -350,7 +263,7 @@
   height: 44px;
   align-items: center;
   justify-content: center;
-  border-radius: 8px;
+  border-radius: var(--radius);
   color: var(--muted-foreground);
 }
 .wallet-adapter-modal-button-close:hover {
@@ -372,7 +285,7 @@
   align-items: center;
   gap: 12px;
   padding: 0 12px;
-  border-radius: 8px;
+  border-radius: var(--radius);
   font-size: 15px;
   font-weight: 500;
   color: var(--foreground);
@@ -401,7 +314,7 @@
   align-self: flex-end;
   margin: 0 12px 12px;
   padding: 0 12px;
-  border-radius: 8px;
+  border-radius: var(--radius);
   font-size: 14px;
   font-weight: 500;
   color: var(--accent-foreground);
@@ -450,8 +363,5 @@
     transition: none !important;
     animation: none !important;
     scroll-behavior: auto !important;
-  }
-  body {
-    background-attachment: scroll;
   }
 }

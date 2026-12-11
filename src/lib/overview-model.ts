@@ -1,25 +1,22 @@
-// Pure functions that turn CoinGecko tickers into what Overview and Scan show.
-// No network access here; src/lib/overview.ts loads the inputs.
+// Pure functions that turn CoinGecko tickers into what Home and Scan show, and
+// pick Home's hedges from Earn's rows. No network access here; src/lib/overview.ts
+// loads the inputs.
 import type { AssetInfo, RwaInfo } from "@/lib/coingecko";
 import type { IntervalTicker } from "@/lib/funding-intervals";
 import {
-  bpsOfUsd,
+  dailyEarnedUsd,
+  feesPerThousandDepositedUsd,
   fundingAprFromHourlyRate,
-  fundingOverDaysUsd,
-  hedgeReturn,
-  holdNetUsd,
   hourlyRateFromPercent,
+  perThousandPerDayUsd,
   rowReturn,
-  standardCapitalUsd,
-  usdcMarginUsd,
-  netExposureUsd,
-  shareOfMax,
   type RowReturnInputs,
 } from "@/lib/math";
 import { LIQUIDITY_MIN_OPEN_INTEREST_USD, LIQUIDITY_MIN_VOLUME_24H_USD } from "@/lib/grades";
+import type { ScanVenue } from "@/lib/scan-routes";
 import type { SpotRow } from "@/lib/scanner-model";
-import { EXAMPLE_HOLD_DAYS } from "@/lib/earn-view";
-import { DEFAULT_LEVERAGE, SPOT_PERP_SIZE_USD, venueById, type VenueId, type VenueType } from "@/lib/venues";
+import { EXAMPLE_HOLD_DAYS, riskRank } from "@/lib/earn-view";
+import { DEFAULT_LEVERAGE, venueById, type VenueId, type VenueType } from "@/lib/venues";
 
 export type Asset = {
   /** Unique across coins and real-world assets, e.g. "coin:solana", "rwa:nvidia". */
@@ -98,57 +95,87 @@ export function toMarkets(
 }
 
 // ---------------------------------------------------------------------------
-// Overview's returns: Earn's figures over the example hold, unleveraged
+// Home: Earn's hedges that pay, the one to lead with, and the table
 
-/** Every return Overview shows: rowReturn over EXAMPLE_HOLD_DAYS at DEFAULT_LEVERAGE (1×), as Earn ranks. */
+/** Every return Home shows: rowReturn over EXAMPLE_HOLD_DAYS at DEFAULT_LEVERAGE (1×), as Earn ranks. */
 export function overviewReturn(row: RowReturnInputs) {
   return rowReturn(row, EXAMPLE_HOLD_DAYS, DEFAULT_LEVERAGE);
 }
 
-// ---------------------------------------------------------------------------
-// How it works, filled in from Earn's best hedge
+/** A hedge with its Net ROC (overviewReturn), positive. */
+export type Paying<T> = { row: T; returnOnCapital: number };
 
-/** Bars in How it works' funding chart, spread evenly over the hold. */
-const CHART_BARS = 7;
+/** The rows whose Net ROC is positive, best return first. */
+export function payingHedges<T extends RowReturnInputs>(rows: readonly T[]): Paying<T>[] {
+  const paying: Paying<T>[] = [];
+  for (const row of rows) {
+    const { returnOnCapital } = overviewReturn(row);
+    if (returnOnCapital !== null && returnOnCapital > 0) paying.push({ row, returnOnCapital });
+  }
+  return paying.sort((a, b) => b.returnOnCapital - a.returnOnCapital);
+}
 
-export type HowItWorksFigures = {
-  /** The coin's funding on each Solana venue, highest first (up to three); at least the hedge's Phoenix rate. */
-  rates: { venue: { id: string; name: string }; apr: number; share: number }[];
-  /** The one-transaction legs on SPOT_PERP_SIZE_USD at 1×. */
-  hedge: { spotUsd: number; perpUsd: number; marginUsd: number; capitalUsd: number; feesUsd: number; exposureUsd: number };
-  /** Funding over EXAMPLE_HOLD_DAYS: running totals at CHART_BARS even steps, the total, fees, net, and the yearly return on capital. */
-  hold: { days: number; cumulativeUsd: number[]; earnedUsd: number; feesUsd: number; netUsd: number; returnOnCapital: number | null };
+type Graded = Pick<SpotRow, "grade">;
+
+/**
+ * The hedge Home leads with, from paying hedges best first: the best graded A
+ * or B; else the best ungraded one, flagged unproven; null when neither pays
+ * (nothing at all, or only grade C).
+ */
+export function bestHedge<T extends Graded>(paying: readonly Paying<T>[]): (Paying<T> & { unproven: boolean }) | null {
+  const graded = paying.find((p) => p.row.grade === "A" || p.row.grade === "B");
+  if (graded) return { ...graded, unproven: false };
+  const ungraded = paying.find((p) => p.row.grade === null);
+  return ungraded ? { ...ungraded, unproven: true } : null;
+}
+
+/** Rows in Home's table. */
+export const HOME_TABLE_ROWS = 5;
+
+/** Home's table: up to HOME_TABLE_ROWS paying hedges by risk grade (A, B, C, then ungraded), then return. */
+export function homeTable<T extends Graded>(paying: readonly Paying<T>[]): Paying<T>[] {
+  return [...paying]
+    .sort((a, b) => riskRank(a.row) - riskRank(b.row) || b.returnOnCapital - a.returnOnCapital)
+    .slice(0, HOME_TABLE_ROWS);
+}
+
+/** Home's example deposit: every "per $1,000" figure. */
+export const DEPOSIT_USD = 1_000;
+
+export type ThousandFigures = {
+  /** Bought on Jupiter, and the same amount shorted on Phoenix. */
+  legUsd: number;
+  /** The rest of the deposit: margin backing the short. */
+  marginUsd: number;
+  /** What one day of today's funding (and staking) pays on the leg, before fees. */
+  dayEarnedUsd: number;
+  /** Every fee to open and close. */
+  feesUsd: number;
+  /** A day's net after fees: perThousandPerDayUsd of the Net ROC. */
+  perDayUsd: number;
+  /** Days of funding that pay back the fees; null when the row has none. */
+  breakEvenDays: number | null;
 };
 
-export function howItWorksFigures(row: Pick<SpotRow, "asset" | "venue" | "apr" | "hourlyRate" | "feesBps">, markets: readonly Market[]): HowItWorksFigures {
-  const perVenue = new Map<string, { venue: { id: string; name: string }; apr: number }>();
-  for (const m of markets) {
-    if (m.asset.key !== row.asset.key) continue;
-    const current = perVenue.get(m.venue.id);
-    if (!current || m.apr > current.apr) perVenue.set(m.venue.id, { venue: { id: m.venue.id, name: m.venue.name }, apr: m.apr });
-  }
-  // The hedge's own Phoenix market is always shown at the rate the hedge earns.
-  perVenue.set(row.venue.id, { venue: { id: row.venue.id, name: row.venue.name }, apr: row.apr });
-  const venues = [...perVenue.values()].sort((a, b) => b.apr - a.apr).slice(0, 3);
-  const maxApr = venues[0].apr;
-  const amountUsd = SPOT_PERP_SIZE_USD;
-  const feesUsd = bpsOfUsd(amountUsd, row.feesBps);
-  const capitalUsd = standardCapitalUsd(amountUsd, DEFAULT_LEVERAGE);
-  const days = EXAMPLE_HOLD_DAYS;
-  const cumulativeUsd = Array.from({ length: CHART_BARS }, (_, i) => fundingOverDaysUsd(amountUsd, row.hourlyRate, ((i + 1) * days) / CHART_BARS));
-  const projected = hedgeReturn({ amountUsd, hourlyRate: row.hourlyRate, stakingYield: null, feesUsd, capitalUsd, holdDays: days });
+/** A hedge on DEPOSIT_USD of total capital (both legs plus margin) at its Net ROC. */
+export function perThousandFigures(
+  row: Pick<SpotRow, "hourlyRate" | "stakingYield" | "feesBps" | "capitalPerDollar" | "breakEvenDays">,
+  returnOnCapital: number
+): ThousandFigures {
+  const legUsd = DEPOSIT_USD / row.capitalPerDollar;
   return {
-    rates: venues.map((v) => ({ ...v, share: shareOfMax(v.apr, maxApr) })),
-    hedge: {
-      spotUsd: amountUsd,
-      perpUsd: amountUsd,
-      marginUsd: usdcMarginUsd(amountUsd, DEFAULT_LEVERAGE),
-      capitalUsd,
-      feesUsd,
-      exposureUsd: netExposureUsd(amountUsd, amountUsd),
-    },
-    hold: { days, cumulativeUsd, earnedUsd: projected.fundingUsd, feesUsd, netUsd: holdNetUsd({ fundingUsd: projected.fundingUsd, stakingUsd: projected.stakingUsd, feesUsd }), returnOnCapital: projected.returnOnCapital },
+    legUsd,
+    marginUsd: DEPOSIT_USD - legUsd,
+    dayEarnedUsd: dailyEarnedUsd(legUsd, row.hourlyRate, row.stakingYield),
+    feesUsd: feesPerThousandDepositedUsd(row.feesBps, row.capitalPerDollar),
+    perDayUsd: perThousandPerDayUsd(returnOnCapital),
+    breakEvenDays: row.breakEvenDays,
   };
+}
+
+/** Markets FundFlow reads across Scan's venues: each venue's route-leg markets, summed. */
+export function marketsTracked(venues: readonly Pick<ScanVenue, "markets">[]): number {
+  return venues.reduce((n, v) => n + v.markets, 0);
 }
 
 /** Earn, its search pre-filled with this coin. */

@@ -98,6 +98,7 @@ export async function getScanData(): Promise<ScanData> {
 /** getScanData packed for sending (src/lib/scan-routes.ts encodeScanData): GET /api/scan's body and the Scan page's first data. */
 export async function getScanWire(): Promise<ScanWire> {
   "use cache";
-  cacheLife({ stale: 30, revalidate: 30, expire: 3600 });
+  // expire 600: past it, a request waits for fresh data rather than show a stale snapshot (see MARKET_CACHE).
+  cacheLife({ stale: 30, revalidate: 30, expire: 600 });
   return encodeScanData(await getScanData());
 }

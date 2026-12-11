@@ -23,11 +23,11 @@ function Tabs({
 }
 
 const tabsListVariants = cva(
-  "group/tabs-list relative inline-flex w-fit items-center rounded-lg p-[3px] text-muted-foreground group-data-vertical/tabs:h-fit group-data-vertical/tabs:flex-col data-[variant=line]:rounded-none",
+  "group/tabs-list relative inline-flex w-fit items-center rounded-md p-[3px] text-muted-foreground group-data-vertical/tabs:h-fit group-data-vertical/tabs:flex-col data-[variant=line]:rounded-none",
   {
     variants: {
       variant: {
-        // Design segmented control: muted track, card-coloured pill on the active tab.
+        // Segmented control: grey track, the active tab outlined on the page colour.
         default: "isolate gap-0.5 bg-muted",
         line: "gap-1 bg-transparent",
       },
@@ -74,7 +74,7 @@ function TabsIndicator({ className, ...props }: TabsPrimitive.Indicator.Props) {
       data-slot="tabs-indicator"
       renderBeforeHydration
       className={cn(
-        "absolute top-(--active-tab-top) left-0 -z-1 h-(--active-tab-height) w-(--active-tab-width) translate-x-(--active-tab-left) rounded-md bg-card shadow-sm transition-[translate] duration-200 ease-[cubic-bezier(0.2,0.8,0.2,1)]",
+        "absolute top-(--active-tab-top) left-0 -z-1 h-(--active-tab-height) w-(--active-tab-width) translate-x-(--active-tab-left) rounded-sm border border-input bg-background transition-[translate] duration-200 ease-[cubic-bezier(0.2,0.8,0.2,1)]",
         className
       )}
       {...props}

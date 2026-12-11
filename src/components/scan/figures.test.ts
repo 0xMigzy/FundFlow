@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { intervalLabel, medianVerdict, sumKnown, venueFreshness } from "./figures";
+import { intervalLabel, medianVerdict, nameList, sumKnown, venueFreshness } from "./figures";
 import type { ScanVenue } from "@/lib/scan-routes";
 
 const NOW = 1_800_000_000_000;
@@ -92,5 +92,14 @@ describe("sumKnown", () => {
   it("adds the known values and counts them", () => {
     expect(sumKnown([1_000, null, 2_500])).toEqual({ total: 3_500, count: 2 });
     expect(sumKnown([null, null])).toBeNull();
+  });
+});
+
+describe("nameList", () => {
+  it("joins venue names in plain English", () => {
+    expect(nameList([])).toBe("");
+    expect(nameList(["Phoenix"])).toBe("Phoenix");
+    expect(nameList(["Phoenix", "BULK"])).toBe("Phoenix and BULK");
+    expect(nameList(["Phoenix", "BULK", "Backpack", "Pacifica"])).toBe("Phoenix, BULK, Backpack and Pacifica");
   });
 });

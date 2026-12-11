@@ -1,7 +1,5 @@
 "use client";
 
-import { Check } from "lucide-react";
-
 import type { Plan } from "@/components/hedge/hedge-plan";
 import { Leg, Row, Sub } from "@/components/hedge/transaction-dialog";
 import { MAX_MARGIN_PEG_GAP } from "@/lib/efficient-option";
@@ -56,7 +54,7 @@ export function Confirmations({
   return (
     <div className="flex flex-col gap-2">
       {leveraged && (
-        <div role="note" className="flex flex-col gap-2 rounded-lg bg-warning-bg px-3 py-2.5 text-pretty text-warning">
+        <div role="note" className="flex flex-col gap-2 text-pretty">
           <p>
             At {formatLeverage(p.leverage)}, the short is liquidated if {symbol} rises about{" "}
             {liquidation === null ? "a little" : formatPercent(liquidation, { decimals: 0 })}. Your spot gain sits in your wallet, not on Phoenix, so you
@@ -70,12 +68,12 @@ export function Confirmations({
         </div>
       )}
       {atZeroTopUp && p.option && (
-        <p role="note" className="rounded-lg bg-warning-bg px-3 py-2.5 text-pretty text-warning">
+        <p role="note" className="text-pretty">
           If {p.option.token}&apos;s price feed stalls, the short can be liquidated.
         </p>
       )}
       {review.length > 0 && (
-        <div role="note" className="flex flex-col gap-2 rounded-lg bg-warning-bg px-3 py-2.5 text-pretty text-warning">
+        <div role="note" className="flex flex-col gap-2 text-pretty">
           <b className="font-semibold">This hedge needs a closer look.</b>
           <ul className="list-disc pl-5">
             {review.map((r) => (
@@ -128,7 +126,7 @@ export function Preview({ row, p, build, children }: { row: SpotRow; p: Plan; bu
 
   return (
     <div className="flex flex-col gap-3">
-      <dl className="flex flex-col gap-2.5 rounded-lg border p-3">
+      <dl className="flex flex-col gap-2.5">
         <Leg term="Buy on Jupiter">
           ≈ {formatTokenAmount(tokens, TOKEN_DECIMALS_SHOWN)} {bought} for {formatUsd(amountUsd)} USDC
           <Sub>
@@ -167,7 +165,7 @@ export function Preview({ row, p, build, children }: { row: SpotRow; p: Plan; bu
       </dl>
 
       {warnings.length > 0 && (
-        <div role="note" className="rounded-lg bg-warning-bg px-3 py-2.5 text-pretty text-warning">
+        <div role="note" className="text-pretty">
           <b className="font-semibold">Check before you sign.</b>
           <ul className="mt-1 list-disc pl-5">
             {warnings.map((w) => (
@@ -178,23 +176,14 @@ export function Preview({ row, p, build, children }: { row: SpotRow; p: Plan; bu
       )}
 
       {row.flags.includes("marketClosed") && (
-        <p role="note" className="rounded-lg bg-warning-bg px-3 py-2.5 text-pretty text-warning">
+        <p role="note" className="text-pretty">
           <b className="font-semibold">US market closed.</b> {symbol}&apos;s price can jump when trading opens, and the token and the perp can drift apart until then.
         </p>
       )}
 
       {children}
 
-      <ul className="flex flex-col gap-1 text-[13px] text-muted-foreground">
-        <li className="flex items-center gap-1.5">
-          <Check aria-hidden="true" className="size-3.5 text-positive" strokeWidth={2.5} />
-          Simulated before your wallet opens
-        </li>
-        <li className="flex items-center gap-1.5">
-          <Check aria-hidden="true" className="size-3.5 text-positive" strokeWidth={2.5} />
-          Sign once in your wallet
-        </li>
-      </ul>
+      <p className="text-[13px] text-muted-foreground">Simulated before your wallet opens. Sign once in your wallet.</p>
     </div>
   );
 }

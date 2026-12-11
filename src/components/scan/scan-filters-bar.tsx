@@ -8,11 +8,10 @@ import { InfoTip } from "@/components/earn/opportunity-parts";
 import { ComparisonVenuePicker } from "@/components/scan/comparison-venue-picker";
 import { FIELD, SearchField, WatchlistToggle } from "@/components/scanner/parts";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
-import { Switch } from "@/components/ui/switch";
 import type { CategoryFilter, RouteTypeFilter, ScanFilters, ScanVenue, VenueSelection } from "@/lib/scan-routes";
 
 const FOCUS = "focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none";
-const CONTROL = cn(FIELD, "inline-flex items-center gap-1.5 px-3 text-sm font-medium whitespace-nowrap", FOCUS);
+const CONTROL = cn(FIELD, "inline-flex items-center gap-1.5 rounded-md px-3 text-sm font-medium whitespace-nowrap shadow-none", FOCUS);
 
 type Option<T extends string> = { value: T; label: string; hint?: string };
 
@@ -98,23 +97,27 @@ export function ScanFiltersBar({
         value={filters.query}
         onChange={(query) => onFilters({ query })}
         placeholder="Search markets"
-        className="w-[220px]"
+        className="w-[220px] rounded-md shadow-none"
       />
       <ChoiceMenu label="Market category" value={filters.category} options={CATEGORIES} onChange={(category) => onFilters({ category })} />
       <ComparisonVenuePicker venues={venues} selected={selection.comparison} onChange={(comparison) => onSelection({ ...selection, comparison })} />
       <ChoiceMenu label="Route type" value={filters.routeType} options={ROUTE_TYPES} onChange={(routeType) => onFilters({ routeType })} />
       <span className="inline-flex items-center gap-1.5">
-        <label className={cn(FIELD, "inline-flex cursor-pointer items-center gap-2 px-3 text-sm font-medium whitespace-nowrap")}>
-          <Switch aria-labelledby={`${ids}-hedgeable`} checked={filters.hedgeableOnly} onCheckedChange={(hedgeableOnly) => onFilters({ hedgeableOnly })} />
-          <span id={`${ids}-hedgeable`}>Hedgeable only</span>
-        </label>
+        <button
+          type="button"
+          aria-pressed={filters.hedgeableOnly}
+          onClick={() => onFilters({ hedgeableOnly: !filters.hedgeableOnly })}
+          className={cn(CONTROL, "hover:bg-muted", filters.hedgeableOnly && "border-foreground bg-muted")}
+        >
+          Hedgeable only
+        </button>
         <InfoTip label="What hedgeable means">
           Both legs are tradeable perps with current funding data and a verified settlement interval, and the route meets the liquidity and execution
           requirements.
         </InfoTip>
       </span>
       <WatchlistToggle on={filters.watchOnly} count={watchCount} onChange={(watchOnly) => onFilters({ watchOnly })} />
-      <button type="button" onClick={onReset} className={cn(CONTROL, "border-transparent bg-transparent text-muted-foreground shadow-none hover:bg-muted hover:text-foreground md:ml-auto")}>
+      <button type="button" onClick={onReset} className={cn(CONTROL, "border-transparent bg-transparent text-muted-foreground hover:bg-muted hover:text-foreground md:ml-auto")}>
         <RotateCcw aria-hidden="true" className="size-4" />
         Reset filters
       </button>

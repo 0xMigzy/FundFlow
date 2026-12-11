@@ -9,7 +9,7 @@ export function CoinGeckoCredit({ children, className }: { children: React.React
         href="https://www.coingecko.com/en/api?utm_source=fundflow&utm_medium=referral"
         target="_blank"
         rel="noopener noreferrer"
-        className="underline hover:text-accent-foreground max-sm:inline-flex max-sm:min-h-11 max-sm:items-center"
+        className="underline hover:text-foreground max-sm:inline-flex max-sm:min-h-11 max-sm:items-center"
       >
         CoinGecko<span className="sr-only"> (opens in a new tab)</span>
       </a>

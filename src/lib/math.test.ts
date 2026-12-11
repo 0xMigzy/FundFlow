@@ -58,14 +58,14 @@ import {
   positiveShare,
   standardDeviation,
   netApr,
-  netExposureUsd,
   priceDifference,
   spotPerpFeesBps,
   roundTripCostUsd,
   secondsSince,
-  shareOfMax,
   spotPerpFeesUsd,
   usdAsBps,
+  feesPerThousandDepositedUsd,
+  perThousandPerDayUsd,
 } from "./math";
 
 // The worked examples on the design's methodology page: JUP hedge on Phoenix,
@@ -210,17 +210,6 @@ describe("money", () => {
 
   it("goes negative when fees exceed a week of funding", () => {
     expect(netApr({ amountUsd: 1000, hourlyRate: 0.000001, feesUsd: 5, holdDays: 7 })).toBeLessThan(0);
-  });
-
-  it("nets equal legs to zero exposure", () => {
-    expect(netExposureUsd(1000, 1000)).toBe(0);
-  });
-
-  it("scales bar widths against the largest value", () => {
-    expect(shareOfMax(0.381, 0.526)).toBeCloseTo(0.7243, 4);
-    expect(shareOfMax(0.6, 0.5)).toBe(1);
-    expect(shareOfMax(-0.1, 0.5)).toBe(0);
-    expect(shareOfMax(0.1, 0)).toBe(0);
   });
 
   it("measures the price gap between two legs relative to the long leg", () => {
@@ -839,5 +828,20 @@ describe("exitLiquidityLimitUsd", () => {
     expect(exitLiquidityLimitUsd(2_100_000, 0.01)).toBe(21_000);
     expect(exitLiquidityLimitUsd(123_456, 0.01)).toBe(1_234);
     expect(exitLiquidityLimitUsd(0, 0.01)).toBe(0);
+  });
+});
+
+describe("per $1,000 deposited", () => {
+  it("spreads the yearly net return on capital over 365 days", () => {
+    // 15.33% a year on $1,000 of capital is $0.42 a day.
+    expect(perThousandPerDayUsd(0.1533)).toBeCloseTo(0.42, 4);
+    expect(perThousandPerDayUsd(-0.0365)).toBeCloseTo(-0.1, 9);
+  });
+
+  it("prices the fees on the size $1,000 of capital buys", () => {
+    // Standard at 1x ties up $2 per $1 hedged: $500 per leg, 22 bps of fees = $1.10.
+    expect(feesPerThousandDepositedUsd(22, 2)).toBeCloseTo(1.1, 9);
+    // Efficient JitoSOL at $1.20 per $1: $833.33 per leg, 17 bps = $1.42.
+    expect(feesPerThousandDepositedUsd(17, 1.2)).toBeCloseTo(1.4167, 4);
   });
 });

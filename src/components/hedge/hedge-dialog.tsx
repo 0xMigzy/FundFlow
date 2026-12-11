@@ -150,7 +150,7 @@ export function HedgeDialog({
       preview={(build) => (
         <Preview row={row} p={p} build={build}>
           {stale && (
-            <p role="alert" className="rounded-lg bg-warning-bg px-3 py-2.5 text-pretty text-warning">
+            <p role="alert" className="font-medium text-pretty">
               Prices are out of date. Refresh before hedging.
             </p>
           )}

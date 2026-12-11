@@ -2,7 +2,7 @@
 import { hedgeCheckList, type CheckLine } from "@/components/scanner/check-list";
 import { MAX_MARGIN_PEG_GAP } from "@/lib/efficient-option";
 import { hedgeChecks, type HedgeChecks } from "@/lib/hedge-checks";
-import { efficientCapitalUsd, efficientMaxLeverage, maxLeverageAt, standardCapitalUsd } from "@/lib/math";
+import { formatInteger, maxLeverageAt } from "@/lib/math";
 import type { SpotRow } from "@/lib/scanner-model";
 import { DEFAULT_LEVERAGE, LEVERAGE_OPTIONS } from "@/lib/venues";
 
@@ -41,27 +41,7 @@ export function checkLinesFor(row: SpotRow, checks: HedgeChecks): CheckLine[] {
   return hedgeCheckList(checks, row.marginOption ? { tokenised: false, margin: row.margin } : { tokenised: row.asset.kind === "rwa" });
 }
 
-/** Lowest and highest of some numbers; null when there are none. */
-export function rangeOf(values: readonly number[]): { min: number; max: number } | null {
-  if (values.length === 0) return null;
-  return { min: Math.min(...values), max: Math.max(...values) };
-}
-
-/** Distinct haircuts (bps) of the efficient rows' margin tokens. */
-export function haircutsOf(rows: readonly SpotRow[]): number[] {
-  return [...new Set(rows.flatMap((r) => (r.marginOption ? [r.marginOption.discountBps] : [])))];
-}
-
-/** Capital at a size: the standard hedge at 1×, or the efficient range across margin tokens. */
-export function capitalRange(type: "standard" | "efficient", efficientRows: readonly SpotRow[], amountUsd: number) {
-  if (type === "standard") {
-    const c = standardCapitalUsd(amountUsd, DEFAULT_LEVERAGE);
-    return { min: c, max: c };
-  }
-  return rangeOf(haircutsOf(efficientRows).map((d) => efficientCapitalUsd(amountUsd, d, DEFAULT_LEVERAGE)));
-}
-
-/** Range of the efficient hedge's max leverage across margin tokens: 1 ÷ (1 − haircut). */
-export function efficientLeverageRange(efficientRows: readonly SpotRow[]) {
-  return rangeOf(haircutsOf(efficientRows).map(efficientMaxLeverage));
+/** "4/4 passed": the checks that passed out of all of them; a warning or missing data doesn't pass. */
+export function checksPassed(lines: readonly CheckLine[]): string {
+  return `${formatInteger(lines.filter((l) => l.state === "pass").length)}/${formatInteger(lines.length)} passed`;
 }

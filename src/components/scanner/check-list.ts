@@ -16,7 +16,7 @@ export type CheckLine = {
   detail: string;
 };
 
-export const CHECK_STATE_WORD: Record<CheckState, string> = { pass: "OK", warn: "Check", none: "No data" };
+export const CHECK_STATE_WORD: Record<CheckState, string> = { pass: "Passed", warn: "Warning", none: "No data" };
 
 const NO_DATA = "No data";
 
