@@ -4,17 +4,17 @@ import { useId } from "react";
 import { cn } from "cn";
 
 import { GradeBadge } from "@/components/grade-badge";
-import { MarginChoice, LeverageChoice } from "@/components/hedge/hedge-choices";
-import { USDC, type Plan } from "@/components/hedge/hedge-plan";
-import { Sub } from "@/components/hedge/transaction-dialog";
+import { LeverageChoice, leverageTone } from "@/components/hedge/hedge-choices";
+import type { Plan } from "@/components/hedge/hedge-plan";
+import { Sub } from "@/components/hedge/two-step-dialog";
+import { RiskLine } from "@/components/risk-line";
 import { CHECK_STATE_WORD, hedgeCheckList } from "@/components/scanner/check-list";
 import { FIELD } from "@/components/scanner/parts";
-import { RiskLine } from "@/components/risk-line";
-import type { HedgeQuote } from "@/lib/hedge";
-import { formatBps, formatInteger, formatLeverage, formatPercent, formatUsd, formatUsdFine } from "@/lib/math";
+import type { OpenSpotQuote } from "@/lib/hedge";
+import { formatDecimalDays, formatInteger, formatLeverage, formatPercent, formatUsd, formatUsdFine } from "@/lib/math";
 import type { SpotRow } from "@/lib/scanner-model";
 
-/** Everything known before the quote: size, hold, margin, leverage, four figures, the market checks and the steps. */
+/** Everything known before the quote: size, leverage, the figures at that leverage, the market checks. */
 export function Estimates({
   row,
   p,
@@ -22,50 +22,28 @@ export function Estimates({
   sizeText,
   sizeValid,
   onSize,
-  onMargin,
-  requestedLeverage,
   onLeverage,
-  aboveEfficientMax,
-  onSwitchToStandard,
   locked,
 }: {
   row: SpotRow;
   p: Plan;
-  quote: HedgeQuote | null;
+  quote: OpenSpotQuote | null;
   sizeText: string;
   sizeValid: boolean;
   onSize: (text: string) => void;
-  onMargin: (margin: string) => void;
-  requestedLeverage: number;
   onLeverage: (leverage: number) => void;
-  aboveEfficientMax: boolean;
-  onSwitchToStandard: () => void;
-  /** The wallet is open or the transaction is on its way: nothing can change now. */
+  /** The wallet is open, a transaction is on its way or step 1 landed: nothing can change now. */
   locked: boolean;
 }) {
   const ids = useId();
-  const { option } = p;
-  const symbol = row.asset.symbol;
-  const lines = hedgeCheckList(p.checks, { tokenised: !option && row.asset.kind === "rwa", margin: option?.token });
-  const usd = formatUsd(p.amountUsd);
-  const onPhoenix = formatUsd(p.usdcOnPhoenixUsd);
-  const steps = option
-    ? [
-        `Swap ${usd} USDC for ${option.token} on Jupiter, straight into Phoenix as margin`,
-        `Top up ${onPhoenix} USDC for Phoenix's haircut`,
-        `Short ${usd} of ${symbol} on Phoenix`,
-      ]
-    : [`Swap ${usd} USDC for ${symbol} on Jupiter`, `Deposit ${onPhoenix} USDC on Phoenix as margin`, `Short ${usd} of ${symbol} on Phoenix`];
-  // The quote's liquidation once quoted, else the estimate from the row's mark.
-  const liquidation =
-    quote && quote.liquidationPriceUsd !== null && quote.liquidationRise !== null
-      ? { priceUsd: quote.liquidationPriceUsd, rise: quote.liquidationRise }
-      : p.liquidation;
+  const lines = hedgeCheckList(p.checks, { tokenised: row.asset.kind === "rwa" });
+  // The quote's liquidation once quoted at this leverage, else the estimate from the row's mark.
+  const liquidation = quote && quote.leverage === p.leverage && quote.liquidation ? quote.liquidation : p.liquidation;
 
   return (
     <div className="flex flex-col gap-3">
       <fieldset disabled={locked} className="flex flex-col gap-3 disabled:opacity-60">
-        <legend className="sr-only">Your hedge</legend>
+        <legend className="sr-only">Size and leverage</legend>
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-[13px] text-muted-foreground">
           <div className="flex flex-wrap items-center gap-2">
             <label htmlFor={`${ids}-size`}>Size</label>
@@ -88,7 +66,7 @@ export function Estimates({
             </div>
           </div>
           <p className="basis-full tabular-nums">
-            {p.example ?? `${formatInteger(p.holdDays)}-day hold example`}
+            {p.example}
             <span className="sr-only">. An example at today&apos;s rate, not a promise; you can close any time.</span>
           </p>
           {!sizeValid && (
@@ -98,17 +76,7 @@ export function Estimates({
           )}
         </div>
 
-        {row.marginOptions.length > 0 && <MarginChoice row={row} value={option?.token ?? USDC} onChange={onMargin} />}
-
-        <LeverageChoice
-          symbol={symbol}
-          p={p}
-          requested={requestedLeverage}
-          onChange={onLeverage}
-          liquidation={liquidation}
-          aboveEfficientMax={aboveEfficientMax}
-          onSwitchToStandard={onSwitchToStandard}
-        />
+        <LeverageChoice value={p.leverage} marketMax={p.marketMax} onChange={onLeverage} liquidation={liquidation} />
       </fieldset>
 
       <dl className="grid grid-cols-2 gap-x-4 gap-y-3 border-t pt-3">
@@ -119,21 +87,15 @@ export function Estimates({
             <span className={p.returnOnCapital < 0 ? "text-destructive" : "text-positive"}>{formatPercent(p.returnOnCapital, { signed: true })}</span>
           )}
         </Tile>
-        <Tile label="Capital needed" sub={option ? `The spot + ${onPhoenix} USDC top-up` : `The spot + ${onPhoenix} USDC margin`}>
-          {formatUsd(p.capitalUsd)}
+        <Tile label="Per $1,000 a day" sub={`Per $1,000 deposited, after fees, ${formatLeverage(p.leverage)}`}>
+          {p.perThousandPerDayUsd === null ? "—" : formatUsdFine(p.perThousandPerDayUsd, { signed: true })}
         </Tile>
-        <Tile label="Funding APR (Phoenix)" sub={`Short ${symbol}, right now`}>
-          {formatPercent(row.apr, { signed: true })}
+        <Tile label="Pays back in" sub={`Fees ${formatUsdFine(p.feesUsd)} to get in and out`}>
+          {p.breakEvenDays === null ? "Not at today's rate" : formatDecimalDays(p.breakEvenDays)}
         </Tile>
-        {option?.kind === "staked" && option.stakingYield !== null ? (
-          <Tile label="Staking" sub={`${option.token}, 30-day`}>
-            {formatPercent(option.stakingYield, { signed: true })}
-          </Tile>
-        ) : (
-          <Tile label="Fees" sub={p.feesUsd === null ? "No Jupiter quote right now" : `To get in and out · ${formatBps(p.feesBps ?? 0)}`}>
-            {p.feesUsd === null ? "—" : `≈ ${formatUsdFine(p.feesUsd)}`}
-          </Tile>
-        )}
+        <Tile label="Capital needed" sub={`The spot + ${formatUsd(p.marginUsd)} USDC margin`}>
+          <span className={leverageTone(p.leverage)}>{formatUsd(p.capitalUsd)}</span>
+        </Tile>
       </dl>
 
       <section aria-labelledby={`${ids}-checks`} className="flex flex-col gap-2 border-t pt-3">
@@ -147,25 +109,13 @@ export function Estimates({
           {lines.map((l) => (
             <li key={l.key}>
               <span className="font-medium">
-                {l.key === "exit" && option ? `${l.label} (${option.token})` : l.label}: {CHECK_STATE_WORD[l.state]}
+                {l.label}: {CHECK_STATE_WORD[l.state]}
               </span>
               <Sub>{l.detail}</Sub>
             </li>
           ))}
         </ul>
         <RiskLine />
-      </section>
-
-      <section aria-labelledby={`${ids}-steps`} className="flex flex-col gap-2 border-t pt-3">
-        <h3 id={`${ids}-steps`} className="text-sm font-semibold">
-          In one transaction
-        </h3>
-        <ul className="flex list-disc flex-col gap-1.5 pl-5">
-          {steps.map((s) => (
-            <li key={s}>{s}</li>
-          ))}
-        </ul>
-        <p className="text-[13px] text-muted-foreground">Every step fills in full, or the whole transaction reverts and nothing happens.</p>
       </section>
     </div>
   );

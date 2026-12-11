@@ -5,7 +5,7 @@ import { useWallet } from "@solana/wallet-adapter-react";
 
 export type Activation = "disconnected" | "checking" | "activated" | "inactive" | "unknown";
 
-/** Whether Phoenix lets the connected wallet deposit and open positions (one-click hedges need it). */
+/** Whether Phoenix lets the connected wallet deposit and open positions (Earn needs it). */
 export function usePhoenixActivation(): Activation {
   const { publicKey } = useWallet();
   const wallet = publicKey?.toBase58() ?? null;

@@ -56,12 +56,9 @@ export type HedgeChecks = {
   exitLiquidity: { liquidityUsd: number; share: number; thin: boolean } | null;
   /** (mark − spot) ÷ spot; a short above spot gains the gap as they converge, below spot loses it. */
   basis: { basis: number; days: number | null; flagged: boolean } | null;
-  /** A tokenised stock vs the stock, or (`margin` set) a margin token vs its underlying. */
-  peg: { gap: number; flagged: boolean; margin?: { symbol: string; limit: number } } | null;
+  /** A tokenised stock vs the stock. */
+  peg: { gap: number; flagged: boolean } | null;
 };
-
-/** A margin token's peg, worked out with its option (src/lib/efficient-option.ts), counted as the hedge's peg check. */
-export type MarginPeg = { symbol: string; limit: number; gap: number; flagged: boolean };
 
 export function lastingVerdict(apr: number, medianApr: number): LastingVerdict {
   const ratio = fundingRatio(apr, medianApr);
@@ -72,9 +69,7 @@ export function lastingVerdict(apr: number, medianApr: number): LastingVerdict {
   return ratio > 1 ? "aboveMarket" : "belowMarket";
 }
 
-export function hedgeChecks(
-  input: CheckInputs & { apr: number; hourlyRate: number; amountUsd: number; tokenised: boolean; marginPeg?: MarginPeg | null }
-): HedgeChecks {
+export function hedgeChecks(input: CheckInputs & { apr: number; hourlyRate: number; amountUsd: number; tokenised: boolean }): HedgeChecks {
   const { median, liquidityUsd, markUsd, spotUsd, rwaUsd } = input;
   const share = liquidityUsd === null ? null : shareOf(input.amountUsd, liquidityUsd);
   const basis = markUsd !== null && spotUsd !== null && spotUsd > 0 ? priceDifference(markUsd, spotUsd) : null;
@@ -88,11 +83,7 @@ export function hedgeChecks(
         : { liquidityUsd, share: share ?? Infinity, thin: liquidityUsd < MIN_EXIT_LIQUIDITY_USD || (share ?? Infinity) > MAX_EXIT_LIQUIDITY_SHARE },
     // Only a basis against you costs money at exit: the short below spot.
     basis: basis === null ? null : { basis, days, flagged: basis < 0 && (days === null || days > MAX_BASIS_DAYS) },
-    peg: input.marginPeg
-      ? { gap: input.marginPeg.gap, flagged: input.marginPeg.flagged, margin: { symbol: input.marginPeg.symbol, limit: input.marginPeg.limit } }
-      : gap === null
-        ? null
-        : { gap, flagged: Math.abs(gap) > MAX_PEG_GAP },
+    peg: gap === null ? null : { gap, flagged: Math.abs(gap) > MAX_PEG_GAP },
   };
 }
 
@@ -129,12 +120,9 @@ export function failedChecks(c: HedgeChecks): FailedCheck[] {
     failed.push({ check: "basis", reason: `${basisText(c.basis)}: the short starts below spot (limit ${formatDecimalDays(MAX_BASIS_DAYS)})${VIA}.` });
   }
   if (c.peg?.flagged) {
-    const { gap, margin } = c.peg;
     failed.push({
       check: "peg",
-      reason: margin
-        ? `Peg gap ${formatPercent(gap, { signed: true, decimals: 2 })} between ${margin.symbol} and its underlying (limit ${formatPercent(margin.limit, { decimals: 1 })})${VIA}.`
-        : `Peg gap ${formatPercent(gap, { signed: true, decimals: 1 })} between the token and the stock (limit ${formatPercent(MAX_PEG_GAP, { decimals: 0 })})${VIA}.`,
+      reason: `Peg gap ${formatPercent(c.peg.gap, { signed: true, decimals: 1 })} between the token and the stock (limit ${formatPercent(MAX_PEG_GAP, { decimals: 0 })})${VIA}.`,
     });
   }
   return failed;

@@ -1,4 +1,4 @@
-FundFlow lets you earn funding on Solana without betting on price: buy on Jupiter and short on Phoenix in one atomic transaction, with CoinGecko data checking every hedge.
+FundFlow lets you earn funding on Solana without betting on price: a price-neutral hedge, opened with two quick signatures (buy on Jupiter, then short on Phoenix), with CoinGecko data checking both before you sign.
 
 # FundFlow
 
@@ -28,7 +28,7 @@ Environment variables (names from `.env.example`):
 | `SOLANA_RPC_URL` | Mainnet RPC used by the server and by `/api/rpc` |
 | `TURSO_DATABASE_URL`, `TURSO_AUTH_TOKEN` | Turso database |
 | `CRON_SECRET` | Bearer token for `/api/cron/snapshot` |
-| `NEXT_PUBLIC_PHOENIX_LUT` | Address of FundFlow's Phoenix lookup table; the Hedge button only appears once it is set |
+| `NEXT_PUBLIC_PHOENIX_LUT` | Address of FundFlow's Phoenix lookup table; the Earn button only appears once it is set |
 
 To fill a local database, call the cron route a few times. Risk grades need 7 days of history, so a fresh database shows "Building history" at first.
 
@@ -36,7 +36,7 @@ To fill a local database, call the cron route a few times. Risk grades need 7 da
 curl -H "Authorization: Bearer $CRON_SECRET" http://localhost:3000/api/cron/snapshot
 ```
 
-One-click hedges need a lookup table of Phoenix's accounts, because without it the transaction is too large. To create one:
+Earn builds its Phoenix steps with a lookup table of Phoenix's accounts, which keeps them within Solana's size limits. To create one:
 1. Open `/dev/lut`; it only exists in development.
 2. Connect the wallet that should own the table and sign the transactions there.
 3. Set the address it shows as `NEXT_PUBLIC_PHOENIX_LUT`.
@@ -55,19 +55,20 @@ All market data is fetched on the server (`src/lib/coingecko.ts`) and cached; th
 | `/derivatives/exchanges` | Venue logos | Overview, Earn, Data & methodology |
 | `/coins/markets` | Coin names and logos; the largest coins per category (Meme, DeFi, AI…) | Overview, Earn, Scan, footer (Solana logo) |
 | `/coins/list?include_platform=true` | Each coin's Solana mint, the token a hedge buys on Jupiter | Earn, Portfolio |
-| `/simple/price` | SOL and USDC prices to value the connected wallet; spot prices for the entry-basis check | Header wallet button, Earn, hedge dialog |
+| `/simple/price` | SOL and USDC prices to value the connected wallet; spot prices for the entry-basis check | Header wallet button, Earn, Earn dialog |
 | `/rwas/markets` | Names, logos and prices of tokenised stocks and ETFs, for the stock peg check | Earn, Scan |
-| `/onchain/networks/solana/tokens/{mint}/pools` | Reserves of each spot token's top Solana pools: exit liquidity | Earn, hedge dialog |
+| `/onchain/networks/solana/tokens/{mint}/pools` | Reserves of each spot token's top Solana pools: exit liquidity | Earn, Earn dialog |
 
 Other sources: Phoenix (funding intervals, fees, the short, the wallet's position, fills and funding history), Jupiter (spot round-trip costs, swaps, token prices), the Solana venues' own APIs (7-day hourly funding history; CoinGecko has no funding history), and 18 venues' public APIs for per-market funding intervals. Checked intervals, fees and sources per venue are in `src/lib/venues.ts` and on `/methodology`.
 
 ## How Solana is used
 
-- **Jupiter swap:** the spot leg is bought with USDC through Jupiter (any coin's Solana token, matched by mint) and sold back through Jupiter on close.
-- **Phoenix USDC deposit + short:** the same amount of USDC is deposited on Phoenix as margin, and the same dollar size of the coin's perp is shorted there. On close the short is bought back reduce-only and the margin withdrawn.
-- **One v0 transaction with FundFlow's lookup table:** both legs go into one versioned (v0) transaction that uses FundFlow's address lookup table of Phoenix accounts (`NEXT_PUBLIC_PHOENIX_LUT`), so it fits Solana's 1,232-byte and 64-account limits. Closing is one transaction too.
-- **Simulate before sign:** the exact transaction is simulated before the preview and again right before the wallet opens; if the simulation fails, the reason is shown and the wallet is never asked. The wallet is the only signer.
-- **Full fill or revert:** the short must fill completely within 1% of the mark and the swap stay within 1% of its quote. If any instruction fails, the whole transaction reverts and nothing changes except the network fee.
+- **Two signatures, one protocol each:** opening is a Jupiter swap from USDC to the coin (a direct route when there is one), then, once it has landed and FundFlow has read how much was received, a Phoenix transaction that deposits USDC margin (none if the Phoenix balance already covers it) and shorts that amount. Closing goes short first: buy the short back reduce-only and withdraw its margin, then sell the coin on Jupiter. Each step is a versioned (v0) transaction; the Phoenix steps use FundFlow's address lookup table of Phoenix accounts (`NEXT_PUBLIC_PHOENIX_LUT`).
+- **Simulate before sign:** each transaction is simulated before the preview and again right before the wallet opens; if the simulation fails, the reason is shown and the wallet is never asked. The wallet is the only signer.
+- **Full fill or revert, per step:** the short must fill completely within 1% of the mark and the swap stay within 1% of its quote. If a step fails, that transaction reverts and changes nothing except its network fee.
+- **Between the two signatures:** if the short fails or is declined after the buy, you hold the coin without a short; FundFlow says so and offers Retry short or Sell back to USDC (on Portfolio too). If the sale fails after a close, it offers Retry sell or Keep it.
+
+Two mainnet transactions made with the earlier one-transaction version are listed under Real transactions on `/methodology`.
 
 ## Screenshots
 
@@ -75,9 +76,9 @@ Other sources: Phoenix (funding intervals, fees, the short, the wallet's positio
 |---|---|
 | ![Overview](docs/screenshots/overview.png) | ![Earn](docs/screenshots/earn.png) |
 
-| Hedge dialog | Scan |
+| Earn dialog | Scan |
 |---|---|
-| ![Hedge dialog](docs/screenshots/earn-dialog.png) | ![Scan](docs/screenshots/scan.png) |
+| ![Earn dialog](docs/screenshots/earn-dialog.png) | ![Scan](docs/screenshots/scan.png) |
 
 | Portfolio |
 |---|
@@ -87,10 +88,10 @@ Other sources: Phoenix (funding intervals, fees, the short, the wallet's positio
 
 Perpetual futures pay funding every hour. When a perp trades above spot, shorts get paid. A hedge holds a short and an equal long, so price moves cancel out; what's left is the funding. Price-neutral isn't risk-free: funding can flip, and venues or tokens can fail.
 
-- **Overview** (`/`). The best hedge right now (Earn's top row), worked through step by step with its own figures, and the next best hedges.
-- **Earn** (`/earn`). Every Phoenix market whose spot token Jupiter can trade and whose return after fees is positive, best return on capital first. Hedge buys the token on Jupiter, deposits the same amount of USDC on Phoenix and shorts it there, in one transaction. Return on capital leads each row, with funding APR, net APR and a risk grade in the details, and a recommended minimum size where fees stay under 25% of 30 days of earnings. USDC margin ties up about twice the hedge size.
+- **Overview** (`/`). The best hedge right now, worked through step by step with its own figures, and every market Earn lists.
+- **Earn** (`/earn`). Every Phoenix market whose funding pays shorts and whose spot token Jupiter can trade, in one table: Earns/yr (return on capital after fees over a 7-day example hold, negative when fees take longer to pay back), per $1,000 a day, payback, the CoinGecko checks and a risk grade. Earn buys the token on Jupiter, then shorts it on Phoenix with USDC margin at 1×, 2× or 3× (within Phoenix's limit for the market). Capital is the size plus the size ÷ leverage: $2,000 per $1,000 at 1×, $1,500 at 2×, $1,333 at 3×.
 - **Scan** (`/scan`). Perp-to-perp funding routes across all 34 tracked venues: long the venue with the lower funding, short the one with the higher, on the same asset. Every route has at least one leg on a supported hedge venue (Phoenix, BULK, Pacifica or Backpack); routes between two other venues are never built. Each route shows both normalised rates, the spread per 8 hours, Gross APR per leg, a risk grade and why it is or isn't hedgeable. "Hedgeable only" keeps routes whose two legs are tradeable with fresh, ranked data and at least $100k open interest and 24h volume. Scan needs no Jupiter spot token. Trades open on the venues; there is no one-click execution.
-- **Portfolio** (`/portfolio`). Each open hedge led by its return on capital, with funding earned, fees, net PnL, net delta and margin health in the details; close both legs in one transaction. The totals (return on capital and funding earned) cover open hedges only; the hourly equity chart shows missing hours as gaps. History lists opens, closes and funding payments with Solscan links.
+- **Portfolio** (`/portfolio`). Each open position led by its return on capital, with funding earned, fees, net PnL, net delta, leverage, liquidation price, distance to liquidation and margin health; anything held without a short, with the way to finish or undo it; idle Phoenix margin with a Withdraw button. Close takes two signatures, short first. The totals (return on capital and funding earned) cover open positions only; the hourly equity chart shows missing hours as gaps. History lists opens, closes, sales back to USDC and funding payments with Solscan links for each step.
 - **Data & methodology** (`/methodology`). Every source, formula and threshold, with worked examples.
 
 Every CoinGecko check is tagged "via CoinGecko" where it shows:
@@ -121,10 +122,11 @@ Every number on screen comes from one file, [`src/lib/math.ts`](src/lib/math.ts)
 | Net PnL (Portfolio) | spot value − spot cost + short PnL + funding − fees |
 | Net delta (Portfolio) | spot tokens − short size, and its dollar value at Jupiter's spot price |
 
-A one-click hedge also uses `math.ts` to size itself:
-- **Short size:** the amount at Phoenix's mark price, rounded down to whole lots. The preview shows what that rounding leaves unhedged.
+Earn also uses `math.ts` to size each step:
+- **Short size:** the token actually received in step 1, in Phoenix's contract units, rounded down to whole lots.
 - **Price limits:** 1% from the mark on the short, 1% slippage on the swap.
-- **Compute and network fee:** the transaction's compute limit is what the simulation used × 1.5, and the network fee is worked out from that limit.
+- **Compute and network fee:** each transaction's compute-unit and loaded-data limits are what the simulation used plus about 15%, and the network fee is worked out from that limit.
+- **Leverage:** capital = size + size ÷ leverage, and return on capital, per $1,000 a day and the liquidation price are recomputed at the leverage chosen.
 
 The whole test suite (`npm run test`) also covers the CoinGecko checks, grading, the transaction builder, the hedge flow, recording and Portfolio, against recorded API and RPC responses in [`src/lib/__fixtures__`](src/lib/__fixtures__).
 
@@ -155,9 +157,9 @@ flowchart LR
 ```
 
 - **Vercel (Next.js App Router, serverless).** Pages render on the server. API routes:
-  - `/api/hedge` and `/api/hedge/close` build and check transactions.
+  - `/api/hedge/open/spot`, `/api/hedge/open/short`, `/api/hedge/close/short`, `/api/hedge/close/spot` and `/api/hedge/withdraw` each build and check one step's transaction.
   - `/api/hedge/simulate` is the last check before signing.
-  - `/api/hedges` records a confirmed open or close.
+  - `/api/hedges` records each confirmed step, read from the chain.
   - `/api/portfolio` serves the Portfolio page.
   - `/api/rpc` forwards a fixed list of Solana RPC methods, so the RPC URL never reaches the browser.
 
@@ -190,12 +192,12 @@ flowchart LR
   - that the transaction fits Solana's limits (1,232 bytes, 64 accounts)
   - that it succeeds in a simulation
 
-  Right before the wallet opens, the exact transaction is simulated again with `sigVerify: false` and its own blockhash. If that fails, the reason is shown and the wallet is never asked.
-- **All or nothing.** Opening and closing are each one transaction:
+  Right before the wallet opens, the exact transaction is simulated again with `sigVerify: false` and `replaceRecentBlockhash: true`, after checking that its own blockhash is still valid. If that fails, the reason is shown and the wallet is never asked; a failing Jupiter pool is routed around on Try again.
+- **Each step all or nothing.** Every transaction is one simple step on one protocol:
   - The short must fill completely within 1% of the mark.
   - The swap must stay within 1% of its quote.
   - The close's buy-back is reduce-only, so it can only shrink the position.
 
-  If any part fails, the whole transaction fails and nothing changes except the network fee.
+  If a step fails, that transaction fails and changes nothing except its network fee. A step that fails after the first one landed leaves the coin unhedged, and FundFlow shows it with Retry and Sell back (or Keep it) until it's resolved.
 - **Sign, then send.** The wallet is only asked to `signTransaction`. FundFlow sends the signed transaction through its own RPC with preflight checks on, then waits for confirmation before reporting success.
 - **Records come from the chain.** Portfolio and History are built from the confirmed transaction and Phoenix's record of the fill, not from anything the browser reports.

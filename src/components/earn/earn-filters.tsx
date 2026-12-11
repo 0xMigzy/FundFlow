@@ -18,7 +18,7 @@ export type EarnFilterState = {
   watchOnly: boolean;
 };
 
-/** Search, market type and watchlist, for both tables. */
+/** Search, market type and watchlist for the table. */
 export function EarnFilters({
   value,
   onChange,

@@ -1,217 +1,149 @@
-import { address } from "@solana/kit";
+import { address, type Blockhash } from "@solana/kit";
 import { describe, expect, it } from "vitest";
-import collateralJson from "./__fixtures__/phoenix-collateral-assets.json";
-import effCloseJson from "./__fixtures__/hedge/efficient-close.json";
 import jupBuildJson from "./__fixtures__/hedge/jupiter-build-jup-max64.json";
-import jitoUsdc16Json from "./__fixtures__/hedge/jupiter-build-jitosol-usdc-max16.json";
-import solUsdcJson from "./__fixtures__/hedge/jupiter-build-sol-usdc.json";
 import solUsdc16Json from "./__fixtures__/hedge/jupiter-build-sol-usdc-max16.json";
 import lutJson from "./__fixtures__/hedge/phoenix-lut-addresses.json";
 import closeIxsJson from "./__fixtures__/hedge/phoenix-close-ixs-sol.json";
 import closeSim from "./__fixtures__/hedge/simulation-close-ok.json";
-import partialFillSim from "./__fixtures__/hedge/simulation-hedge-partial-fill.json";
-import { buildHedgeClose, type CloseDeps } from "./hedge-close";
-import type { HedgeOpen } from "./hedge-records";
-import { computeUnitPriceOf, HEDGE_TARGET_BYTES, instructionFromJson, parseJupiterBuild } from "./hedge-tx";
+import type { HedgeDeps, MarketHedges, RecordedHedge } from "./hedge";
+import { buildCloseShort, buildCloseSpot, buildWithdraw } from "./hedge-close";
+import { computeUnitPriceOf, HEDGE_TARGET_BYTES, inspectTransaction, instructionFromJson, parseJupiterBuild } from "./hedge-tx";
 import { buyPriceLimitUsd, closeWithdrawUsd, formatUnits, networkFeeLamports, usdToUnits } from "./math";
-import { parseCollateralAssets } from "./phoenix-collateral";
 
-// Recorded 9 Dec 2026 against the first live hedge (simulated only): Jupiter
-// /build for 0.161500645 SOL → USDC, the Phoenix SDK's reduce-only buy of
-// 0.16 SOL plus withdrawal, and the simulation of the assembled close. Those
-// Jupiter routes (maxAccounts 32) make transactions over HEDGE_TARGET_BYTES;
-// Jupiter's one-pool routes for the same swaps at maxAccounts 16 (recorded 11
-// Dec 2026, *-max16.json) fit.
+// Recorded 9–11 Dec 2026 against the first live hedge (simulated only):
+// Jupiter /build for 0.161500645 SOL → USDC (maxAccounts 16, one pool), the
+// Phoenix SDK's reduce-only buy of 0.16 SOL plus USDC withdrawal, and the
+// simulation of a close.
 const WALLET = address("7PXmmaceXiFZXvW5uEE1Wxj3U1oA6sTZR1DWPTCnJN97");
 const TABLE = address("BnouXqk6UVhXXESoMY6UxHXrSzXYaqP7xokguFaCfJXu");
 const SOL_MINT = "So11111111111111111111111111111111111111112";
 const USDC_MINT = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
+const NVDA_MINT = "Xsc9qvGR1efVDFGLrVsmkzv3qi45LTBjeUKSPmx9qEh";
 const MARK = closeIxsJson.markPrice;
+const NOW = 1_796_830_000_000;
+const PHOENIX_BLOCKHASH = { blockhash: "EkSnNWid2cvwEVnVx9aBqawnmiCNiDgp3gUdkDPTKN1N" as Blockhash, lastValidBlockHeight: 457_439_900n };
+const BUY_BACK_AND_WITHDRAW = closeIxsJson.instructions.map(instructionFromJson);
+/** The USDC withdrawal alone: what follows the buy-back. */
+const WITHDRAW = BUY_BACK_AND_WITHDRAW.slice(1);
 
-const hedge: HedgeOpen = {
-  signature: "2mcGkoXrABhMEgTu6qCvJ8gdam49hXA3XqVHYCTsXsK6ekc7qU51fbGKtTjQeL6WhKCUgH2Ef29QY2ccayz3525U",
-  wallet: WALLET,
-  symbol: "SOL",
-  margin: "usdc",
+const hedge: RecordedHedge = {
   spotMint: SOL_MINT,
   spotDecimals: 9,
   spotUnits: "161500645",
-  spotCostUnits: "10000000",
   marginUnits: "10000000",
   shortSize: "0.16",
-  shortEntryUsd: 61.95,
-  feesUsd: 0.00394,
-  networkFeeLamports: 7_558,
   openedAt: 1_796_825_849,
-  stakeRate: null,
 };
-// Recorded 10 Dec 2026 (simulated only, as a bundle right after efficient-open.json's
-// open): the efficient hedge's buy-back, JitoSOL withdrawal, Jupiter JitoSOL → USDC and USDC withdrawal.
-const JITOSOL = "J1toso1uCk3RLmjorhTtrVwY9HJ7X8V9yYac6Y7kGCPn";
-const ASSETS = parseCollateralAssets(collateralJson);
-const EFF_MARK = 59.97;
-const LST_UNITS = BigInt(effCloseJson.phoenix.input.marginUnits);
-const efficientHedge: HedgeOpen = {
-  ...hedge,
-  signature: "EFFICIENT",
-  margin: "JitoSOL",
-  spotMint: JITOSOL,
-  spotUnits: LST_UNITS.toString(),
-  marginUnits: "2000000",
-  shortSize: "0.17",
-  shortEntryUsd: 59.98,
-  stakeRate: 1.3159689360249807,
-};
+const nvda: RecordedHedge = { ...hedge, spotMint: NVDA_MINT, spotDecimals: 8, spotUnits: "772481000" };
+const NONE: MarketHedges = { open: [], spotOnly: [], closing: [] };
 
+type Calls = { jupiter: Parameters<HedgeDeps["jupiterBuild"]>[0][]; phoenix: unknown[]; withdraw: unknown[]; simulated: number; tokens: string[] };
 
-type Calls = { jupiter: Parameters<CloseDeps["jupiterBuild"]>[0][]; phoenix: unknown[]; efficient: unknown[]; simulated: number };
-
-function deps(overrides: Partial<CloseDeps> = {}): { deps: CloseDeps; calls: Calls } {
-  const calls: Calls = { jupiter: [], phoenix: [], efficient: [], simulated: 0 };
+function deps(overrides: Partial<HedgeDeps> = {}): { deps: HedgeDeps; calls: Calls } {
+  const calls: Calls = { jupiter: [], phoenix: [], withdraw: [], simulated: 0, tokens: [] };
   return {
     calls,
     deps: {
       lookupTable: async () => ({ address: TABLE, addresses: lutJson.addresses.map((a) => address(a)) }),
-      openHedges: async () => [hedge],
-      position: async () => ({ size: 0.16, entryUsd: 61.95, fundingUsd: 0.002 }),
-      market: async () => ({ markPriceUsd: MARK, lotDecimals: 2, takerFeeRate: 0.00035 }),
+      traderActivated: async () => true,
+      market: async () => ({ markPriceUsd: MARK, lotDecimals: 2, takerFeeRate: 0.00035, leverageTiers: [], maintenanceBps: null }),
       // The wallet after the open: 0.2246 SOL, the spot leg's SOL among it.
-      balances: async () => ({ lamports: 224_603_960, spotUnits: BigInt(224_603_960) }),
+      walletBalances: async () => ({ lamports: 224_603_960, usdcUnits: 0n }),
+      tokenUnits: async (_, mint) => {
+        calls.tokens.push(mint);
+        return 0n;
+      },
+      spotDecimals: async () => 9,
+      hedges: async () => ({ ...NONE, open: [hedge] }),
+      idleMarginUnits: async () => 0n,
+      position: async () => ({ size: 0.16, entryUsd: 61.95, fundingUsd: 0.002 }),
       jupiterBuild: async (input) => {
         calls.jupiter.push(input);
-        if (input.inputMint === JITOSOL) return input.maxAccounts > 16 ? effCloseJson.jupiter : jitoUsdc16Json;
-        return input.maxAccounts > 16 ? solUsdcJson : solUsdc16Json;
+        return solUsdc16Json;
       },
       dexLabel: async () => null,
-      phoenixCloseInstructions: async (input) => {
+      phoenixShortInstructions: async () => [],
+      phoenixBuyBackInstructions: async (input) => {
         calls.phoenix.push(input);
-        return closeIxsJson.instructions.map(instructionFromJson);
+        return BUY_BACK_AND_WITHDRAW;
       },
-      collateralAssets: async () => ASSETS,
-      traderCollateral: async () => ({ units: LST_UNITS }),
-      phoenixEfficientCloseInstructions: async (input) => {
-        calls.efficient.push(input);
-        return { before: effCloseJson.phoenix.before.map(instructionFromJson), after: effCloseJson.phoenix.after.map(instructionFromJson) };
+      phoenixWithdrawInstructions: async (input) => {
+        calls.withdraw.push(input);
+        return WITHDRAW;
       },
+      latestBlockhash: async () => PHOENIX_BLOCKHASH,
+      computeUnitPrice: async () => 25_000,
       missingAccounts: async () => [],
       simulate: async () => {
         calls.simulated++;
         return closeSim;
       },
-      now: () => 1_796_830_000_000,
+      fundingRate: async () => 0.0001,
+      exitLiquidityUsd: async () => null,
+      now: () => NOW,
       ...overrides,
     },
   };
 }
 
 const request = { wallet: WALLET, symbol: "SOL" };
-const steps = (input: object) => [32, 24, 16].map((maxAccounts) => ({ ...input, maxAccounts, excludeDexes: [] }));
-/** Lamports a close with `route` needs besides the SOL it sells: the fee at the full compute limit and the wallet's minimum. */
+/** Lamports a sale with `route` needs besides the SOL it sells: the fee at the full compute limit and the wallet's minimum. */
 const lamportsNeeded = (route: unknown) =>
   networkFeeLamports({ signatures: 1, computeUnitPriceMicroLamports: computeUnitPriceOf(parseJupiterBuild(route)), computeUnitLimit: 1_400_000 }) + 890_880;
+// Jupiter's one-pool route for the sale (the fixture carries no routePlan).
+const directSale = { ...solUsdc16Json, routePlan: [{ percent: 100, swapInfo: { label: "Whirlpool", inputMint: SOL_MINT, outputMint: USDC_MINT } }] };
 
-describe("buildHedgeClose", () => {
-  it("sells the spot leg, buys back the short reduce-only and withdraws the hedge's margin, in one transaction", async () => {
+describe("buildCloseShort (closing, step 1: buy back on Phoenix)", () => {
+  it("buys the short back reduce-only and withdraws the hedge's margin and result, as one Phoenix transaction", async () => {
     const { deps: d, calls } = deps();
-    const result = await buildHedgeClose(request, d);
-    expect(result.ok).toBe(true);
-    if (!result.ok) return;
+    const result = await buildCloseShort(request, d);
+    if (!result.ok) throw new Error(result.message);
 
-    expect(calls.jupiter).toEqual(steps({ inputMint: SOL_MINT, outputMint: USDC_MINT, amountUnits: BigInt(161_500_645), taker: WALLET }));
     const limit = buyPriceLimitUsd(MARK, 100);
-    const withdraw = usdToUnits(
-      closeWithdrawUsd({ marginUsd: 10, entryUsd: 61.95, exitLimitUsd: limit, size: 0.16, fundingUsd: 0.002, takerFeeRate: 0.00035 }),
-      6
-    );
+    const withdraw = usdToUnits(closeWithdrawUsd({ marginUsd: 10, entryUsd: 61.95, exitLimitUsd: limit, size: 0.16, fundingUsd: 0.002, takerFeeRate: 0.00035 }), 6);
     expect(calls.phoenix).toEqual([{ authority: WALLET, symbol: "SOL", baseUnits: "0.16", priceLimitUsd: limit, withdrawUnits: withdraw }]);
+    expect(calls.jupiter).toEqual([]);
     expect(result.quote).toEqual({
       symbol: "SOL",
-      margin: "usdc",
-      spot: { unitsIn: "161500645", decimals: 9, usdcOut: solUsdc16Json.outAmount, minUsdcOut: solUsdc16Json.otherAmountThreshold },
-      short: { baseUnits: "0.16", markPriceUsd: MARK, priceLimitUsd: limit },
+      baseUnits: "0.16",
+      markPriceUsd: MARK,
+      priceLimitUsd: limit,
       withdrawUnits: withdraw.toString(),
-      networkFeeLamports: expect.any(Number),
-      // 287,752 simulated × 1.5
-      computeUnitLimit: 431_628,
+      // 5,000 + ⌈25,000 µlamports × 330,915 CU / 10⁶⌉
+      networkFeeLamports: 13_273,
+      // ⌈287,752 simulated × 1.15⌉
+      computeUnitLimit: 330_915,
       bytes: expect.any(Number),
       accounts: expect.any(Number),
     });
     expect(result.quote.bytes).toBeLessThanOrEqual(HEDGE_TARGET_BYTES);
-    expect(result.quotedAt).toBe(1_796_830_000_000);
+    expect(result.legs.every((leg) => leg === "compute" || leg === "short")).toBe(true);
+    expect(result.quotedAt).toBe(NOW);
+    expect(inspectTransaction(result.transaction)).toMatchObject({ signers: 1, computeUnitLimit: 330_915, computeUnitPriceMicroLamports: 25_000 });
   });
 
   it("only buys back the hedges' share when the Phoenix short is bigger", async () => {
     const { deps: d, calls } = deps({ position: async () => ({ size: 0.5, entryUsd: 61.95, fundingUsd: 0.01 }) });
-    await buildHedgeClose(request, d);
+    expect((await buildCloseShort(request, d)).ok).toBe(true);
     expect(calls.phoenix).toMatchObject([{ baseUnits: "0.16" }]);
   });
 
-  it("says when there's nothing to close", async () => {
-    expect(await buildHedgeClose(request, deps({ openHedges: async () => [] }).deps)).toEqual({
+  it("says when there's nothing to close, or no short on Phoenix to buy back", async () => {
+    expect(await buildCloseShort(request, deps({ hedges: async () => NONE }).deps)).toEqual({
       ok: false,
       kind: "unavailable",
       message: "There's no open SOL hedge to close.",
     });
-  });
-
-  it("says when Phoenix has no short to buy back", async () => {
-    expect(await buildHedgeClose(request, deps({ position: async () => null }).deps)).toEqual({
+    expect(await buildCloseShort(request, deps({ position: async () => null }).deps)).toEqual({
       ok: false,
       kind: "unavailable",
       message: "Phoenix shows no SOL short in this wallet, so there's nothing to buy back.",
     });
   });
 
-  it("sells only the SOL left after the fees and the wallet's minimum when some was spent", async () => {
-    const { deps: d, calls } = deps({ balances: async () => ({ lamports: 100_000_000, spotUnits: BigInt(100_000_000) }) });
-    const result = await buildHedgeClose(request, d);
-    // First quoted at the 100,000,000 held, then again at what's left after the transaction's own lamports.
-    const sold = BigInt(100_000_000 - lamportsNeeded(solUsdc16Json));
-    expect(calls.jupiter.map((c) => c.amountUnits)).toEqual([...Array(3).fill(100_000_000n), ...Array(3).fill(sold)]);
-    expect(result).toMatchObject({ ok: true, quote: { spot: { unitsIn: sold.toString() } } });
-  });
-
-  it("refuses only when the SOL can't cover the transaction itself", async () => {
-    const result = await buildHedgeClose(request, deps({ balances: async () => ({ lamports: 500_000, spotUnits: BigInt(500_000) }) }).deps);
-    const short = BigInt(lamportsNeeded(solUsdc16Json) + 1 - 500_000);
-    expect(result).toEqual({
-      ok: false,
-      kind: "funds",
-      message: `You need ${formatUnits(short, 9)} more SOL to pay the network fee and keep your wallet's minimum balance.`,
-    });
-  });
-
-  it("sells only what the wallet holds of a spot token that isn't SOL", async () => {
-    const nvda = { ...hedge, symbol: "NVDA", spotMint: "Xsc9qvGR1efVDFGLrVsmkzv3qi45LTBjeUKSPmx9qEh", spotDecimals: 8, spotUnits: "772481000" };
-    const { deps: d, calls } = deps({ openHedges: async () => [nvda], balances: async () => ({ lamports: 224_603_960, spotUnits: BigInt(700_000_000) }) });
-    const result = await buildHedgeClose({ wallet: WALLET, symbol: "NVDA" }, d);
-    expect(calls.jupiter).toMatchObject(Array(3).fill({ inputMint: nvda.spotMint, amountUnits: BigInt(700_000_000) }));
-    expect(result).toMatchObject({ ok: true, quote: { spot: { unitsIn: "700000000" } } });
-  });
-
-  it("refuses when the wallet holds none of a spot token that isn't SOL", async () => {
-    const nvda = { ...hedge, symbol: "NVDA", spotMint: "Xsc9qvGR1efVDFGLrVsmkzv3qi45LTBjeUKSPmx9qEh", spotDecimals: 8, spotUnits: "772481000" };
-    const { deps: d, calls } = deps({ openHedges: async () => [nvda], balances: async () => ({ lamports: 224_603_960, spotUnits: BigInt(0) }) });
-    expect(await buildHedgeClose({ wallet: WALLET, symbol: "NVDA" }, d)).toEqual({ ok: false, kind: "funds", message: "This wallet holds no NVDA to sell." });
-    expect(calls.jupiter).toEqual([]);
-  });
-
-  it("gives the plain reason when no route fits, without simulating", async () => {
-    const { deps: d, calls } = deps({ jupiterBuild: async () => jupBuildJson });
-    expect(await buildHedgeClose(request, d)).toMatchObject({ ok: false, kind: "tooLarge" });
-    expect(calls.simulated).toBe(0);
-  });
-
-  it("stops at a failed simulation, all or nothing", async () => {
-    const result = await buildHedgeClose(request, deps({ simulate: async () => partialFillSim }).deps);
-    expect(result).toMatchObject({ ok: false, kind: "simulation" });
-  });
-
   it("says the position changed when Phoenix refuses the reduce-only buy-back", async () => {
-    const built = await buildHedgeClose(request, deps().deps);
-    if (!built.ok) throw new Error(built.message);
-    const buyBack = built.legs.indexOf("short");
-    const result = await buildHedgeClose(request, deps({ simulate: async () => ({ err: { InstructionError: [buyBack, { Custom: 0x600c }] }, logs: [], unitsConsumed: 0 }) }).deps);
+    // Instruction 3: the buy-back, after the compute budget.
+    const result = await buildCloseShort(request, deps({ simulate: async () => ({ err: { InstructionError: [3, { Custom: 0x600c }] }, logs: [], unitsConsumed: 0 }) }).deps);
     expect(result).toEqual({
       ok: false,
       kind: "simulation",
@@ -221,72 +153,113 @@ describe("buildHedgeClose", () => {
   });
 });
 
-describe("buildHedgeClose, efficient hedge", () => {
-  const efficient = (overrides: Partial<CloseDeps> = {}) =>
-    deps({
-      openHedges: async () => [efficientHedge],
-      position: async () => ({ size: 0.17, entryUsd: 59.98, fundingUsd: 0.001 }),
-      market: async () => ({ markPriceUsd: EFF_MARK, lotDecimals: 2, takerFeeRate: 0.00035 }),
-      balances: async () => ({ lamports: 50_000_000, spotUnits: BigInt(0) }),
-      simulate: async () => ({ ...effCloseJson.simulation, loadedAccountsDataSize: null }),
-      ...overrides,
+describe("buildCloseSpot (closing, step 2: sell on Jupiter)", () => {
+  const closing = (...rows: RecordedHedge[]) => ({ hedges: async () => ({ ...NONE, closing: rows }) });
+
+  it("sells the closed hedges' coin on Jupiter alone, preferring a direct route", async () => {
+    const { deps: d, calls } = deps({
+      ...closing(hedge),
+      jupiterBuild: async (input) => {
+        calls.jupiter.push(input);
+        return directSale;
+      },
     });
-
-  it("buys back, withdraws the JitoSOL from Phoenix, sells it on Jupiter and withdraws the USDC, in one transaction", async () => {
-    const { deps: d, calls } = efficient();
-    const result = await buildHedgeClose(request, d);
+    const result = await buildCloseSpot(request, d);
     if (!result.ok) throw new Error(result.message);
-
-    expect(calls.jupiter).toEqual(steps({ inputMint: JITOSOL, outputMint: USDC_MINT, amountUnits: LST_UNITS, taker: WALLET }));
-    const limit = buyPriceLimitUsd(EFF_MARK, 100);
-    // The $2 top-up and the short's result at the worst fill allowed.
-    const withdraw = usdToUnits(
-      closeWithdrawUsd({ marginUsd: 2, entryUsd: 59.98, exitLimitUsd: limit, size: 0.17, fundingUsd: 0.001, takerFeeRate: 0.00035 }),
-      6
-    );
-    expect(calls.efficient).toEqual([
-      { authority: WALLET, symbol: "SOL", baseUnits: "0.17", priceLimitUsd: limit, mint: JITOSOL, marginUnits: LST_UNITS, withdrawUnits: withdraw },
-    ]);
+    expect(calls.jupiter).toEqual([{ inputMint: SOL_MINT, outputMint: USDC_MINT, amountUnits: 161_500_645n, taker: WALLET, maxAccounts: 20, excludeDexes: [] }]);
     expect(calls.phoenix).toEqual([]);
     expect(result.quote).toEqual({
       symbol: "SOL",
-      margin: "JitoSOL",
-      spot: { unitsIn: LST_UNITS.toString(), decimals: 9, usdcOut: jitoUsdc16Json.outAmount, minUsdcOut: jitoUsdc16Json.otherAmountThreshold },
-      short: { baseUnits: "0.17", markPriceUsd: EFF_MARK, priceLimitUsd: limit },
-      withdrawUnits: withdraw.toString(),
+      mint: SOL_MINT,
+      decimals: 9,
+      tokensInUnits: "161500645",
+      usdcOutUnits: solUsdc16Json.outAmount,
+      minUsdcOutUnits: solUsdc16Json.otherAmountThreshold,
+      route: "direct",
       networkFeeLamports: expect.any(Number),
-      computeUnitLimit: Math.ceil(effCloseJson.simulation.unitsConsumed * 1.5),
+      computeUnitLimit: 330_915,
       bytes: expect.any(Number),
       accounts: expect.any(Number),
     });
-    expect(result.quote.bytes).toBeLessThanOrEqual(HEDGE_TARGET_BYTES);
-    // Buy back and JitoSOL withdrawal (with its token account) run before the swap, the USDC withdrawal after.
-    expect(result.legs.slice(0, 6)).toEqual(["compute", "compute", "compute", "short", "spot", "short"]);
-    expect(result.legs.at(-1)).toBe("short");
+    expect(result.legs.every((leg) => leg === "compute" || leg === "spot")).toBe(true);
   });
 
-  it("withdraws only what Phoenix still holds when that's less than the hedge deposited", async () => {
-    const { deps: d, calls } = efficient({ traderCollateral: async () => ({ units: LST_UNITS - BigInt(1_000) }) });
-    const result = await buildHedgeClose(request, d);
-    expect(calls.efficient).toMatchObject([{ marginUnits: LST_UNITS - BigInt(1_000) }]);
-    expect(calls.jupiter).toMatchObject(Array(3).fill({ amountUnits: LST_UNITS - BigInt(1_000) }));
-    expect(result).toMatchObject({ ok: true, quote: { spot: { unitsIn: (LST_UNITS - BigInt(1_000)).toString() } } });
+  it("sells a buy that never got its short when no short was closed", async () => {
+    const { deps: d, calls } = deps({ hedges: async () => ({ ...NONE, spotOnly: [{ ...hedge, spotUnits: "100000000" }] }) });
+    expect(await buildCloseSpot(request, d)).toMatchObject({ ok: true, quote: { tokensInUnits: "100000000", route: "multiHop" } });
+    expect(calls.jupiter[0]).toMatchObject({ amountUnits: 100_000_000n });
   });
 
-  it("refuses while JitoSOL's price feed on Phoenix is stale: Phoenix won't release it", async () => {
-    const stale = ASSETS.map((a) => (a.symbol === "JitoSOL" ? { ...a, oracle: { priceUsd: 78.655, stale: true } } : a));
-    const { deps: d, calls } = efficient({ collateralAssets: async () => stale });
-    expect(await buildHedgeClose(request, d)).toEqual({
-      ok: false,
-      kind: "unavailable",
-      message: "JitoSOL's price feed on Phoenix is stale; try again in a few minutes.",
-    });
+  it("sells the closed hedges' units first, even with a newer buy waiting for its short", async () => {
+    const { deps: d, calls } = deps({ hedges: async () => ({ ...NONE, closing: [hedge], spotOnly: [{ ...hedge, spotUnits: "5" }] }) });
+    expect((await buildCloseSpot(request, d)).ok).toBe(true);
+    expect(calls.jupiter[0]).toMatchObject({ amountUnits: 161_500_645n });
+  });
+
+  it("caps the sale at what the wallet holds of a token that isn't SOL", async () => {
+    const { deps: d, calls } = deps({ ...closing(nvda), tokenUnits: async () => 700_000_000n });
+    const result = await buildCloseSpot({ wallet: WALLET, symbol: "NVDA" }, d);
+    expect(calls.jupiter).toMatchObject([{ inputMint: NVDA_MINT, amountUnits: 700_000_000n }, { amountUnits: 700_000_000n }, { amountUnits: 700_000_000n }]);
+    expect(result).toMatchObject({ ok: true, quote: { tokensInUnits: "700000000", mint: NVDA_MINT, decimals: 8 } });
+  });
+
+  it("refuses when the wallet holds none of a token that isn't SOL", async () => {
+    const { deps: d, calls } = deps(closing(nvda));
+    expect(await buildCloseSpot({ wallet: WALLET, symbol: "NVDA" }, d)).toEqual({ ok: false, kind: "funds", message: "This wallet holds no NVDA to sell." });
+    expect(calls.tokens).toEqual([NVDA_MINT]);
     expect(calls.jupiter).toEqual([]);
   });
 
-  it("needs only SOL from the wallet: fees and the JitoSOL account it withdraws to", async () => {
-    const { deps: d } = efficient({ balances: async () => ({ lamports: 0, spotUnits: BigInt(0) }), missingAccounts: async (a) => a });
-    const result = await buildHedgeClose(request, d);
-    expect(result).toMatchObject({ ok: false, kind: "funds", message: expect.stringMatching(/^You need [\d.]+ more SOL\.$/) });
+  it("sells only the SOL left after the fees and the wallet's minimum when some was spent", async () => {
+    const { deps: d, calls } = deps({ ...closing(hedge), walletBalances: async () => ({ lamports: 100_000_000, usdcUnits: 0n }) });
+    const result = await buildCloseSpot(request, d);
+    // First quoted at the 100,000,000 held, then again at what's left after the transaction's own lamports.
+    const sold = BigInt(100_000_000 - lamportsNeeded(solUsdc16Json));
+    expect(calls.jupiter.map((c) => c.amountUnits)).toEqual([...Array(3).fill(100_000_000n), ...Array(3).fill(sold)]);
+    expect(calls.tokens).toEqual([]);
+    expect(result).toMatchObject({ ok: true, quote: { tokensInUnits: sold.toString() } });
+  });
+
+  it("refuses only when the SOL can't cover the transaction itself", async () => {
+    const result = await buildCloseSpot(request, deps({ ...closing(hedge), walletBalances: async () => ({ lamports: 500_000, usdcUnits: 0n }) }).deps);
+    const short = BigInt(lamportsNeeded(solUsdc16Json) + 1 - 500_000);
+    expect(result).toEqual({
+      ok: false,
+      kind: "funds",
+      message: `You need ${formatUnits(short, 9)} more SOL to pay the network fee and keep your wallet's minimum balance.`,
+    });
+  });
+
+  it("says when there's nothing to sell, and gives the plain reason when no route fits", async () => {
+    expect(await buildCloseSpot(request, deps().deps)).toEqual({ ok: false, kind: "unavailable", message: "There's no SOL from FundFlow left to sell." });
+    const { deps: d, calls } = deps({ ...closing(hedge), jupiterBuild: async () => jupBuildJson });
+    expect(await buildCloseSpot(request, d)).toMatchObject({ ok: false, kind: "tooLarge" });
+    expect(calls.simulated).toBe(0);
+  });
+});
+
+describe("buildWithdraw", () => {
+  it("withdraws the idle USDC on Phoenix, fee-free, as one Phoenix transaction", async () => {
+    const { deps: d, calls } = deps({ idleMarginUnits: async () => 19_607_154n });
+    const result = await buildWithdraw({ wallet: WALLET }, d);
+    if (!result.ok) throw new Error(result.message);
+    expect(calls.withdraw).toEqual([{ authority: WALLET, withdrawUnits: 19_607_154n }]);
+    expect(result.quote).toEqual({ withdrawUnits: "19607154", networkFeeLamports: 13_273, computeUnitLimit: 330_915, bytes: expect.any(Number), accounts: expect.any(Number) });
+    expect(result.legs.every((leg) => leg === "compute" || leg === "short")).toBe(true);
+  });
+
+  it("says when there's nothing idle to withdraw, or Phoenix doesn't say", async () => {
+    expect(await buildWithdraw({ wallet: WALLET }, deps().deps)).toEqual({ ok: false, kind: "unavailable", message: "There's no idle USDC on Phoenix to withdraw." });
+    expect(await buildWithdraw({ wallet: WALLET }, deps({ idleMarginUnits: async () => null }).deps)).toEqual({
+      ok: false,
+      kind: "unavailable",
+      message: "Phoenix isn't reporting your margin right now. Try again in a moment.",
+    });
+  });
+
+  it("names the SOL the fee needs", async () => {
+    const result = await buildWithdraw({ wallet: WALLET }, deps({ idleMarginUnits: async () => 1_000_000n, walletBalances: async () => ({ lamports: 0, usdcUnits: 0n }) }).deps);
+    // 5,000 + ⌈25,000 × 1,400,000 / 10⁶⌉ = 40,000 fee at the full compute limit + 890,880 minimum.
+    expect(result).toEqual({ ok: false, kind: "funds", message: "You need 0.00093088 more SOL." });
   });
 });

@@ -1,103 +1,182 @@
 "use client";
 
-import { Leg, Row, Sub, TransactionDialog } from "@/components/hedge/transaction-dialog";
-import type { CloseQuote } from "@/lib/hedge-close";
-import type { Built } from "@/lib/hedge-flow";
-import { formatTokenAmount, formatUnits, formatUsd, sumTokenUnits } from "@/lib/math";
+import { useState } from "react";
+
+import { LeverageChoice } from "@/components/hedge/hedge-choices";
+import { OPEN_DESCRIPTION, openDone } from "@/components/hedge/hedge-dialog";
+import { Confirmations, OpenShortPreview, SellPreview } from "@/components/hedge/hedge-preview";
+import { Leg, Row, Sub, TokenTitle, TwoStepDialog } from "@/components/hedge/two-step-dialog";
+import type { CloseShortQuote, WithdrawQuote } from "@/lib/hedge-close";
+import type { HedgeStep } from "@/lib/hedge-flow";
+import { formatUnits, formatUsd, MAX_HEDGE_LEVERAGE, sumTokenUnits } from "@/lib/math";
+import { DEFAULT_LEVERAGE } from "@/lib/venues";
 
 const USDC_DECIMALS = 6;
 const SOL_DECIMALS = 9;
-const TOKEN_DECIMALS_SHOWN = 6;
+
+const usdc = (units: string) => formatUsd(sumTokenUnits([units], USDC_DECIMALS));
+const sol = (lamports: number) => `${formatUnits(BigInt(lamports), SOL_DECIMALS)} SOL`;
 
 /**
- * Unwinds both legs of a hedge in one transaction, with the same checks as
- * opening it. `margin`: "usdc" for a standard hedge, else the margin token an
- * efficient hedge holds on Phoenix, which is withdrawn and sold.
+ * Closes a hedge in two signatures: the short on Phoenix (reduce-only, with
+ * its margin withdrawn), then the token on Jupiter. `start` "closeSpot" opens
+ * it at the sale (the short is already closed).
  */
 export function CloseDialog({
   symbol,
-  margin,
+  held,
+  start = "closeShort",
+  sellLabel = "Retry sell",
   open,
   onOpenChange,
-  onClosed,
+  onRecorded,
+  onKept,
 }: {
   symbol: string;
-  margin: string;
+  /** "0.52 SOL": what the wallet holds, for the recovery's words. */
+  held: string;
+  start?: "closeShort" | "closeSpot";
+  /** The sale's button when the dialog opens at it. */
+  sellLabel?: string;
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  onClosed: () => void;
+  onRecorded: () => void;
+  onKept: () => void;
 }) {
   return (
-    <TransactionDialog<CloseQuote>
-      flow={margin === "usdc" ? "standard-close" : "efficient-close"}
-      title={`Close the ${symbol} hedge in one transaction`}
-      description={
-        margin === "usdc"
-          ? "Sell the spot on Jupiter, buy the short back on Phoenix and withdraw the margin, together. If any part can't go through, nothing does."
-          : `Buy the short back on Phoenix, withdraw the ${margin} margin, sell it on Jupiter and withdraw the USDC, together. If any part can't go through, nothing does.`
-      }
+    <TwoStepDialog
+      flow="close"
+      start={{ step: start }}
+      params={{ symbol, amountUsd: 0, leverage: DEFAULT_LEVERAGE }}
+      title={<TokenTitle action="Close" symbol={symbol} />}
+      description="Two quick signatures: close the short on Phoenix, then sell on Jupiter. FundFlow checks both before you sign."
       open={open}
       onOpenChange={onOpenChange}
-      endpoint="/api/hedge/close"
-      body={{ symbol }}
-      preview={(build) => <ClosePreview symbol={symbol} build={build} />}
-      done="Done: both legs are closed and the USDC is back in your wallet."
-      onRecorded={onClosed}
+      signLabel={(step) => (step === "closeShort" ? "Close" : sellLabel)}
+      held={held}
+      preview={(build) =>
+        build.step === "closeShort" ? <CloseShortPreview symbol={symbol} quote={build.quote} /> : build.step === "closeSpot" ? <SellPreview symbol={symbol} quote={build.quote} /> : null
+      }
+      done={() => `Done: the short is closed and your ${symbol} is sold for USDC.`}
+      onRecorded={onRecorded}
+      onKept={onKept}
     />
   );
 }
 
-function ClosePreview({ symbol, build }: { symbol: string; build: Built<CloseQuote> }) {
-  const { quote } = build;
-  const efficient = quote.margin !== "usdc";
-  // An efficient hedge's spot leg is its margin token, withdrawn from Phoenix before Jupiter sells it.
-  const token = efficient ? quote.margin : symbol;
-  const spot = `${formatTokenAmount(sumTokenUnits([quote.spot.unitsIn], quote.spot.decimals), TOKEN_DECIMALS_SHOWN)} ${token}`;
-  const out = BigInt(quote.spot.usdcOut);
-  const minOut = BigInt(quote.spot.minUsdcOut);
-  const withdraw = BigInt(quote.withdrawUnits);
-  const usd = (units: bigint) => formatUsd(sumTokenUnits([units.toString()], USDC_DECIMALS));
-
-  const sell = (
-    <Leg term="Sell on Jupiter">
-      {spot} for ≈ {usd(out)} USDC
-      <Sub>At least {usd(minOut)}, or nothing happens.</Sub>
-    </Leg>
-  );
+function CloseShortPreview({ symbol, quote }: { symbol: string; quote: CloseShortQuote }) {
   return (
     <div className="flex flex-col gap-3">
-      <dl className="flex flex-col gap-2.5 rounded-lg border p-3">
-        {!efficient && sell}
-        <Leg term="Buy back on Phoenix">
-          {quote.short.baseUnits} {symbol} at ≈ {formatUsd(quote.short.markPriceUsd)}
+      <dl className="flex flex-col gap-2.5">
+        <Leg term="Step 1: close the short on Phoenix">
+          Buy back {quote.baseUnits} {symbol} at ≈ {formatUsd(quote.markPriceUsd)}
           <Sub>
-            Reduce-only, so it can&apos;t open a new position. Fills completely at {formatUsd(quote.short.priceLimitUsd)} or
-            better, or nothing happens.
+            Reduce-only, so it can&apos;t open a new position. Fills completely at {formatUsd(quote.priceLimitUsd)} or better, or nothing happens.
+            Then {usdc(quote.withdrawUnits)} USDC of margin and result comes back to your wallet, at the worst fill allowed; anything above that stays
+            on Phoenix.
           </Sub>
         </Leg>
-        {efficient && (
-          <>
-            <Leg term={`Withdraw ${token} from Phoenix`}>
-              {spot}
-              <Sub>The hedge&apos;s margin, back to your wallet for the sale.</Sub>
-            </Leg>
-            {sell}
-          </>
-        )}
-        <Leg term={efficient ? "Withdraw USDC from Phoenix" : "Withdraw from Phoenix"}>
-          {usd(withdraw)} USDC
-          <Sub>
-            {efficient ? "The top-up and the short's result" : "The hedge's margin and result"} at the worst fill allowed; anything above
-            that stays on Phoenix.
-          </Sub>
+        <Leg term="Step 2: sell on Jupiter">
+          The {symbol} in your wallet, for USDC
+          <Sub>Quoted fresh once step 1 lands.</Sub>
         </Leg>
       </dl>
       <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5">
-        <Row term="You receive">
-          ≈ {usd(out + withdraw)} USDC (at least {usd(minOut + withdraw)})
-        </Row>
-        <Row term="Network fee">{formatUnits(BigInt(quote.networkFeeLamports), SOL_DECIMALS)} SOL</Row>
+        <Row term="Network fee, step 1">{sol(quote.networkFeeLamports)}</Row>
       </dl>
     </div>
+  );
+}
+
+/** The short or the sale still to do after a buy: opened from Portfolio's unhedged row. */
+export function RetryOpenDialog({
+  symbol,
+  held,
+  start,
+  open,
+  onOpenChange,
+  onRecorded,
+}: {
+  symbol: string;
+  held: string;
+  start: Extract<HedgeStep, "openShort" | "closeSpot">;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  onRecorded: () => void;
+}) {
+  const [leverage, setLeverage] = useState(DEFAULT_LEVERAGE);
+  const [ack, setAck] = useState(false);
+  return (
+    <TwoStepDialog
+      flow="open"
+      start={{ step: start }}
+      params={{ symbol, amountUsd: 0, leverage }}
+      title={<TokenTitle action="Earn" symbol={symbol} />}
+      description={OPEN_DESCRIPTION}
+      open={open}
+      onOpenChange={onOpenChange}
+      held={held}
+      canSign={leverage < MAX_HEDGE_LEVERAGE || ack}
+      signLabel={(step) => (step === "openShort" ? "Retry short" : "Sell back to USDC")}
+      header={(state) =>
+        state.step === "openShort" && (state.phase === "quoting" || state.phase === "preview" || state.phase === "blocked") ? (
+          <LeverageChoice
+            value={leverage}
+            marketMax={null}
+            onChange={(next) => {
+              setLeverage(next);
+              setAck(false);
+            }}
+            liquidation={state.phase === "preview" && state.build.step === "openShort" && state.build.quote.leverage === leverage ? state.build.quote.liquidation : null}
+          />
+        ) : null
+      }
+      preview={(build) =>
+        build.step === "openShort" ? (
+          <OpenShortPreview symbol={symbol} quote={build.quote}>
+            <Confirmations
+              leverage={build.quote.leverage}
+              liquidation={build.quote.liquidation}
+              liquidationAck={ack}
+              onLiquidationAck={setAck}
+              review={[]}
+              reviewAck
+              onReviewAck={() => undefined}
+            />
+          </OpenShortPreview>
+        ) : build.step === "closeSpot" ? (
+          <SellPreview symbol={symbol} quote={build.quote} />
+        ) : null
+      }
+      done={(state) => openDone(state, symbol)}
+      onRecorded={onRecorded}
+    />
+  );
+}
+
+/** One signature: Phoenix's USDC that no open position needs, back to the wallet, fee-free. */
+export function WithdrawDialog({ open, onOpenChange, onRecorded }: { open: boolean; onOpenChange: (open: boolean) => void; onRecorded: () => void }) {
+  return (
+    <TwoStepDialog
+      flow="withdraw"
+      params={{ symbol: "USDC", amountUsd: 0, leverage: DEFAULT_LEVERAGE }}
+      title="Withdraw"
+      description="Phoenix's USDC that no open position needs, back to your wallet in one signature. Simulated before your wallet opens."
+      open={open}
+      onOpenChange={onOpenChange}
+      signLabel={() => "Withdraw"}
+      preview={(build) => (build.step === "withdraw" ? <WithdrawPreview quote={build.quote} /> : null)}
+      done={() => "Done: the USDC is back in your wallet."}
+      onRecorded={onRecorded}
+    />
+  );
+}
+
+function WithdrawPreview({ quote }: { quote: WithdrawQuote }) {
+  return (
+    <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5">
+      <Row term="Withdraw from Phoenix">{usdc(quote.withdrawUnits)} USDC</Row>
+      <Row term="Network fee">{sol(quote.networkFeeLamports)}</Row>
+    </dl>
   );
 }

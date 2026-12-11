@@ -26,6 +26,7 @@ import {
 } from "@/lib/hedge-checks";
 import { HISTORY_HOURS, HISTORY_MIN_HOURS } from "@/lib/history";
 import { HEDGE_SLIPPAGE_BPS, MAX_TRANSACTION_ACCOUNTS, MAX_TRANSACTION_BYTES } from "@/lib/hedge-tx";
+import { solscanTransactionUrl } from "@/lib/hedge-flow";
 import {
   bpsOfUsd,
   breakEvenDays,
@@ -120,7 +121,8 @@ function workedExamples() {
     {
       term: "Return on capital",
       formula: `(${hold} days of funding − fees) ÷ capital × 365 ÷ ${hold}`,
-      plain: "Net APR divides by the hedge size; this divides by everything the hedge ties up: the spot plus the same in USDC margin.",
+      plain:
+        "Net APR divides by the hedge size; this divides by everything it ties up: the spot plus the USDC margin, which is the size ÷ leverage (the same as the spot at 1×, half at 2×, a third at 3×).",
       example: `(${formatUsd(week)} − ${formatUsd(fees)}) ÷ ${formatUsd(standardCapitalUsd(amount))} × 365 ÷ ${hold} ≈ ${formatPercent(
         returnOnCapital({ fundingUsd: week, stakingUsd: 0, feesUsd: fees, capitalUsd: standardCapitalUsd(amount), holdDays: EXAMPLE_HOLD_DAYS }) ?? 0
       )}`,
@@ -137,7 +139,7 @@ const supportedNames = (() => {
   const names = SUPPORTED_VENUE_IDS.map((id) => venueById(id)?.name ?? id);
   return `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
 })();
-/** One-click hedges are on once FundFlow's Phoenix lookup table is configured. */
+/** Earn signs on Phoenix once FundFlow's Phoenix lookup table is configured. */
 const ONE_CLICK = Boolean(process.env.NEXT_PUBLIC_PHOENIX_LUT);
 const SOURCES = [
   {
@@ -193,8 +195,8 @@ const SOURCES = [
         {
           name: "Jupiter",
           endpoint: "Swap API /build",
-          use: "A live quote and the swap instructions for a one-click hedge",
-          refresh: "When you open a hedge, again every 30 seconds",
+          use: "A live quote and the swap instructions for each Jupiter step (the buy when you open, the sale when you close)",
+          refresh: "When you open Earn or close, again every 30 seconds",
         },
         {
           name: "Phoenix API",
@@ -308,8 +310,13 @@ const FIGURE_SOURCES = [
   { figure: "Funding rates", source: `${supportedNames} from their own APIs; every other venue from CoinGecko` },
   { figure: "Open interest, volume, prices, coin data, logos and the market median", source: "CoinGecko" },
   { figure: "Spot quotes and route costs", source: "Jupiter" },
-  { figure: "Leverage tiers and collateral", source: "Phoenix" },
-  { figure: "Staking yields", source: "The stake pools and CoinGecko" },
+  { figure: "Leverage tiers and margin rules", source: "Phoenix" },
+] as const;
+
+/** Real FundFlow transactions on mainnet, made with the earlier one-transaction version. */
+const REAL_TRANSACTIONS = [
+  { label: "Open: buy on Jupiter and short on Phoenix", signature: "2mcGkoXrABhMEgTu6qCvJ8gdam49hXA3XqVHYCTsXsK6ekc7qU51fbGKtTjQeL6WhKCUgH2Ef29QY2ccayz3525U" },
+  { label: "Close: buy the short back and sell", signature: "2kFuvtvaZxYpyQZ5bYRnLpcgtbTepKwcFiUaWXaFPw4Cb86QfE9Tp6KvCXd8BxFHc35M1AiSSdJeNUadqrxzga1R" },
 ] as const;
 
 export default function MethodologyPage() {
@@ -346,16 +353,17 @@ export default function MethodologyPage() {
         <div className="flex flex-col gap-1.5 rounded-md border px-4 py-3.5">
           <h3 className="font-semibold">Cash and carry: buy on Jupiter, short on Phoenix</h3>
           <p className="text-sm text-muted-foreground">
-            Buy a coin&apos;s Solana token on Jupiter with USDC, deposit the same amount of USDC on Phoenix as margin and
-            short the same dollar size of the coin&apos;s perpetual there. If the price rises, the spot gains what the
-            short loses, and the other way round. While shorts are paid, you collect funding every hour. The USDC margin
-            means a hedge ties up twice its size, so hedges are ranked by return on capital: {formatInteger(EXAMPLE_HOLD_DAYS)}{" "}
-            days of funding minus fees, over the spot plus the margin, as a yearly figure. The {formatInteger(EXAMPLE_HOLD_DAYS)}-day
-            hold is only an example (&ldquo;hold {formatInteger(EXAMPLE_HOLD_DAYS)} days and you&apos;d earn this&rdquo;), the same for
-            Standard and Efficient hedges: it never hides a market or blocks a hedge, and you can close any time. Earn lists
-            every market whose funding pays shorts and whose Solana token checks out on Jupiter, even when its fees take longer
-            than {formatInteger(EXAMPLE_HOLD_DAYS)} days to pay back; break-even shows how long. Both legs open in one
-            transaction: it fills in full or not at all.
+            Buy a coin&apos;s Solana token on Jupiter with USDC, deposit USDC on Phoenix as margin and short the same
+            amount of the coin&apos;s perpetual there: a price-neutral hedge. If the price rises, the spot gains what the
+            short loses, and the other way round. While shorts are paid, you collect funding every hour. The margin is the
+            size ÷ leverage (1×, 2× or 3×, within Phoenix&apos;s limit for the market), so at 1× a hedge ties up twice its
+            size; hedges are ranked by return on capital: {formatInteger(EXAMPLE_HOLD_DAYS)} days of funding minus fees, over
+            the spot plus the margin, as a yearly figure. The {formatInteger(EXAMPLE_HOLD_DAYS)}-day hold is only an example
+            (&ldquo;hold {formatInteger(EXAMPLE_HOLD_DAYS)} days and you&apos;d earn this&rdquo;): it never hides a market or
+            blocks one, and you can close any time. Earn lists every market whose funding pays shorts and whose Solana token
+            checks out on Jupiter, even when its fees take longer than {formatInteger(EXAMPLE_HOLD_DAYS)} days to pay back
+            (its example return is then negative); break-even shows how long. Two quick signatures: buy on Jupiter, then
+            short on Phoenix. FundFlow checks both with CoinGecko data before you sign.
           </p>
         </div>
       </section>
@@ -366,13 +374,13 @@ export default function MethodologyPage() {
         </h2>
         <ul className="mt-2 flex list-disc flex-col gap-2 pl-5 text-sm text-muted-foreground">
           <li>
-            <b className="font-semibold text-foreground">Home.</b> The best hedge right now in one sentence, and the next
-            best hedges.
+            <b className="font-semibold text-foreground">Home.</b> The best hedge right now in one sentence, and every
+            market Earn lists.
           </li>
           <li>
-            <b className="font-semibold text-foreground">Earn.</b> Every Phoenix market whose spot token Jupiter can
-            trade and whose return after fees is positive, best return on capital first, with funding APR, net APR, a
-            risk grade and the CoinGecko checks. Hedge opens the hedge in one transaction.
+            <b className="font-semibold text-foreground">Earn.</b> Every Phoenix market whose funding pays shorts and
+            whose spot token Jupiter can trade, in one table: return on capital, dollars a day per $1,000, payback, the
+            CoinGecko checks and a risk grade. Earn opens it in two signatures: buy on Jupiter, then short on Phoenix.
           </li>
           <li>
             <b className="font-semibold text-foreground">Scan.</b> Perp-to-perp funding routes: long one venue and short
@@ -380,10 +388,11 @@ export default function MethodologyPage() {
             Gross APR per leg, a risk grade and how fresh each venue&apos;s data is.
           </li>
           <li>
-            <b className="font-semibold text-foreground">Portfolio.</b> Your open hedges with funding earned, fees, net
-            PnL, net delta and margin health, an hourly equity chart (missing hours are shown as gaps, not filled in) and
-            a history of opens, closes and funding payments. The totals, funding earned and return on capital, cover
-            open hedges only; a closed hedge&apos;s realised funding stays in History.
+            <b className="font-semibold text-foreground">Portfolio.</b> Your open positions with funding earned, fees, net
+            PnL, net delta, leverage, liquidation price and margin health, anything you hold without a short, idle margin on
+            Phoenix, an hourly equity chart (missing hours are shown as gaps, not filled in) and a history of opens, closes
+            and funding payments. The totals, funding earned and return on capital, cover open positions only; a closed
+            one&apos;s realised funding stays in History.
           </li>
         </ul>
       </section>
@@ -637,26 +646,32 @@ export default function MethodologyPage() {
           </li>
           {ONE_CLICK && (
             <li>
-              <b className="font-semibold text-foreground">Hedge in one click on Phoenix.</b> For a wallet Phoenix has
-              activated, Hedge builds one transaction that buys the coin on Jupiter, deposits the same amount of USDC as
-              Phoenix margin and shorts the same dollar size. You sign once. The short must fill completely within{" "}
+              <b className="font-semibold text-foreground">Earn on Phoenix in two signatures.</b> For a wallet Phoenix has
+              activated, Earn sends two simple transactions a few seconds apart, each touching one protocol. First, a
+              Jupiter swap from USDC to the coin, on a direct route when there is one. Once it lands and FundFlow has read
+              how much you received from the chain, a second transaction deposits USDC margin on Phoenix (none if your
+              Phoenix balance already covers it) and shorts that amount at 1×, 2× or 3×. Between them the price can move
+              slightly. The short must fill completely within{" "}
               {formatPercent(HEDGE_SLIPPAGE_BPS / 10_000, { decimals: 0 })} of the mark price and the swap within{" "}
-              {formatPercent(HEDGE_SLIPPAGE_BPS / 10_000, { decimals: 0 })} of its quote; otherwise the whole
-              transaction fails and nothing changes. Before your wallet is asked, FundFlow checks your USDC and SOL,
-              that the transaction fits Solana&apos;s limits ({formatInteger(MAX_TRANSACTION_BYTES)} bytes,{" "}
-              {formatInteger(MAX_TRANSACTION_ACCOUNTS)} accounts) and that it succeeds in a simulation; right before
-              your wallet opens, it simulates the exact transaction once more and stops there if it would fail. Your
-              wallet is the only signer, and it only signs: FundFlow sends the transaction itself.
+              {formatPercent(HEDGE_SLIPPAGE_BPS / 10_000, { decimals: 0 })} of its quote, or that transaction fails and
+              changes nothing. Before your wallet is asked, FundFlow checks your USDC and SOL for both steps, the funding,
+              Phoenix&apos;s leverage limit and the exit liquidity, that each transaction fits Solana&apos;s limits
+              ({formatInteger(MAX_TRANSACTION_BYTES)} bytes, {formatInteger(MAX_TRANSACTION_ACCOUNTS)} accounts) and that
+              it succeeds in a simulation; right before your wallet opens, it simulates the exact transaction once more
+              and stops there if it would fail. Your wallet is the only signer, and it only signs: FundFlow sends each
+              transaction itself. If the short doesn&apos;t go through after the buy, you hold the coin without a short:
+              FundFlow says so and offers Retry short or Sell back to USDC, here and on Portfolio.
             </li>
           )}
           {ONE_CLICK && (
             <li>
-              <b className="font-semibold text-foreground">Track and close your hedges.</b> Portfolio pairs each hedge&apos;s
-              Phoenix short with the spot it bought, read from the transaction that opened it, and shows the funding
-              earned, fees, net PnL, net delta and margin health; equity is recorded every hour. Close hedge sells the
-              spot on Jupiter, buys the short back reduce-only and withdraws its margin in one transaction, with the same
-              checks as opening. FundFlow withdraws with Phoenix&apos;s plain withdrawal instruction, so the close
-              doesn&apos;t pay the 0.50 USDC fee Phoenix&apos;s own app charges for immediate withdrawals.
+              <b className="font-semibold text-foreground">Track and close.</b> Portfolio pairs each Phoenix short with
+              the spot it bought, read from the transactions that opened it, and shows the funding earned, fees, net PnL,
+              net delta, leverage, liquidation price and margin health; equity is recorded every hour. Close takes two
+              signatures too, short first: buy the short back reduce-only and withdraw its margin, then sell the coin on
+              Jupiter. If the sale doesn&apos;t go through, you can retry it or keep the coin. FundFlow withdraws with
+              Phoenix&apos;s plain withdrawal instruction, so it doesn&apos;t pay the 0.50 USDC fee Phoenix&apos;s own
+              app charges for immediate withdrawals; idle margin on Phoenix can be withdrawn the same way from Portfolio.
             </li>
           )}
           <li>
@@ -669,6 +684,31 @@ export default function MethodologyPage() {
             <b className="font-semibold text-foreground">See your balances.</b> Connecting a wallet shows its SOL and USDC
             balances; FundFlow only reads your public address.
           </li>
+        </ul>
+      </section>
+
+      <section id="real-transactions" aria-labelledby="method-real-transactions" className={SECTION}>
+        <h2 id="method-real-transactions" className={H2}>
+          Real transactions
+        </h2>
+        <p className={LEAD}>
+          Two mainnet transactions FundFlow sent from a real wallet, on Solscan. They were made with the earlier version, which
+          asked for a single signature to open and another to close; FundFlow now asks for two signatures for each.
+        </p>
+        <ul className="mt-2 flex flex-col gap-1 text-sm">
+          {REAL_TRANSACTIONS.map((t) => (
+            <li key={t.signature}>
+              <a
+                href={solscanTransactionUrl(t.signature)}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex min-h-11 items-center font-medium underline underline-offset-4 hover:text-muted-foreground sm:min-h-8"
+              >
+                {t.label} on Solscan<span className="sr-only"> (opens in a new tab)</span>
+                <span aria-hidden="true">&nbsp;↗</span>
+              </a>
+            </li>
+          ))}
         </ul>
       </section>
 
@@ -710,8 +750,8 @@ export default function MethodologyPage() {
               <b className="font-semibold text-foreground">You approve every trade</b> in your own wallet.
             </li>
             <li>
-              <b className="font-semibold text-foreground">FundFlow can never withdraw.</b> Money only leaves through
-              the venue&apos;s own site.
+              <b className="font-semibold text-foreground">FundFlow can never move your money.</b> Every deposit, trade
+              and withdrawal is a transaction you sign in your wallet.
             </li>
             <li>
               <b className="font-semibold text-foreground">No keys stored.</b> FundFlow never sees your seed phrase or

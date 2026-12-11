@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import flatState from "./__fixtures__/hedge/phoenix-trader-state-flat.json";
 import traderState from "./__fixtures__/hedge/phoenix-trader-state-hedged.json";
 import type { HedgeClose, HedgeOpen } from "./hedge-records";
-import { buildPortfolio, phoenixShort, type PortfolioInput } from "./portfolio";
+import { buildPortfolio, idleMarginUnits, phoenixShort, type PortfolioInput } from "./portfolio";
 
 // Recorded 9 Dec 2026, 14:25 UTC: the first live hedge's Phoenix trader state
 // (0.16 SOL short at $61.95, liquidation $183.27, $20.00613 portfolio value).
@@ -14,7 +14,7 @@ const open: HedgeOpen = {
   signature: "2mcGkoXrABhMEgTu6qCvJ8gdam49hXA3XqVHYCTsXsK6ekc7qU51fbGKtTjQeL6WhKCUgH2Ef29QY2ccayz3525U",
   wallet: WALLET,
   symbol: "SOL",
-  margin: "usdc",
+  state: "open",
   spotMint: SOL_MINT,
   spotDecimals: 9,
   spotUnits: "161500645",
@@ -25,20 +25,19 @@ const open: HedgeOpen = {
   feesUsd: 0.00394,
   networkFeeLamports: 7_558,
   openedAt: 1_796_825_849,
-  stakeRate: null,
+  shortSignature: "SHORT",
 };
 
 const input = (overrides: Partial<PortfolioInput> = {}): PortfolioInput => ({
   open: [open],
+  spotOnly: [],
+  closing: [],
   closed: [],
   closes: [],
   traderState,
   lotDecimals: { SOL: 2 },
   markPrices: { SOL: 61.89 },
   spotPrices: { [SOL_MINT]: 62 },
-  stakeRates: {},
-  pegPrices: {},
-  marginDiscountsBps: {},
   maintenanceFractions: { SOL: 0.02 },
   // 0.0013% an hour
   hourlyRates: { SOL: 0.000013 },
@@ -88,7 +87,6 @@ describe("buildPortfolio", () => {
     // $10 spot + $10 USDC margin
     expect(view.inHedgesUsd).toBe(20);
     expect(view.fundingEarnedUsd).toBe(0);
-    expect(view.stakingEarnedUsd).toBe(0);
     // Opened 28 minutes ago: too soon to annualise.
     expect(view.returnOnCapital).toBeNull();
     const paid = structuredClone(traderState);
@@ -100,27 +98,31 @@ describe("buildPortfolio", () => {
   });
 
   it("links the hedge's opening transactions and counts its capital", () => {
-    const later: HedgeOpen = { ...open, signature: "LATER", openedAt: open.openedAt + 60 };
-    expect(buildPortfolio(input()).cards[0]).toMatchObject({ kind: "standard", margin: "usdc", openSignatures: [open.signature], peg: null, capitalUsd: 20 });
-    expect(buildPortfolio(input({ open: [later, open] })).cards[0]).toMatchObject({ hedges: 2, openSignatures: [open.signature, "LATER"] });
+    const later: HedgeOpen = { ...open, signature: "LATER", shortSignature: "LATER-SHORT", openedAt: open.openedAt + 60 };
+    expect(buildPortfolio(input()).cards[0]).toMatchObject({ openSignatures: [open.signature], shortSignatures: ["SHORT"], capitalUsd: 20 });
+    expect(buildPortfolio(input({ open: [later, open] })).cards[0]).toMatchObject({
+      hedges: 2,
+      openSignatures: [open.signature, "LATER"],
+      shortSignatures: ["SHORT", "LATER-SHORT"],
+    });
   });
 
-  it("reads the leverage from the position: the short's notional at entry over the USDC put up", () => {
+  it("reads the leverage from the position: the short's notional at entry over the margin it reserves", () => {
     // 0.16 SOL × $61.95 on $10
     expect(buildPortfolio(input()).cards[0].leverage).toBeCloseTo(0.9912, 12);
-    // The same short on $1.9824 of USDC: 5×
-    const fiveX = buildPortfolio(input({ open: [{ ...open, marginUnits: "1982400" }] })).cards[0];
-    expect(fiveX.leverage).toBeCloseTo(5, 12);
-    expect(fiveX.capitalUsd).toBeCloseTo(11.9824, 9);
+    // The same short on $3.304 of margin: 3×
+    const threeX = buildPortfolio(input({ open: [{ ...open, marginUnits: "3304000" }] })).cards[0];
+    expect(threeX.leverage).toBeCloseTo(3, 12);
+    expect(threeX.capitalUsd).toBeCloseTo(13.304, 9);
   });
 
   it("works out the liquidation price from the hedge's leverage when Phoenix reports none", () => {
     const unreported = structuredClone(traderState) as { snapshot: { subaccounts: { margin: { positions: Record<string, object> } }[] } };
     unreported.snapshot.subaccounts[0].margin.positions = {};
-    const [card] = buildPortfolio(input({ open: [{ ...open, marginUnits: "1982400" }], traderState: unreported })).cards;
-    // 5× with 2% maintenance: $61.95 × (1 + 1/5) ÷ 1.02
-    expect(card.short?.liquidationUsd).toBeCloseTo((61.95 * 1.2) / 1.02, 9);
-    expect(card.liquidationRise).toBeCloseTo((61.95 * 1.2) / 1.02 / 61.89 - 1, 9);
+    const [card] = buildPortfolio(input({ open: [{ ...open, marginUnits: "3304000" }], traderState: unreported })).cards;
+    // 3× with 2% maintenance: $61.95 × (1 + 1/3) ÷ 1.02
+    expect(card.short?.liquidationUsd).toBeCloseTo((61.95 * (4 / 3)) / 1.02, 9);
+    expect(card.liquidationRise).toBeCloseTo((61.95 * (4 / 3)) / 1.02 / 61.89 - 1, 9);
     // Without Phoenix's maintenance either, there's nothing to show.
     expect(buildPortfolio(input({ traderState: unreported, maintenanceFractions: {} })).cards[0]).toMatchObject({ liquidationRise: null, short: { liquidationUsd: null } });
   });
@@ -154,11 +156,12 @@ describe("buildPortfolio", () => {
       feesUsd: 0.004,
       networkFeeLamports: 9_100,
       realisedFundingUsd: 0.0123,
+      spotSignature: "SALE",
     };
     const view = buildPortfolio(
       input({
         open: [],
-        closed: [{ ...open, closeSignature: "CLOSE" }],
+        closed: [{ ...open, state: "closed", closeSignature: "CLOSE" }],
         closes: [close],
         now: NOW + 7_300,
         fundingEvents: {
@@ -175,7 +178,8 @@ describe("buildPortfolio", () => {
       ["opened", open.openedAt, 10, open.signature],
     ]);
     // Closed hedges keep their realised funding in History; the totals cover open hedges only.
-    expect(view.history.find((h) => h.kind === "closed")).toMatchObject({ fundingUsd: 0.0123 });
+    expect(view.history.find((h) => h.kind === "closed")).toMatchObject({ fundingUsd: 0.0123, spotSignature: "SALE" });
+    expect(view.history.find((h) => h.kind === "opened")).toMatchObject({ shortSignature: "SHORT" });
     expect(view.fundingEarnedUsd).toBe(0);
     expect(view.returnOnCapital).toBeNull();
     expect(view.inHedgesUsd).toBe(0);
@@ -188,10 +192,10 @@ describe("buildPortfolio", () => {
     const close: HedgeClose = {
       signature: "OLD-CLOSE", wallet: WALLET, symbol: "SOL", closedAt: open.openedAt - 100,
       spotUnits: "1", spotProceedsUnits: "5000000", withdrawnUnits: "5000000", shortSize: "0.1",
-      shortExitUsd: 60, feesUsd: 0.01, networkFeeLamports: 5_000, realisedFundingUsd: 5,
+      shortExitUsd: 60, feesUsd: 0.01, networkFeeLamports: 5_000, realisedFundingUsd: 5, spotSignature: "OLD-CLOSE",
     };
     const view = buildPortfolio(
-      input({ traderState: paid, now, closed: [{ ...open, signature: "OLD", openedAt: open.openedAt - 9_999, closeSignature: "OLD-CLOSE" }], closes: [close] })
+      input({ traderState: paid, now, closed: [{ ...open, signature: "OLD", state: "closed", openedAt: open.openedAt - 9_999, closeSignature: "OLD-CLOSE" }], closes: [close] })
     );
     // $5 realised on the closed hedge is not in the totals.
     expect(view.fundingEarnedUsd).toBeCloseTo(0.1, 9);
@@ -207,98 +211,82 @@ describe("buildPortfolio", () => {
   });
 });
 
-describe("buildPortfolio, efficient hedge", () => {
-  // The same 0.16 SOL short, backed by 0.126885578 JitoSOL held on Phoenix as margin, bought at a stake-pool rate of 1.30.
-  const JITOSOL = "J1toso1uCk3RLmjorhTtrVwY9HJ7X8V9yYac6Y7kGCPn";
-  const efficient: HedgeOpen = { ...open, margin: "JitoSOL", spotMint: JITOSOL, spotUnits: "126885578", marginUnits: "2000000", stakeRate: 1.3 };
-  const withJitoSol = (balance: string) => {
-    const state = structuredClone(traderState);
-    Object.assign(state.snapshot.subaccounts[0], { spotCollaterals: [{ assetIndex: 4294885475, symbol: "JitoSOL", balance, decimals: 9 }] });
-    return state;
-  };
-  const efficientInput = (balance = "126885578") =>
-    input({ open: [efficient], traderState: withJitoSol(balance), spotPrices: { [JITOSOL]: 81 }, stakeRates: { JitoSOL: 1.31 } });
+describe("buildPortfolio, spot without a short", () => {
+  // Step 1 landed, step 2 didn't: 0.1615 SOL bought, nothing shorted. The flat
+  // Phoenix account holds 10.087506 USDC, all of it withdrawable.
+  const bought: HedgeOpen = { ...open, state: "spotOnly", marginUnits: "0", shortSize: "0", shortEntryUsd: 0, shortSignature: null };
+  const flat = (overrides: Partial<PortfolioInput>) => input({ open: [], traderState: flatState, ...overrides });
 
-  it("shows the JitoSOL on Phoenix as the spot leg, its staking apart from funding, and the delta in SOL", () => {
-    const [card] = buildPortfolio(efficientInput()).cards;
-    expect(card.margin).toBe("JitoSOL");
-    expect(card.spot).toMatchObject({ units: 0.126885578, costUsd: 10, priceUsd: 81 });
-    // 0.126885578 JitoSOL × (1.31 − 1.30) SOL × $61.89
-    expect(card.stakingUsd).toBeCloseTo(0.0785295, 6);
-    // 0.126885578 × 1.31 = 0.16622 SOL against the 0.16 short
-    expect(card.netDeltaUnits).toBeCloseTo(0.0062201, 6);
-    expect(card.netDeltaUsd).toBeCloseTo(0.0062201 * 61.89, 5);
-    expect(card.marginUsd).toBe(2);
+  it("shows spot bought without its short as unhedged, at its live price, and counts it in equity", () => {
+    const view = buildPortfolio(flat({ spotOnly: [bought, { ...bought, signature: "AGAIN", spotUnits: "100000000" }] }));
+    expect(view.cards).toEqual([]);
+    expect(view.unhedged).toEqual([
+      { symbol: "SOL", state: "spotOnly", spotUnits: "261500645", spotDecimals: 9, spotMint: SOL_MINT, valueUsd: expect.closeTo(0.261500645 * 62, 9) },
+    ]);
+    // Spot $16.213 + Phoenix $10.087506
+    expect(view.equityUsd).toBeCloseTo(0.261500645 * 62 + 10.087506, 9);
+    expect(view.inHedgesUsd).toBe(0);
+    expect(view.history.filter((h) => h.kind === "opened")).toEqual([
+      expect.objectContaining({ signature: open.signature, shortSignature: null, shortSize: 0 }),
+      expect.objectContaining({ signature: "AGAIN", shortSignature: null }),
+    ]);
   });
 
-  it("counts the JitoSOL once in equity: Phoenix's portfolio value already holds it", () => {
-    expect(buildPortfolio(efficientInput()).equityUsd).toBeCloseTo(20.00613, 5);
+  it("shows spot kept after the short closed apart from spot waiting for its short", () => {
+    const view = buildPortfolio(flat({ spotOnly: [bought], closing: [{ ...open, signature: "KEPT", state: "closing" }] }));
+    expect(view.unhedged.map((u) => [u.symbol, u.state, u.spotUnits])).toEqual([
+      ["SOL", "spotOnly", "161500645"],
+      ["SOL", "closing", "161500645"],
+    ]);
   });
 
-  it("reads an efficient hedge's leverage with the JitoSOL at Phoenix's haircut", () => {
-    // 0.16 SOL × $61.95 over $10 JitoSOL × 80% + $2 top-up
-    expect(buildPortfolio({ ...efficientInput(), marginDiscountsBps: { JitoSOL: 2000 } }).cards[0].leverage).toBeCloseTo(0.9912, 12);
-    // No top-up: the JitoSOL's $8 alone
-    const noTopUp = buildPortfolio({ ...efficientInput(), open: [{ ...efficient, marginUnits: "0" }], marginDiscountsBps: { JitoSOL: 2000 } }).cards[0];
-    expect(noTopUp.leverage).toBeCloseTo(1.239, 12);
-    // Without Phoenix's registry the haircut is unknown.
-    expect(buildPortfolio(efficientInput()).cards[0].leverage).toBeNull();
+  it("leaves equity unknown without the unhedged spot's price", () => {
+    const view = buildPortfolio(flat({ spotOnly: [bought], spotPrices: {} }));
+    expect(view.unhedged[0].valueUsd).toBeNull();
+    expect(view.equityUsd).toBeNull();
   });
 
-  it("works out an efficient hedge's liquidation price with the margin token rising with the price", () => {
-    const unreported = withJitoSol("126885578") as { snapshot: { subaccounts: { margin: { positions: Record<string, object> } }[] } };
-    unreported.snapshot.subaccounts[0].margin.positions = {};
-    const view = buildPortfolio({ ...efficientInput(), traderState: unreported, open: [{ ...efficient, marginUnits: "0" }], marginDiscountsBps: { JitoSOL: 2000 } });
-    // At 1.239× the margin per $1 of short is 1 ÷ 1.239 = 80% JitoSOL credit + 0.71¢; the JitoSOL rises with the price,
-    // so only the haircut and 2% maintenance count: $61.95 × (1 + 0.0071) ÷ (20% + 2%)
-    expect(view.cards[0].short?.liquidationUsd).toBeCloseTo((61.95 * (1 + (8 / 9.912 - 0.8))) / 0.22, 9);
+  it("lists a sale back to USDC apart from closes", () => {
+    const sale: HedgeClose = {
+      signature: "SALE", wallet: WALLET, symbol: "SOL", closedAt: NOW, spotUnits: "161500645", spotProceedsUnits: "9950000",
+      withdrawnUnits: "0", shortSize: "0", shortExitUsd: 0, feesUsd: 0.0003, networkFeeLamports: 5_000, realisedFundingUsd: 0, spotSignature: "SALE",
+    };
+    const view = buildPortfolio(flat({ closed: [{ ...bought, state: "soldBack", closeSignature: "SALE" }], closes: [sale] }));
+    expect(view.unhedged).toEqual([]);
+    expect(view.history[0]).toEqual({
+      kind: "soldBack",
+      time: NOW,
+      symbol: "SOL",
+      amountUsd: 9.95,
+      signature: "SALE",
+      source: "FundFlow",
+      spotToken: "SOL",
+      spotUnits: 0.161500645,
+      feesUsd: 0.0003,
+    });
+  });
+});
+
+describe("idle margin", () => {
+  it("is Phoenix's USDC the open hedges don't reserve, never more than Phoenix lets you withdraw", () => {
+    // Hedged account: $19.99653 collateral, $19.607154 withdrawable (Phoenix keeps only its own 25× margin).
+    // The 1× hedge reserves $10: $9.99653 is idle, not the $19.61 Phoenix would allow.
+    expect(idleMarginUnits(traderState, [open])).toBe(9_996_530n);
+    expect(buildPortfolio(input()).idleMarginUsd).toBeCloseTo(9.99653, 9);
+    // Nothing reserved: capped at Phoenix's withdrawable.
+    expect(idleMarginUnits(traderState, [])).toBe(19_607_154n);
+    // Reserved beyond the collateral (the short lost money): none.
+    expect(idleMarginUnits(traderState, [{ marginUnits: "25000000" }])).toBe(0n);
   });
 
-  it("shows only what Phoenix still holds after it sold some JitoSOL in a liquidation", () => {
-    const [card] = buildPortfolio(efficientInput("100000000")).cards;
-    expect(card.spot.units).toBe(0.1);
-  });
-
-  it("names the token traded on Jupiter in the history", () => {
-    const view = buildPortfolio(efficientInput());
-    expect(view.history).toMatchObject([{ kind: "opened", symbol: "SOL", spotToken: "JitoSOL", spotUnits: 0.126885578 }]);
-    expect(buildPortfolio(input()).history).toMatchObject([{ kind: "opened", spotToken: "SOL" }]);
-  });
-
-  it("has no staking for a standard hedge", () => {
-    expect(buildPortfolio(input()).cards[0].stakingUsd).toBeNull();
-  });
-
-  it("labels a JitoSOL hedge staked and totals its staking", () => {
-    const view = buildPortfolio(efficientInput());
-    expect(view.cards[0].kind).toBe("staked");
-    expect(view.stakingEarnedUsd).toBeCloseTo(0.0785295, 6);
-    // $10 JitoSOL + $2 USDC top-up
-    expect(view.inHedgesUsd).toBe(12);
-  });
-
-  it("checks the margin token's peg: CoinGecko price against the underlying × stake-pool rate", () => {
-    const priced = (tokenUsd: number) => buildPortfolio({ ...efficientInput(), pegPrices: { JitoSOL: { tokenUsd, underlyingUsd: 62 } } }).cards[0].peg;
-    // $81.20 ÷ ($62 × 1.31) − 1 = −0.03%
-    expect(priced(81.2)).toEqual({ tokenUsd: 81.2, underlyingUsd: 62, exchangeRate: 1.31, gap: expect.closeTo(81.2 / 81.22 - 1, 12), flagged: false });
-    // $80 is 1.5% under: past the 0.5% limit
-    expect(priced(80)?.flagged).toBe(true);
-    expect(buildPortfolio(efficientInput()).cards[0].peg).toBeNull();
-  });
-
-  it("leaves staking and the peg out when the stake pool didn't answer", () => {
-    const [card] = buildPortfolio({ ...efficientInput(), stakeRates: {}, pegPrices: { JitoSOL: { tokenUsd: 81, underlyingUsd: 62 } } }).cards;
-    expect(card).toMatchObject({ kind: "staked", stakingUsd: null, peg: null });
-  });
-
-  it("labels a wrapped-token hedge efficient: no staking, peg at a rate of 1", () => {
-    const CBBTC = "cbbtcf3aa214zXHbiAZQwf4122FBYbraNdFqgw4iMij";
-    const btc: HedgeOpen = { ...open, symbol: "BTC", margin: "cbBTC", spotMint: CBBTC, spotDecimals: 8, spotUnits: "11000", marginUnits: "500000", shortSize: "0.00011" };
-    const view = buildPortfolio(
-      input({ open: [btc], traderState: null, lotDecimals: { BTC: 5 }, markPrices: { BTC: 90_000 }, spotPrices: { [CBBTC]: 90_100 }, pegPrices: { cbBTC: { tokenUsd: 90_100, underlyingUsd: 90_000 } } })
-    );
-    expect(view.cards[0]).toMatchObject({ kind: "efficient", stakingUsd: null, peg: { exchangeRate: 1, gap: expect.closeTo(90_100 / 90_000 - 1, 12), flagged: false } });
-    expect(view.stakingEarnedUsd).toBe(0);
+  it("is all of a flat account's withdrawable USDC, none without a Phoenix account, unknown when Phoenix doesn't report it", () => {
+    expect(buildPortfolio(input({ open: [], traderState: flatState })).idleMarginUsd).toBeCloseTo(10.087506, 9);
+    expect(idleMarginUnits(null, [])).toBe(0n);
+    expect(idleMarginUnits({ snapshot: { capabilities: {} } }, [])).toBe(0n);
+    const unreported = structuredClone(flatState) as { snapshot: { subaccounts: { margin: Record<string, unknown> }[] } };
+    delete unreported.snapshot.subaccounts[0].margin.withdrawableQuoteCollateral;
+    expect(idleMarginUnits(unreported, [])).toBeNull();
+    expect(buildPortfolio(input({ open: [], traderState: unreported })).idleMarginUsd).toBeNull();
   });
 });
 

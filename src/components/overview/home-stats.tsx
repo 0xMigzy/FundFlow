@@ -23,10 +23,10 @@ export function HomeStats({ data, nowMs }: { data: OverviewData; nowMs: number }
         </Stat>
       )}
       <Stat
-        label="Hedges that pass"
-        title={`Standard hedges on Earn with a positive yearly return after fees, over a ${formatInteger(EXAMPLE_HOLD_DAYS)}-day hold at 1×. The table lists the top 5.`}
+        label="Markets to earn on"
+        title={`Phoenix markets with a Jupiter token whose funding pays shorts now, all listed below and on Earn. Returns are after fees over a ${formatInteger(EXAMPLE_HOLD_DAYS)}-day example hold at 1×, and can be negative.`}
       >
-        {formatInteger(data.passing)}
+        {formatInteger(data.table.length)}
       </Stat>
       {data.venues !== null && live !== null && (
         <Stat label="Venues live" title="Venues whose rates were read on schedule; Scan lists why the others aren't live.">

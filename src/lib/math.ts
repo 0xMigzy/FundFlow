@@ -165,37 +165,9 @@ export function isQuantised(ratesPercent: readonly number[], stepPercent: number
   return nonZero.every((r) => Math.abs(r / stepPercent - Math.round(r / stepPercent)) < 1e-6);
 }
 
-/** Capital a standard hedge ties up: the spot buy plus USDC margin of the size ÷ leverage ($2,000 per $1,000 at 1×, $1,200 at 5×). */
+/** Capital a standard hedge ties up: the spot buy plus USDC margin of the size ÷ leverage ($2,000 per $1,000 at 1×, $1,333 at 3×). */
 export function standardCapitalUsd(amountUsd: number, leverage = 1): number {
   return amountUsd + amountUsd / leverage;
-}
-
-// ---------------------------------------------------------------------------
-// Efficient hedge: the coin bought is Phoenix margin for the short
-
-/** USDC top-up an efficient hedge adds for the margin token's haircut: spot × discount. */
-export function haircutTopUpUsd(spotUsd: number, discountBps: number): number {
-  return (spotUsd * discountBps) / BPS;
-}
-
-/** Capital an efficient hedge ties up: the spot (which is the margin) plus the USDC top-up at this leverage (efficientTopUpUsd). */
-export function efficientCapitalUsd(spotUsd: number, discountBps: number, leverage = 1): number {
-  return spotUsd + efficientTopUpUsd(spotUsd, discountBps, leverage);
-}
-
-/**
- * Short for an LST bought as margin, in base units of the perp: LST amount ×
- * LST/underlying exchange rate, to the nearest whole lot (a $10 JitoSOL hedge
- * is 0.1674 SOL: 0.17, not 0.16).
- */
-export function lstShortBaseUnits(lstAmount: number, exchangeRate: number, lotDecimals: number): string {
-  const lots = Math.round(lstAmount * exchangeRate * 10 ** lotDecimals);
-  return (lots / 10 ** lotDecimals).toFixed(Math.max(0, lotDecimals));
-}
-
-/** Yearly staking yield from an LST's price ratio to its underlying now and `days` ago: (now ÷ then − 1) × 365 ÷ days. */
-export function stakingYield(ratioNow: number, ratioThen: number, days: number): number | null {
-  return ratioThen > 0 && days > 0 ? (ratioNow / ratioThen - 1) * (DAYS_PER_YEAR / days) : null;
 }
 
 /** Staking earned on `spotUsd` of an LST over `days` at a yearly yield. */
@@ -206,27 +178,6 @@ export function stakingOverDaysUsd(spotUsd: number, yearlyYield: number, days: n
 /** What a hedge earns in a day: funding on the short plus staking on a staked margin token (null: none). */
 export function dailyEarnedUsd(amountUsd: number, hourlyRate: number, stakingYield: number | null): number {
   return dailyFundingUsd(amountUsd, hourlyRate) + (stakingYield === null ? 0 : stakingOverDaysUsd(amountUsd, stakingYield, 1));
-}
-
-/** How far a margin token trades from its underlying: price ÷ (underlying × exchange rate) − 1 (rate 1 for wrapped tokens). */
-export function pegGap(tokenUsd: number, underlyingUsd: number, exchangeRate = 1): number {
-  return tokenUsd / (underlyingUsd * exchangeRate) - 1;
-}
-
-/** Units still free under a cap (never negative). */
-export function capHeadroom(maxUnits: bigint, usedUnits: bigint): bigint {
-  return maxUnits > usedUnits ? maxUnits - usedUnits : BigInt(0);
-}
-
-/**
- * Liquidation price of a short backed only by USDC, as when a margin token's
- * oracle goes stale and its credit drops to 0: C + q(P₀ − P) = m·q·P, so
- * P = (C + q·P₀) ÷ ((1 + m)·q), with m the maintenance margin fraction (2% on SOL).
- */
-export function usdcOnlyLiquidationPriceUsd(input: { collateralUsd: number; shortUnits: number; entryPriceUsd: number; maintenanceFraction: number }): number | null {
-  const { collateralUsd, shortUnits, entryPriceUsd, maintenanceFraction } = input;
-  if (shortUnits <= 0) return null;
-  return (collateralUsd + shortUnits * entryPriceUsd) / ((1 + maintenanceFraction) * shortUnits);
 }
 
 /**
@@ -247,11 +198,6 @@ export function maintenanceMarginFraction(
 /** Taker fee on a fill: units × price × fee rate. */
 export function takerFeeUsd(units: number, priceUsd: number, takerFeeRate: number): number {
   return units * priceUsd * takerFeeRate;
-}
-
-/** What a liquid staking token earned in staking since it was bought: units × (rate now − rate then) × the underlying's price. */
-export function stakingEarnedUsd(lstUnits: number, rateNow: number, rateThen: number, underlyingUsd: number): number {
-  return lstUnits * (rateNow - rateThen) * underlyingUsd;
 }
 
 /** Spot round trip as bps of what went in: (spent − returned) ÷ spent. */
@@ -315,13 +261,6 @@ export function usdToUnits(amount: number, decimals: number): bigint {
   return BigInt(truncatedDigits(amount, decimals));
 }
 
-const USDC_UNITS_DECIMALS = 6;
-
-/** USDC a standard hedge of `amountUsd` per leg spends: the spot buy plus the margin deposited on Phoenix (size ÷ leverage). */
-export function hedgeUsdcUnits(amountUsd: number, leverage = 1): bigint {
-  return usdToUnits(amountUsd, USDC_UNITS_DECIMALS) + usdToUnits(amountUsd / leverage, USDC_UNITS_DECIMALS);
-}
-
 /**
  * The short's size in base units, rounded down to whole lots of 10^-lotDecimals
  * (negative decimals are lots of 10, 100… tokens); "0" when under one lot.
@@ -336,6 +275,25 @@ export function baseUnitsForUsd(amountUsd: number, priceUsd: number, lotDecimals
   if (BigInt(digits) === 0n) return "0";
   if (lotDecimals === 0) return digits;
   const padded = digits.padStart(lotDecimals + 1, "0");
+  return `${padded.slice(0, -lotDecimals)}.${padded.slice(-lotDecimals)}`;
+}
+
+/**
+ * The short covering `spotUnits` raw units of a token (`spotDecimals`), in the
+ * perp's base units: the token amount ÷ the contract's multiplier (kBONK holds
+ * 1,000 BONK), rounded down to whole lots of 10^-lotDecimals so the short is
+ * never larger than the spot; "0" when under one lot. Exact: integer maths only.
+ */
+export function perpBaseUnitsFromSpot(input: { spotUnits: bigint; spotDecimals: number; multiplier: number; lotDecimals: number }): string {
+  const { spotUnits, spotDecimals, multiplier, lotDecimals } = input;
+  const perContract = BigInt(multiplier) * 10n ** BigInt(spotDecimals);
+  if (lotDecimals <= 0) {
+    const lot = 10n ** BigInt(-lotDecimals);
+    return (((spotUnits / perContract) / lot) * lot).toString();
+  }
+  const lots = (spotUnits * 10n ** BigInt(lotDecimals)) / perContract;
+  if (lots === 0n) return "0";
+  const padded = lots.toString().padStart(lotDecimals + 1, "0");
   return `${padded.slice(0, -lotDecimals)}.${padded.slice(-lotDecimals)}`;
 }
 
@@ -387,25 +345,45 @@ export function networkFeeLamports(input: {
 /** Solana's per-transaction compute maximum. */
 export const MAX_COMPUTE_UNITS = 1_400_000;
 
+/** Room each transaction's limits leave over what its simulation used: 15%. */
+export const SIMULATION_HEADROOM = 1.15;
+
 /**
- * Compute limit for a transaction: 50% above what its simulation used, capped
- * at Solana's maximum. The first live hedge used 14% more on-chain than in simulation.
+ * Compute limit for a transaction: 15% above what its simulation used, capped
+ * at Solana's maximum. Each step is one protocol's instructions, so on-chain
+ * use stays close to the simulation.
  */
 export function computeUnitLimitFor(unitsConsumed: number): number {
-  return Math.min(MAX_COMPUTE_UNITS, Math.ceil(unitsConsumed * 1.5));
+  return Math.min(MAX_COMPUTE_UNITS, Math.ceil(unitsConsumed * SIMULATION_HEADROOM));
+}
+
+/** The lowest priority fee FundFlow sets, micro-lamports per compute unit (10,000 × 200,000 CU = 2,000 lamports). */
+export const MIN_COMPUTE_UNIT_PRICE = 10_000;
+
+/**
+ * Priority fee for a transaction from the fees recently paid to write the same
+ * accounts (getRecentPrioritizationFees, micro-lamports per compute unit): the
+ * 75th percentile, at least MIN_COMPUTE_UNIT_PRICE so it isn't left behind
+ * when those accounts were quiet.
+ */
+export function computeUnitPriceFromRecent(fees: readonly number[]): number {
+  if (fees.length === 0) return MIN_COMPUTE_UNIT_PRICE;
+  const sorted = [...fees].sort((a, b) => a - b);
+  const p75 = sorted[Math.min(sorted.length - 1, Math.ceil(sorted.length * 0.75) - 1)];
+  return Math.max(MIN_COMPUTE_UNIT_PRICE, Math.ceil(p75));
 }
 
 /** Solana's cap on account data one transaction may load: 64 MiB. */
 export const MAX_LOADED_ACCOUNTS_DATA_BYTES = 64 * 1024 * 1024;
 
 /**
- * Loaded-account-data limit from a simulation: what it loaded plus 20%
- * (accounts barely change size between simulation and execution), capped at
- * Solana's maximum; the maximum when the RPC didn't report it.
+ * Loaded-account-data limit from a simulation: what it loaded plus 15%
+ * (SIMULATION_HEADROOM), capped at Solana's maximum; the maximum when the RPC
+ * didn't report it.
  */
 export function loadedAccountsDataLimitFor(simulatedBytes: number | null): number {
   if (simulatedBytes === null || simulatedBytes <= 0) return MAX_LOADED_ACCOUNTS_DATA_BYTES;
-  return Math.min(MAX_LOADED_ACCOUNTS_DATA_BYTES, Math.ceil(simulatedBytes * 1.2));
+  return Math.min(MAX_LOADED_ACCOUNTS_DATA_BYTES, Math.ceil(simulatedBytes * SIMULATION_HEADROOM));
 }
 
 /** Spot tokens the short doesn't cover (positive: long exposure left; negative: over-hedged). */
@@ -630,7 +608,7 @@ export type HedgeReturn = {
  * the margin token's value, which is the hedge size; 0 without staking),
  * their sum as Net APR, and return on capital = (funding + staking − fees
  * over the hold) ÷ capital × 365 ÷ hold days. Every projected Net APR and
- * return on capital (standard and efficient) comes from here; the Portfolio
+ * return on capital at any leverage comes from here; the Portfolio
  * applies the same returnOnCapital to what was actually earned.
  */
 export function hedgeReturn(input: {
@@ -666,18 +644,15 @@ export type RowReturnInputs = {
   hourlyRate: number;
   /** All costs to open and close, in bps of the hedge size. */
   feesBps: number;
-  /** Yearly staking on the margin token; null for USDC and tokens that don't stake. */
+  /** Yearly staking on the spot token; null: FundFlow's hedges hold the coin itself. */
   stakingYield: number | null;
-  /** Capital per $1 hedged at 1×: 2 with USDC margin, 1 + the haircut with a margin token. */
+  /** Capital per $1 hedged at 1×: 2 (the spot plus USDC margin of the same size). */
   capitalPerDollar: number;
-  /** The margin token's haircut (efficient hedges); null or absent with USDC margin. */
-  marginOption?: { discountBps: number } | null;
 };
 
 /** hedgeReturn for a row over a `holdDays` hold at `leverage`, per $1 hedged (fundingUsd, stakingUsd scale with the size). */
 export function rowReturn(row: RowReturnInputs, holdDays: number, leverage = 1): HedgeReturn {
-  const capitalUsd =
-    leverage === 1 ? row.capitalPerDollar : row.marginOption ? efficientCapitalUsd(1, row.marginOption.discountBps, leverage) : standardCapitalUsd(1, leverage);
+  const capitalUsd = leverage === 1 ? row.capitalPerDollar : standardCapitalUsd(1, leverage);
   return hedgeReturn({
     amountUsd: 1,
     hourlyRate: row.hourlyRate,
@@ -694,17 +669,7 @@ export function usdcMarginUsd(amountUsd: number, leverage = 1): number {
 }
 
 // ---------------------------------------------------------------------------
-// Leverage (1×–5×)
-
-/** Highest leverage an efficient hedge reaches with no USDC top-up: 1 ÷ (1 − discount) (20% → 1.25×, 25% → 1.333×, 35% → 1.538×). */
-export function efficientMaxLeverage(discountBps: number): number {
-  return 1 / (1 - discountBps / BPS);
-}
-
-/** USDC an efficient hedge adds so the margin reaches size ÷ leverage: max(0, size ÷ leverage − size × (1 − discount)). 1× = the full haircut. */
-export function efficientTopUpUsd(amountUsd: number, discountBps: number, leverage = 1): number {
-  return Math.max(0, amountUsd / leverage - amountUsd * (1 - discountBps / BPS));
-}
+// Leverage (1×–3×)
 
 /** A Phoenix market's live leverage limits: its top tier, maintenance as a share of the position, and tiers by position size in dollars. */
 export type LeverageLimits = {
@@ -714,8 +679,8 @@ export type LeverageLimits = {
   tiers: { upToNotionalUsd: number | null; maxLeverage: number }[];
 };
 
-/** FundFlow's own ceiling on any hedge's leverage. */
-export const MAX_HEDGE_LEVERAGE = 5;
+/** FundFlow's own ceiling on any hedge's leverage: 3×. */
+export const MAX_HEDGE_LEVERAGE = 3;
 
 /**
  * Phoenix's leverage tiers (sizes in base lots) in dollars at `markPriceUsd`;
@@ -740,7 +705,7 @@ export function leverageLimitsFrom(input: {
   };
 }
 
-/** The leverage a hedge of `notionalUsd` may use: min(5×, the market's tier for that size). */
+/** The leverage a hedge of `notionalUsd` may use: min(MAX_HEDGE_LEVERAGE, the market's tier for that size). */
 export function maxLeverageAt(limits: LeverageLimits, notionalUsd: number): number {
   const tier = limits.tiers.find((t) => t.upToNotionalUsd === null || notionalUsd <= t.upToNotionalUsd) ?? limits.tiers[limits.tiers.length - 1];
   return Math.min(MAX_HEDGE_LEVERAGE, tier?.maxLeverage ?? 0);
@@ -748,22 +713,12 @@ export function maxLeverageAt(limits: LeverageLimits, notionalUsd: number): numb
 
 /**
  * Price at which the short is liquidated, per $1 of short opened at `entryPriceUsd`
- * (q = 1 ÷ P₀), equity = maintenance × q × P:
- * - USDC margin C = 1 ÷ L: C + q(P₀ − P) = m·q·P → P = P₀(1 + 1/L) ÷ (1 + m).
- * - A margin token (sized so its value is q·P, which rises with the price)
- *   counts at (1 − d) plus top-up T: T + (1 − d)qP + q(P₀ − P) = m·q·P →
- *   P = P₀(1 + T) ÷ (d + m). The exchange rate cancels: the short is sized by it.
- * Fees and funding aren't counted. Null when the price never liquidates it.
+ * (q = 1 ÷ P₀), equity = maintenance × q × P, with USDC margin C = 1 ÷ L:
+ * C + q(P₀ − P) = m·q·P → P = P₀(1 + 1/L) ÷ (1 + m). Fees and funding aren't counted.
  */
-export function liquidationPriceUsd(input: {
-  margin: "usdc" | { discountBps: number; exchangeRate: number };
-  entryPriceUsd: number;
-  leverage: number;
-  maintenanceFraction: number;
-}): number {
-  const { margin, entryPriceUsd, leverage, maintenanceFraction } = input;
-  if (margin === "usdc") return (entryPriceUsd * (1 + 1 / leverage)) / (1 + maintenanceFraction);
-  return (entryPriceUsd * (1 + efficientTopUpUsd(1, margin.discountBps, leverage))) / (margin.discountBps / BPS + maintenanceFraction);
+export function liquidationPriceUsd(input: { margin: "usdc"; entryPriceUsd: number; leverage: number; maintenanceFraction: number }): number {
+  const { entryPriceUsd, leverage, maintenanceFraction } = input;
+  return (entryPriceUsd * (1 + 1 / leverage)) / (1 + maintenanceFraction);
 }
 
 /** How far the price must rise to the liquidation price, as a fraction of the entry (0.18 = 18%). */
@@ -781,18 +736,10 @@ export function formatLeverage(x: number): string {
 
 /**
  * An open hedge's leverage, read from its position: the short's notional at
- * entry ÷ the margin the hedge put up on Phoenix: its USDC plus, for an
- * efficient hedge, the margin token at Phoenix's haircut value. An efficient
- * hedge with the full haircut topped up is 1×. Null without margin.
+ * entry ÷ the USDC margin the hedge put up on Phoenix. Null without margin.
  */
-export function positionLeverage(input: {
-  notionalUsd: number;
-  usdcMarginUsd: number;
-  token: { valueUsd: number; discountBps: number } | null;
-}): number | null {
-  const tokenMarginUsd = input.token ? input.token.valueUsd * (1 - input.token.discountBps / BPS) : 0;
-  const marginUsd = input.usdcMarginUsd + tokenMarginUsd;
-  return marginUsd > 0 ? input.notionalUsd / marginUsd : null;
+export function positionLeverage(input: { notionalUsd: number; usdcMarginUsd: number }): number | null {
+  return input.usdcMarginUsd > 0 ? input.notionalUsd / input.usdcMarginUsd : null;
 }
 
 /**

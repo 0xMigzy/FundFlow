@@ -1,6 +1,6 @@
 "use client";
 
-import type { Built, HedgeFlowName } from "@/lib/hedge-flow";
+import type { Built, FlowName, HedgeStep } from "@/lib/hedge-flow";
 
 export type HedgeAttemptEvent =
   | "walletOpened"
@@ -22,20 +22,22 @@ const count = (quote: unknown, key: "bytes" | "accounts"): number | undefined =>
 };
 
 /**
- * One step of a one-click transaction, to the console and /api/hedge/log.
+ * What happened to one signature of a hedge, to the console and /api/hedge/log.
  * Only sizes, timings, the signature and a short error: never the transaction or a key.
  */
 export function logHedgeAttempt(entry: {
-  flow: HedgeFlowName;
+  flow: FlowName;
+  step: HedgeStep;
   event: HedgeAttemptEvent;
   build: Built<unknown>;
   signature?: string;
   error?: unknown;
 }): void {
-  const { flow, event, build, signature, error } = entry;
+  const { flow, step, event, build, signature, error } = entry;
   const message = error === undefined ? undefined : (error instanceof Error ? error.message : String(error)).slice(0, ERROR_MAX);
   const line = {
     flow,
+    step,
     event,
     quoteAgeMs: Math.max(0, Date.now() - build.quotedAt),
     ...(signature ? { signature } : {}),

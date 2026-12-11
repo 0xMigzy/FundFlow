@@ -19,7 +19,7 @@ export default function DevLutPage() {
       <div>
         <PageHeading id="lut-title">Phoenix lookup table</PageHeading>
         <p className="mt-1.5 text-muted-foreground">
-          One-click hedges fit in one transaction only with a lookup table holding Phoenix&apos;s accounts. Build the
+          Earn&apos;s Phoenix steps use a lookup table holding Phoenix&apos;s accounts to fit Solana&apos;s limits. Build the
           transactions here and sign them in your own wallet, which pays for and owns the table. Development only.
         </p>
       </div>

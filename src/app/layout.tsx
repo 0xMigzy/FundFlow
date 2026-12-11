@@ -25,7 +25,7 @@ export const metadata: Metadata = {
     template: "%s · FundFlow",
   },
   description:
-    "Earn funding on Solana with a price-neutral hedge: buy a coin on Jupiter and short it on Phoenix in one transaction, and collect the funding.",
+    "Earn funding on Solana with a price-neutral hedge: buy a coin on Jupiter and short it on Phoenix, two quick signatures, and collect the funding.",
 };
 
 export const viewport: Viewport = {

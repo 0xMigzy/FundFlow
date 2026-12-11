@@ -6,9 +6,8 @@ import { connection } from "next/server";
 import { RemoteLogo } from "@/components/remote-logo";
 import { getCoinImageUrl } from "@/lib/coingecko";
 
-/** A real FundFlow hedge on Solscan: both legs in one transaction. */
-const EXAMPLE_TX_URL =
-  "https://solscan.io/tx/2mcGkoXrABhMEgTu6qCvJ8gdam49hXA3XqVHYCTsXsK6ekc7qU51fbGKtTjQeL6WhKCUgH2Ef29QY2ccayz3525U";
+/** Data & methodology's list of real FundFlow transactions on Solscan. */
+const REAL_TRANSACTIONS_HREF = "/methodology#real-transactions";
 
 const LINK = "underline underline-offset-2 hover:text-foreground max-sm:inline-flex max-sm:min-h-11 max-sm:items-center";
 
@@ -35,10 +34,9 @@ export function SiteFooter() {
           Data &amp; methodology
         </Link>
         <span aria-hidden="true" className="max-sm:hidden">·</span>
-        <a href={EXAMPLE_TX_URL} target="_blank" rel="noopener noreferrer" className={LINK}>
-          View a real transaction <span aria-hidden="true">↗</span>
-          <span className="sr-only"> (opens in a new tab)</span>
-        </a>
+        <Link href={REAL_TRANSACTIONS_HREF} className={LINK}>
+          View real transactions <span aria-hidden="true">↗</span>
+        </Link>
         <span aria-hidden="true" className="max-sm:hidden">·</span>
         <a
           href="https://www.coingecko.com/en/api?utm_source=fundflow&utm_medium=referral"

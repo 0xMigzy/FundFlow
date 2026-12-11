@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { historySymbol, isSolanaVenue, marketUrl, SOLANA_VENUE_IDS, SOLANA_VENUES, SPOT_PERP_VENUE_ID, VENUES, venueById } from "./venues";
+import { MAX_HEDGE_LEVERAGE } from "./math";
+import { DEFAULT_LEVERAGE, historySymbol, isSolanaVenue, LEVERAGE_OPTIONS, marketUrl, SOLANA_VENUE_IDS, SOLANA_VENUES, SPOT_PERP_VENUE_ID, VENUES, venueById } from "./venues";
 
 describe("venues", () => {
   it("has four Solana venues", () => {
@@ -102,5 +103,13 @@ describe("venue market symbols", () => {
 
   it("escapes symbols in URLs", () => {
     expect(marketUrl("phoenix", "A B")).toBe("https://www.phoenix.trade/A%20B");
+  });
+});
+
+describe("leverage options", () => {
+  it("offers 1×, 2× and 3×, defaulting to 1×, up to FundFlow's ceiling", () => {
+    expect(LEVERAGE_OPTIONS).toEqual([1, 2, 3]);
+    expect(DEFAULT_LEVERAGE).toBe(1);
+    expect(Math.max(...LEVERAGE_OPTIONS)).toBe(MAX_HEDGE_LEVERAGE);
   });
 });

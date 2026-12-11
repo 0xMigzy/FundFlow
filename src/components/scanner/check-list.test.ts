@@ -29,9 +29,4 @@ describe("hedgeCheckList", () => {
       peg: "pass",
     });
   });
-
-  it("checks a margin token's peg to its coin, flagging a wide gap", () => {
-    const lines = hedgeCheckList({ ...NONE, peg: { gap: -0.008, flagged: true } }, { tokenised: false, margin: "hSOL" });
-    expect(lines.find((l) => l.key === "peg")).toMatchObject({ label: "Margin peg", state: "warn", detail: "Peg gap −0.80% between hSOL and its coin." });
-  });
 });

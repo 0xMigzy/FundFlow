@@ -82,10 +82,9 @@ export async function getJupiterTokens(mints: readonly string[]): Promise<Map<st
 /**
  * Jupiter Swap V2 /build: a live `inputMint` → `outputMint` quote as raw instructions
  * (https://developers.jup.ag/docs/api-reference/swap/build.md). v0 with lookup
- * tables; `maxAccounts` keeps the route small enough to share a transaction.
- * `destinationTokenAccount` sends the output to that token account instead of
- * the taker's (an efficient hedge: Phoenix's custody account). `excludeDexes`:
- * Jupiter's DEX labels (getJupiterDexLabels) the route must not use.
+ * tables; `maxAccounts` caps the route's accounts so the step fits one
+ * transaction, and the response's routePlan says whether the route is direct.
+ * `excludeDexes`: Jupiter's DEX labels (getJupiterDexLabels) the route must not use.
  */
 export async function fetchJupiterBuild(input: {
   inputMint: string;
@@ -94,7 +93,6 @@ export async function fetchJupiterBuild(input: {
   taker: string;
   maxAccounts: number;
   slippageBps: number;
-  destinationTokenAccount?: string;
   excludeDexes?: readonly string[];
 }): Promise<unknown> {
   const apiKey = process.env.JUPITER_API_KEY;
@@ -107,7 +105,6 @@ export async function fetchJupiterBuild(input: {
     maxAccounts: String(input.maxAccounts),
     transactionVersion: "0",
   });
-  if (input.destinationTokenAccount) params.set("destinationTokenAccount", input.destinationTokenAccount);
   if (input.excludeDexes?.length) params.set("excludeDexes", input.excludeDexes.join(","));
   const res = await fetch(`${BASE_URL}/build?${params}`, {
     headers: apiKey ? { "x-api-key": apiKey } : {},

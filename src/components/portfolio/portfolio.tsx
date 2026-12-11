@@ -8,11 +8,12 @@ import { cn } from "cn";
 
 import { DataSources } from "@/components/data-sources";
 import { PageHeading } from "@/components/page-heading";
-import { CloseDialog } from "@/components/portfolio/close-dialog";
+import { leverageTone } from "@/components/hedge/hedge-choices";
+import { CloseDialog, RetryOpenDialog, WithdrawDialog } from "@/components/portfolio/close-dialog";
 import { Segmented } from "@/components/scanner/segmented";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
-import { solscanTransactionUrl } from "@/lib/hedge-flow";
+import { solscanTransactionUrl, unhedgedMessage } from "@/lib/hedge-flow";
 import {
   chartSegments,
   formatDateTime,
@@ -25,8 +26,9 @@ import {
   formatUsd,
   formatUsdFine,
   hoursRecorded,
+  sumTokenUnits,
 } from "@/lib/math";
-import type { HedgeCard, HistoryRow, PortfolioView } from "@/lib/portfolio";
+import type { HedgeCard, HistoryRow, PortfolioView, UnhedgedSpot } from "@/lib/portfolio";
 
 const REFRESH_MS = 60_000;
 const BOX = "rounded-md border";
@@ -40,23 +42,66 @@ type Range = (typeof RANGES)[number]["value"];
 
 type Loaded = { wallet: string; view: PortfolioView } | { wallet: string; error: string };
 
+/** A dialog Portfolio opens: close a hedge, finish or undo a buy, sell what a close left, or withdraw idle margin. */
+type Action =
+  | { kind: "close"; symbol: string; held: string }
+  | { kind: "retryShort" | "sellBack"; symbol: string; held: string }
+  | { kind: "retrySell" | "sell"; symbol: string; held: string }
+  | { kind: "withdraw" };
+
+/** Markets whose leftover token the person chose to keep ("Keep it"): stored in this browser only, never on the server. */
+const keptKey = (wallet: string) => `fundflow:kept:${wallet}`;
+function readKept(wallet: string | null): string[] {
+  if (!wallet || typeof window === "undefined") return [];
+  try {
+    const list: unknown = JSON.parse(window.localStorage.getItem(keptKey(wallet)) ?? "[]");
+    return Array.isArray(list) ? list.filter((s): s is string => typeof s === "string") : [];
+  } catch {
+    return [];
+  }
+}
+function writeKept(wallet: string, symbols: string[]): void {
+  try {
+    window.localStorage.setItem(keptKey(wallet), JSON.stringify(symbols));
+  } catch {
+    // Private mode: the choice lasts until the page reloads.
+  }
+}
+
+const heldText = (u: UnhedgedSpot) => `${formatTokenAmount(sumTokenUnits([u.spotUnits], u.spotDecimals), TOKEN_DECIMALS_SHOWN)} ${u.symbol}`;
+
 /** /api/portfolio's answer, or null for anything else (an error body, an error page). */
 function asPortfolioView(body: unknown): PortfolioView | null {
   if (typeof body !== "object" || body === null) return null;
   if (!("cards" in body && Array.isArray(body.cards) && "history" in body && Array.isArray(body.history))) return null;
   if (!("series" in body && Array.isArray(body.series) && "inHedgesUsd" in body && typeof body.inHedgesUsd === "number")) return null;
+  if (!("unhedged" in body && Array.isArray(body.unhedged))) return null;
   // Our own route's typed payload (src/lib/portfolio.ts).
   return body as PortfolioView;
 }
 
-/** The connected wallet's one-click hedges, equity and history. */
+/** The connected wallet's hedges, anything held without a short, equity and history. */
 export function Portfolio() {
   const { publicKey } = useWallet();
   const { setVisible } = useWalletModal();
   const wallet = publicKey?.toBase58() ?? null;
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   const [reload, setReload] = useState(0);
-  const [closing, setClosing] = useState<{ symbol: string; margin: string; session: number; open: boolean } | null>(null);
+  const [action, setAction] = useState<(Action & { session: number; open: boolean }) | null>(null);
+  // Rerenders after "Keep it": the kept list lives in localStorage.
+  const [keptVersion, setKeptVersion] = useState(0);
+  const kept = readKept(wallet);
+  const setKept = (symbol: string, on: boolean) => {
+    if (!wallet) return;
+    writeKept(wallet, on ? [...kept.filter((s) => s !== symbol), symbol] : kept.filter((s) => s !== symbol));
+    setKeptVersion(keptVersion + 1);
+  };
+  const start = (next: Action) => setAction((a) => ({ ...next, session: (a?.session ?? 0) + 1, open: true }));
+  const dialog = action && {
+    open: action.open,
+    onOpenChange: (open: boolean) => setAction((a) => (a ? { ...a, open } : a)),
+    onRecorded: () => setReload((n) => n + 1),
+  };
 
   useEffect(() => {
     if (!wallet) return;
@@ -107,24 +152,47 @@ export function Portfolio() {
       ) : (
         <PortfolioBody
           view={current.view}
-          onClose={(card) => setClosing((c) => ({ symbol: card.symbol, margin: card.margin, session: (c?.session ?? 0) + 1, open: true }))}
+          kept={kept}
+          onAction={(next) => {
+            if (next.kind === "close") setKept(next.symbol, false);
+            start(next);
+          }}
+          onKeep={(symbol) => setKept(symbol, true)}
         />
       )}
-      {closing && (
+      {action && dialog && action.kind === "close" && (
+        <CloseDialog key={action.session} {...dialog} symbol={action.symbol} held={action.held} onKept={() => setKept(action.symbol, true)} />
+      )}
+      {action && dialog && (action.kind === "retrySell" || action.kind === "sell") && (
         <CloseDialog
-          key={closing.session}
-          symbol={closing.symbol}
-          margin={closing.margin}
-          open={closing.open}
-          onOpenChange={(open) => setClosing((c) => (c ? { ...c, open } : c))}
-          onClosed={() => setReload((n) => n + 1)}
+          key={action.session}
+          {...dialog}
+          symbol={action.symbol}
+          held={action.held}
+          start="closeSpot"
+          sellLabel={action.kind === "sell" ? "Sell" : "Retry sell"}
+          onKept={() => setKept(action.symbol, true)}
         />
       )}
+      {action && dialog && (action.kind === "retryShort" || action.kind === "sellBack") && (
+        <RetryOpenDialog key={action.session} {...dialog} symbol={action.symbol} held={action.held} start={action.kind === "retryShort" ? "openShort" : "closeSpot"} />
+      )}
+      {action && dialog && action.kind === "withdraw" && <WithdrawDialog key={action.session} {...dialog} />}
     </section>
   );
 }
 
-function PortfolioBody({ view, onClose }: { view: PortfolioView; onClose: (card: HedgeCard) => void }) {
+function PortfolioBody({
+  view,
+  kept,
+  onAction,
+  onKeep,
+}: {
+  view: PortfolioView;
+  kept: readonly string[];
+  onAction: (action: Action) => void;
+  onKeep: (symbol: string) => void;
+}) {
   return (
     <>
       <Equity view={view} />
@@ -134,34 +202,58 @@ function PortfolioBody({ view, onClose }: { view: PortfolioView; onClose: (card:
           value={view.returnOnCapital === null ? <Missing reason="Shown after a full day" /> : formatPercent(view.returnOnCapital)}
           className={view.returnOnCapital !== null && view.returnOnCapital > 0 ? "text-positive" : undefined}
         />
-        <Stat label="In hedges" value={formatUsd(view.inHedgesUsd)} />
+        <Stat label="In positions" value={formatUsd(view.inHedgesUsd)} />
         <Stat
           label="Funding earned"
           value={formatUsdFine(view.fundingEarnedUsd, { signed: true })}
           className={view.fundingEarnedUsd > 0 ? "text-positive" : view.fundingEarnedUsd < 0 ? "text-destructive" : undefined}
         />
-        <Stat
-          label="Staking earned"
-          value={view.stakingEarnedUsd === null ? <Missing reason="A stake pool isn't answering" /> : formatUsdFine(view.stakingEarnedUsd, { signed: true })}
-          className={view.stakingEarnedUsd !== null && view.stakingEarnedUsd > 0 ? "text-positive" : undefined}
-        />
       </dl>
-      <p className="-mt-1 text-[13px] text-muted-foreground">
-        Totals cover open hedges. Staking is what a staked token held as margin earned since you bought it, apart from funding. Funding
-        from closed hedges is listed in History.
-      </p>
+      <div className="-mt-1 flex flex-wrap items-center justify-between gap-x-4 gap-y-1 text-[13px] text-muted-foreground">
+        <p>Totals cover open positions. Funding from closed ones is listed in History.</p>
+        {view.idleMarginUsd !== null && view.idleMarginUsd > 0 && (
+          <p className="flex items-center gap-1 text-sm text-foreground">
+            <span className="tabular-nums">Margin on Phoenix: {formatUsdFine(view.idleMarginUsd)}</span>
+            <span aria-hidden="true">·</span>
+            <button
+              type="button"
+              onClick={() => onAction({ kind: "withdraw" })}
+              className="inline-flex min-h-11 items-center px-1 font-medium underline underline-offset-4 hover:text-muted-foreground focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none sm:min-h-8"
+            >
+              Withdraw<span className="sr-only"> the margin no open position needs</span>
+            </button>
+          </p>
+        )}
+      </div>
 
-      <h2 className="mt-2 text-lg font-semibold">Open hedges</h2>
+      {view.unhedged.length > 0 && (
+        <section aria-labelledby="pf-unhedged" className="flex flex-col gap-2">
+          <h2 id="pf-unhedged" className="mt-2 text-lg font-semibold">
+            Not hedged
+          </h2>
+          {view.unhedged.map((u) => (
+            <UnhedgedRow key={`${u.symbol}-${u.state}`} spot={u} kept={kept.includes(u.symbol)} onAction={onAction} onKeep={() => onKeep(u.symbol)} />
+          ))}
+        </section>
+      )}
+
+      <h2 className="mt-2 text-lg font-semibold">Open positions</h2>
       {view.cards.length === 0 ? (
         <p className={cn(BOX, "p-6 text-muted-foreground")}>
-          No open hedges. Open one from{" "}
+          Nothing open. Start from{" "}
           <Link href="/earn" className="inline-flex min-h-11 items-center font-medium text-foreground underline underline-offset-4">
             Earn
           </Link>
           .
         </p>
       ) : (
-        view.cards.map((card) => <HedgeCardView key={card.symbol} card={card} onClose={() => onClose(card)} />)
+        view.cards.map((card) => (
+          <HedgeCardView
+            key={card.symbol}
+            card={card}
+            onClose={() => onAction({ kind: "close", symbol: card.symbol, held: `${formatTokenAmount(card.spot.units, TOKEN_DECIMALS_SHOWN)} ${card.symbol}` })}
+          />
+        ))
       )}
 
       <h2 id="pf-history" className="mt-2 text-lg font-semibold">
@@ -260,25 +352,93 @@ const riskLabel = (state: string) => {
   return words.charAt(0).toUpperCase() + words.slice(1);
 };
 
+function SolscanLinks({ links, context }: { links: { signature: string; label: string }[]; context: string }) {
+  return links.map(({ signature, label }) => (
+    <a
+      key={signature}
+      href={solscanTransactionUrl(signature)}
+      target="_blank"
+      rel="noopener noreferrer"
+      className="inline-flex min-h-11 items-center text-[13px] underline-offset-4 hover:underline"
+    >
+      {label} on Solscan
+      <span className="sr-only">: {context} (opens in a new tab)</span>
+      <span aria-hidden="true">&nbsp;↗</span>
+    </a>
+  ));
+}
+
+/** A token FundFlow bought that no short covers, with the way to finish or undo it. */
+function UnhedgedRow({
+  spot,
+  kept,
+  onAction,
+  onKeep,
+}: {
+  spot: UnhedgedSpot;
+  kept: boolean;
+  onAction: (action: Action) => void;
+  onKeep: () => void;
+}) {
+  const held = heldText(spot);
+  const { symbol } = spot;
+  return (
+    <article aria-label={`${symbol} without a short`} className={cn(BOX, "flex flex-wrap items-center justify-between gap-3 p-4")}>
+      <div className="flex-[1_1_280px]">
+        <h3 className="text-base font-semibold">
+          {held}
+          {spot.valueUsd !== null && <span className="font-normal text-muted-foreground tabular-nums"> ≈ {formatUsdFine(spot.valueUsd)}</span>}
+        </h3>
+        <p className="mt-0.5 text-sm text-pretty">
+          {spot.state === "spotOnly"
+            ? unhedgedMessage("spotOnly", held)
+            : kept
+              ? `You kept ${held}. It isn't hedged: price moves affect you.`
+              : unhedgedMessage("closing", held)}
+        </p>
+      </div>
+      <div className="flex flex-wrap gap-2 max-sm:w-full max-sm:[&>button]:flex-1">
+        {spot.state === "spotOnly" ? (
+          <>
+            <Button variant="outline" className="h-11" onClick={() => onAction({ kind: "sellBack", symbol, held })}>
+              Sell back to USDC
+            </Button>
+            <Button variant="outline" className="h-11" onClick={() => onAction({ kind: "retryShort", symbol, held })}>
+              Retry short
+            </Button>
+          </>
+        ) : kept ? (
+          <Button variant="outline" className="h-11" onClick={() => onAction({ kind: "sell", symbol, held })}>
+            Sell<span className="sr-only"> {held}</span>
+          </Button>
+        ) : (
+          <>
+            <Button variant="outline" className="h-11" onClick={onKeep}>
+              Keep it
+            </Button>
+            <Button variant="outline" className="h-11" onClick={() => onAction({ kind: "retrySell", symbol, held })}>
+              Retry sell
+            </Button>
+          </>
+        )}
+      </div>
+    </article>
+  );
+}
+
 function HedgeCardView({ card, onClose }: { card: HedgeCard; onClose: () => void }) {
   const { symbol, short } = card;
-  const efficient = card.margin !== "usdc";
-  // An efficient hedge's spot leg is its margin token, held on Phoenix.
-  const spotToken = efficient ? card.margin : symbol;
   const healthy = short?.riskState === "healthy";
   const tokens = (n: number) => formatTokenAmount(n, TOKEN_DECIMALS_SHOWN);
   const riseAway = card.liquidationRise === null ? null : `${formatPercent(card.liquidationRise, { decimals: 0 })} price rise away`;
+  const leverage = card.leverage === null ? null : <span className={leverageTone(Math.round(card.leverage))}>{formatLeverage(card.leverage)}</span>;
   return (
-    <article aria-label={`${symbol} hedge on Phoenix`} className={cn(BOX, "flex flex-wrap items-center gap-4 p-4")}>
+    <article aria-label={`${symbol} on Jupiter and Phoenix`} className={cn(BOX, "flex flex-wrap items-center gap-4 p-4")}>
       <div className="flex-[1_1_240px]">
-        <h3 className="text-base font-semibold">
-          {symbol} hedge · Phoenix
-          {efficient && <span className="font-normal text-muted-foreground"> · {card.margin} margin</span>}
-        </h3>
+        <h3 className="text-base font-semibold">{symbol} · Jupiter + Phoenix</h3>
         <p className="mt-0.5 text-[13px] text-muted-foreground">
-          {tokens(card.spot.units)} {spotToken} {efficient ? "on Phoenix" : "spot"} +{" "}
-          {short ? `${tokens(short.size)} ${symbol}-PERP short` : "no Phoenix short"}
-          {card.leverage !== null && ` · ${formatLeverage(card.leverage)}`} · opened {formatDateTime(card.openedAt)}
+          {tokens(card.spot.units)} {symbol} spot + {short ? `${tokens(short.size)} ${symbol}-PERP short` : "no Phoenix short"}
+          {leverage && <> · {leverage}</>} · opened {formatDateTime(card.openedAt)}
         </p>
       </div>
       <div className="flex-[1_1_160px]">
@@ -311,15 +471,12 @@ function HedgeCardView({ card, onClose }: { card: HedgeCard; onClose: () => void
         </div>
       </div>
       <Button variant="outline" className="h-9 max-sm:h-11 max-sm:w-full" onClick={onClose} disabled={!short}>
-        Close both legs<span className="sr-only">: {symbol} hedge</span>
+        Close<span className="sr-only">: the {symbol} short, then the spot</span>
       </Button>
 
       <dl className="grid w-full gap-x-4 gap-y-3 border-t pt-3 sm:grid-cols-2">
-        <Detail
-          term={efficient ? `Spot · ${card.margin} on Phoenix` : "Spot · Jupiter"}
-          tone={card.spot.pnlUsd === null ? undefined : card.spot.pnlUsd >= 0 ? "positive" : "negative"}
-        >
-          {tokens(card.spot.units)} {spotToken} · {formatUsd(card.spot.costUsd)} → {card.spot.valueUsd === null ? "—" : formatUsdFine(card.spot.valueUsd)}
+        <Detail term="Spot · Jupiter" tone={card.spot.pnlUsd === null ? undefined : card.spot.pnlUsd >= 0 ? "positive" : "negative"}>
+          {tokens(card.spot.units)} {symbol} · {formatUsd(card.spot.costUsd)} → {card.spot.valueUsd === null ? "—" : formatUsdFine(card.spot.valueUsd)}
           {card.spot.pnlUsd !== null && ` · ${formatUsdFine(card.spot.pnlUsd, { signed: true })}`}
         </Detail>
         <Detail term="Short · Phoenix" tone={short?.pnlUsd == null ? undefined : short.pnlUsd >= 0 ? "positive" : "negative"}>
@@ -338,11 +495,6 @@ function HedgeCardView({ card, onClose }: { card: HedgeCard; onClose: () => void
         <Detail term="Funding earned" tone={short && short.fundingUsd > 0 ? "positive" : undefined}>
           {short ? formatUsdFine(short.fundingUsd, { signed: true }) : "—"}
         </Detail>
-        {card.kind === "staked" && (
-          <Detail term="Staking earned" tone={card.stakingUsd !== null && card.stakingUsd > 0 ? "positive" : undefined}>
-            {card.stakingUsd === null ? <Missing reason={`${card.margin}'s stake pool isn't answering`} /> : formatUsdFine(card.stakingUsd, { signed: true })}
-          </Detail>
-        )}
         <Detail term="Fees paid">{formatUsdFine(-card.feesUsd)}</Detail>
         <Detail term="Net PnL" tone={card.netPnlUsd === null ? undefined : card.netPnlUsd >= 0 ? "positive" : "negative"}>
           {card.netPnlUsd === null ? "—" : formatUsdFine(card.netPnlUsd, { signed: true })}
@@ -355,50 +507,23 @@ function HedgeCardView({ card, onClose }: { card: HedgeCard; onClose: () => void
         <Detail term="Fees paid back in">
           {card.breakEvenDays === null ? "Not at today's rate" : card.breakEvenDays === 0 ? "Paid back" : formatDecimalDays(card.breakEvenDays)}
         </Detail>
-        <Detail term="Leverage">
-          {card.leverage === null ? <Missing reason={`Phoenix's haircut on ${card.margin} isn't available`} /> : formatLeverage(card.leverage)}
-        </Detail>
-        <Detail term="Liquidation price">
-          {short?.liquidationUsd == null ? "—" : formatUsd(short.liquidationUsd)}
-          {riseAway && ` · ${riseAway}`}
-        </Detail>
-        {efficient && card.margin !== "SOL" && (
-          <Detail term="Peg" tone={card.peg?.flagged ? "warning" : undefined}>
-            {card.peg === null ? (
-              <Missing reason="CoinGecko has no price for it right now" />
-            ) : (
-              `${formatPercent(card.peg.gap, { signed: true, decimals: 2 })} vs ${symbol}${card.kind === "staked" ? " × stake rate" : ""}`
-            )}
-          </Detail>
-        )}
+        <Detail term="Leverage">{leverage ?? <Missing reason="No margin on Phoenix for it" />}</Detail>
+        <Detail term="Liquidation price">{short?.liquidationUsd == null ? "—" : formatUsd(short.liquidationUsd)}</Detail>
+        <Detail term="Distance to liquidation">{riseAway ?? "—"}</Detail>
       </dl>
 
-      {efficient && (card.peg?.flagged || card.marginUsd === 0) && (
-        <ul className="flex w-full flex-col gap-1 text-[13px] text-warning">
-          {card.peg?.flagged && (
-            <li>
-              {card.margin} trades {formatPercent(Math.abs(card.peg.gap), { decimals: 2 })} {card.peg.gap < 0 ? "below" : "above"} what it&apos;s
-              worth in {symbol} on CoinGecko.
-            </li>
-          )}
-          {card.marginUsd === 0 && <li>If {card.margin}&apos;s price feed stalls, the short can be liquidated.</li>}
-        </ul>
-      )}
-
       <div className="flex w-full flex-wrap gap-x-4 border-t pt-2">
-        {card.openSignatures.map((signature, i) => (
-          <a
-            key={signature}
-            href={solscanTransactionUrl(signature)}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="inline-flex min-h-11 items-center text-[13px] underline-offset-4 hover:underline"
-          >
-            Opening transaction{card.openSignatures.length > 1 ? ` ${i + 1}` : ""} on Solscan
-            <span className="sr-only">: {symbol} hedge (opens in a new tab)</span>
-            <span aria-hidden="true">&nbsp;↗</span>
-          </a>
-        ))}
+        {card.openSignatures.map((buy, i) => {
+          const n = card.openSignatures.length > 1 ? ` ${i + 1}` : "";
+          const sell = card.shortSignatures[i];
+          return (
+            <SolscanLinks
+              key={buy}
+              context={`${symbol}${n}`}
+              links={pairLinks({ signature: buy, label: `Buy${n}` }, sell ? { signature: sell, label: `Short${n}` } : null, `Transaction${n}`)}
+            />
+          );
+        })}
       </div>
     </article>
   );
@@ -422,29 +547,48 @@ function Detail({ term, tone, children }: { term: string; tone?: "positive" | "n
   );
 }
 
-const TYPE: Record<HistoryRow["kind"], string> = { opened: "Hedge opened", closed: "Hedge closed", funding: "Funding" };
+const TYPE: Record<HistoryRow["kind"], string> = { opened: "Opened", closed: "Closed", soldBack: "Sold back", funding: "Funding" };
 const TH = "px-2 py-2.5 font-medium whitespace-nowrap";
 
 function detail(row: HistoryRow): string {
   const tokens = (n: number) => formatTokenAmount(n, TOKEN_DECIMALS_SHOWN);
   if (row.kind === "funding") return `${row.symbol}-PERP ${row.side} on Phoenix`;
   if (row.kind === "opened") {
-    const margin = row.spotToken === row.symbol ? "" : " as Phoenix margin";
-    const spot = `Bought ${tokens(row.spotUnits)} ${row.spotToken} on Jupiter${margin}`;
+    const spot = `Bought ${tokens(row.spotUnits)} ${row.spotToken} on Jupiter`;
+    if (!row.shortSignature) return `${spot}, no short yet · fees ${formatUsdFine(row.feesUsd)}`;
     return `${spot}, shorted ${tokens(row.shortSize)} ${row.symbol}-PERP on Phoenix at ${formatUsd(row.priceUsd)} · fees ${formatUsdFine(row.feesUsd)}`;
   }
+  if (row.kind === "soldBack") return `Sold ${tokens(row.spotUnits)} ${row.spotToken} back to USDC on Jupiter · fees ${formatUsdFine(row.feesUsd)}`;
   const funding = row.fundingUsd === null ? "" : ` · funding ${formatUsdFine(row.fundingUsd, { signed: true })}`;
-  return `Sold ${tokens(row.spotUnits)} ${row.spotToken} on Jupiter, bought back ${tokens(row.shortSize)} ${row.symbol}-PERP at ${formatUsd(row.priceUsd)}${funding} · fees ${formatUsdFine(row.feesUsd)}`;
+  const back = `bought back ${tokens(row.shortSize)} ${row.symbol}-PERP at ${formatUsd(row.priceUsd)}${funding}`;
+  if (!row.spotSignature) return `Closed the short: ${back}; ${tokens(row.spotUnits)} ${row.spotToken} not sold · fees ${formatUsdFine(row.feesUsd)}`;
+  return `Sold ${tokens(row.spotUnits)} ${row.spotToken} on Jupiter, ${back} · fees ${formatUsdFine(row.feesUsd)}`;
+}
+
+/**
+ * Two steps' links, in the order they were signed. Records from before
+ * two-step positions share one signature for both: one link then.
+ */
+function pairLinks(first: { signature: string; label: string }, second: { signature: string; label: string } | null, sharedLabel: string) {
+  if (!second) return [first];
+  return second.signature === first.signature ? [{ signature: first.signature, label: sharedLabel }] : [first, second];
+}
+
+/** A history row's transactions on Solscan, in the order they were signed. */
+function rowLinks(row: Exclude<HistoryRow, { kind: "funding" }>): { signature: string; label: string }[] {
+  if (row.kind === "opened") return pairLinks({ signature: row.signature, label: "Buy" }, row.shortSignature ? { signature: row.shortSignature, label: "Short" } : null, "Transaction");
+  if (row.kind === "closed") return pairLinks({ signature: row.signature, label: "Short" }, row.spotSignature ? { signature: row.spotSignature, label: "Sell" } : null, "Transaction");
+  return [{ signature: row.signature, label: "Sell" }];
 }
 
 function History({ rows }: { rows: HistoryRow[] }) {
   if (rows.length === 0) {
-    return <p className={cn(BOX, "p-6 text-muted-foreground")}>Nothing yet. Hedges you open with FundFlow and Phoenix funding payments show here.</p>;
+    return <p className={cn(BOX, "p-6 text-muted-foreground")}>Nothing yet. Positions you open with FundFlow and Phoenix funding payments show here.</p>;
   }
   return (
     <div role="region" aria-labelledby="pf-history" tabIndex={0} className={cn(BOX, "relative overflow-x-auto")}>
       <table className="table-cards w-full min-w-[760px] border-collapse text-sm">
-        <caption className="sr-only">Hedges opened and closed with FundFlow, and Phoenix funding payments, newest first.</caption>
+        <caption className="sr-only">Positions opened, closed and sold back with FundFlow, and Phoenix funding payments, newest first.</caption>
         <thead>
           <tr className="border-b text-left">
             <th scope="col" className={cn(TH, "px-4")}>
@@ -492,19 +636,25 @@ function History({ rows }: { rows: HistoryRow[] }) {
                 {row.source}
               </td>
               <td className="row-full px-4 py-3 text-right whitespace-nowrap">
-                {row.signature ? (
-                  <a
-                    href={solscanTransactionUrl(row.signature)}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="inline-flex min-h-11 items-center text-[13px] underline-offset-4 hover:underline sm:min-h-0"
-                  >
-                    Solscan
-                    <span className="sr-only">
-                      : {TYPE[row.kind]}, {formatDateTime(row.time)} (opens in a new tab)
-                    </span>
-                    <span aria-hidden="true">&nbsp;↗</span>
-                  </a>
+                {row.kind !== "funding" ? (
+                  <span className="inline-flex flex-wrap justify-end gap-x-3">
+                    {rowLinks(row).map(({ signature, label }) => (
+                      <a
+                        key={signature}
+                        href={solscanTransactionUrl(signature)}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex min-h-11 items-center text-[13px] underline-offset-4 hover:underline sm:min-h-0"
+                      >
+                        {label}
+                        <span className="sr-only">
+                          {" "}
+                          on Solscan: {TYPE[row.kind]} {row.symbol}, {formatDateTime(row.time)} (opens in a new tab)
+                        </span>
+                        <span aria-hidden="true">&nbsp;↗</span>
+                      </a>
+                    ))}
+                  </span>
                 ) : (
                   <span className="text-muted-foreground">
                     <span aria-hidden="true">—</span>

@@ -3,12 +3,12 @@
 import { useEffect, useState } from "react";
 
 import { Estimates } from "@/components/hedge/hedge-estimates";
-import { limitReason, plan, reviewReasons, USDC } from "@/components/hedge/hedge-plan";
-import { Confirmations, Preview } from "@/components/hedge/hedge-preview";
-import { TransactionDialog } from "@/components/hedge/transaction-dialog";
+import { limitReason, plan, reviewReasons } from "@/components/hedge/hedge-plan";
+import { Confirmations, OpenShortPreview, OpenSpotPreview, SellPreview } from "@/components/hedge/hedge-preview";
+import { TokenTitle, TwoStepDialog } from "@/components/hedge/two-step-dialog";
 import { Button } from "@/components/ui/button";
-import type { HedgeQuote } from "@/lib/hedge";
 import { formatInteger, formatLeverage, MAX_HEDGE_LEVERAGE } from "@/lib/math";
+import type { FlowState, HedgeStep } from "@/lib/hedge-flow";
 import type { SpotRow } from "@/lib/scanner-model";
 import { LEVERAGE_OPTIONS } from "@/lib/venues";
 
@@ -22,35 +22,46 @@ const MAX_AMOUNT_USD = 10_000_000;
 /** A new size re-quotes once typing pauses this long. */
 const REQUOTE_AFTER_MS = 600;
 
-/** One-click hedge: size, margin and leverage with estimates → live quote and checks → preview → one wallet signature → send → confirm. */
+export const OPEN_DESCRIPTION = "Two quick signatures: buy on Jupiter, then short on Phoenix. FundFlow checks both with CoinGecko data before you sign.";
+
+const OPEN_SIGN_LABEL: Record<HedgeStep, string> = {
+  openSpot: "Earn",
+  openShort: "Retry short",
+  closeShort: "Close",
+  closeSpot: "Sell back to USDC",
+  withdraw: "Withdraw",
+};
+
+/** What an open flow ends with: a hedge, or the token sold back to USDC. */
+export function openDone(state: FlowState, symbol: string): string {
+  return state.landed.some((l) => l.step === "closeSpot")
+    ? `Sold back to USDC. Nothing is open on ${symbol}.`
+    : `Done: you hold ${symbol} and its short on Phoenix. It's in your Portfolio.`;
+}
+
+/** Earn: size and leverage with estimates → buy on Jupiter (signature 1) → short on Phoenix (signature 2). */
 export function HedgeDialog({
   row,
   amountUsd: initialAmountUsd,
   holdDays,
   leverage: initialLeverage,
-  margin: initialMargin,
   review = false,
   stale = false,
   open,
   onOpenChange,
-  onSwitchToStandard,
 }: {
   row: SpotRow;
-  /** The starting hedge size. */
+  /** The starting size. */
   amountUsd: number;
   /** The example hold (earn-view EXAMPLE_HOLD_DAYS): what returns are worked out over, not a choice or a commitment. */
   holdDays: number;
   leverage: number;
-  /** "USDC" or a margin token from row.marginOptions. */
-  margin: string;
   /** The row needs a closer look (thin book, Phoenix only): signing asks for a confirmation. */
   review?: boolean;
   /** Execution-critical data on the page is out of date: signing waits for a refresh. */
   stale?: boolean;
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  /** The Efficient hedge was asked for past its max: the dialog moved to USDC margin at this leverage. */
-  onSwitchToStandard?: (leverage: number) => void;
 }) {
   const [sizeText, setSizeText] = useState(formatInteger(initialAmountUsd));
   const typed = parseAmountUsd(sizeText);
@@ -61,117 +72,86 @@ export function HedgeDialog({
     const timer = setTimeout(() => setQuotedUsd(typed), REQUOTE_AFTER_MS);
     return () => clearTimeout(timer);
   }, [typed, quotedUsd]);
-  const [margin, setMargin] = useState(initialMargin);
   const [leverage, setLeverage] = useState(initialLeverage);
   const [liquidationAck, setLiquidationAck] = useState(false);
   const [reviewAck, setReviewAck] = useState(false);
 
-  const option = margin === USDC ? null : (row.marginOptions.find((o) => o.token === margin) ?? null);
-  const amountUsd = typed ?? quotedUsd;
-  const p = plan(row, { amountUsd, holdDays, leverage, option });
-  const quotedPlan = plan(row, { amountUsd: quotedUsd, holdDays, leverage, option });
   const symbol = row.asset.symbol;
-  const aboveEfficientMax = p.efficientMax !== null && leverage > p.efficientMax + 1e-9;
-  const aboveMarket = !aboveEfficientMax && quotedPlan.leverage > quotedPlan.marketMax;
-  const notBuildable = option !== null && !option.buildable;
-  const atZeroTopUp = option !== null && p.usdcOnPhoenixUsd <= 0;
+  const p = plan(row, { amountUsd: typed ?? quotedUsd, holdDays, leverage });
+  const quotedPlan = plan(row, { amountUsd: quotedUsd, holdDays, leverage });
   const review_ = review ? reviewReasons(row, p.checks) : [];
-
   const chooseLeverage = (next: number) => {
     setLeverage(next);
     setLiquidationAck(false);
   };
-  const switchToStandard = () => {
-    setMargin(USDC);
-    onSwitchToStandard?.(leverage);
-  };
   // The highest leverage under the market's limit, to offer after a refusal.
-  const lower = [...LEVERAGE_OPTIONS].reverse().find((l) => l < p.leverage && l <= p.marketMax) ?? 1;
+  const lower = [...LEVERAGE_OPTIONS].reverse().find((l) => l < leverage && l <= p.marketMax) ?? 1;
 
   const unavailable =
-    typed === null
-      ? "Enter a size up to $10,000,000."
-      : aboveEfficientMax
-        ? "Pick 1× or Max for the Efficient hedge, or switch to the Standard hedge above."
-        : aboveMarket
-          ? limitReason(quotedPlan.marketMax, symbol)
-          : notBuildable
-            ? `${option.token} as margin opens after mainnet test. The figures above are estimates.`
-            : null;
-
-  const request = { symbol: row.symbol, amountUsd: quotedUsd, margin: option ? option.token : "usdc", leverage: quotedPlan.leverage };
+    typed === null ? "Enter a size up to $10,000,000." : leverage > quotedPlan.marketMax ? `${limitReason(quotedPlan.marketMax)} at this size.` : null;
 
   return (
-    <TransactionDialog<HedgeQuote>
-      flow={option ? "efficient-open" : "standard-open"}
-      title={`Hedge · ${symbol}`}
-      description={
-        option
-          ? `Buy ${option.token} on Jupiter as margin on Phoenix and short ${symbol} together. If any step can't go through, none does.`
-          : "Buy on Jupiter and short on Phoenix together, with USDC as margin. If any step can't go through, none does."
-      }
-      className="sm:max-w-lg"
+    <TwoStepDialog
+      flow="open"
+      params={{ symbol: row.symbol, amountUsd: quotedUsd, leverage }}
+      displaySymbol={symbol}
+      title={<TokenTitle action="Earn" symbol={symbol} image={row.asset.image} />}
+      description={OPEN_DESCRIPTION}
       open={open}
       onOpenChange={onOpenChange}
-      endpoint="/api/hedge"
-      body={request}
-      checkWith={{ hedge: request }}
       unavailable={unavailable}
-      canSign={!stale && (p.leverage < MAX_HEDGE_LEVERAGE || liquidationAck) && (review_.length === 0 || reviewAck)}
+      canSign={!stale && (leverage < MAX_HEDGE_LEVERAGE || liquidationAck) && (review_.length === 0 || reviewAck)}
+      signLabel={(step) => OPEN_SIGN_LABEL[step]}
       blockedActions={(kind) =>
-        (kind === "leverage" || kind === "leverageChanged") && p.leverage > 1 ? (
+        (kind === "leverage" || kind === "leverageChanged") && leverage > 1 ? (
           <Button variant="outline" className="h-11" onClick={() => chooseLeverage(lower)}>
             Use {formatLeverage(lower)}
           </Button>
         ) : kind === "fundingChanged" || kind === "exitLiquidity" ? (
           <Button variant="outline" className="h-11" onClick={() => onOpenChange(false)}>
-            Pick another hedge
+            Pick another market
           </Button>
         ) : null
       }
-      header={(step, build) =>
-        step === "done" ? null : (
+      header={(state) =>
+        state.step === "openSpot" && state.phase !== "done" ? (
           <Estimates
             row={row}
             p={p}
-            quote={build?.quote ?? null}
+            quote={"build" in state && state.build?.step === "openSpot" ? state.build.quote : null}
             sizeText={sizeText}
             sizeValid={typed !== null}
             onSize={setSizeText}
-            onMargin={setMargin}
-            requestedLeverage={leverage}
             onLeverage={chooseLeverage}
-            aboveEfficientMax={aboveEfficientMax}
-            onSwitchToStandard={switchToStandard}
-            locked={step === "checking" || step === "signing" || step === "confirming"}
+            locked={!(state.phase === "quoting" || state.phase === "preview" || state.phase === "blocked" || state.phase === "failed")}
           />
-        )
+        ) : null
       }
-      preview={(build) => (
-        <Preview row={row} p={p} build={build}>
-          {stale && (
-            <p role="alert" className="font-medium text-pretty">
-              Prices are out of date. Refresh before hedging.
-            </p>
-          )}
-          <Confirmations
-            symbol={symbol}
-            p={p}
-            liquidation={build.quote.liquidationRise ?? p.liquidation?.rise ?? null}
-            atZeroTopUp={atZeroTopUp}
-            liquidationAck={liquidationAck}
-            onLiquidationAck={setLiquidationAck}
-            review={review_}
-            reviewAck={reviewAck}
-            onReviewAck={setReviewAck}
-          />
-        </Preview>
-      )}
-      done={
-        option
-          ? `Done: you bought ${option.token} as margin on Phoenix and shorted ${symbol}. It's in your Portfolio.`
-          : `Done: you bought ${symbol} on Jupiter and shorted it on Phoenix. It's in your Portfolio.`
+      preview={(build) =>
+        build.step === "openSpot" ? (
+          <OpenSpotPreview row={row} p={p} quote={build.quote}>
+            {stale && (
+              <p role="alert" className="font-medium text-pretty">
+                Prices are out of date. Refresh before you earn.
+              </p>
+            )}
+            <Confirmations
+              leverage={build.quote.leverage}
+              liquidation={build.quote.liquidation ?? p.liquidation}
+              liquidationAck={liquidationAck}
+              onLiquidationAck={setLiquidationAck}
+              review={review_}
+              reviewAck={reviewAck}
+              onReviewAck={setReviewAck}
+            />
+          </OpenSpotPreview>
+        ) : build.step === "openShort" ? (
+          <OpenShortPreview symbol={symbol} quote={build.quote} />
+        ) : build.step === "closeSpot" ? (
+          <SellPreview symbol={symbol} quote={build.quote} />
+        ) : null
       }
+      done={(state) => openDone(state, symbol)}
     />
   );
 }

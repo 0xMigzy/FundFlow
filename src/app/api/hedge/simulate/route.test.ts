@@ -65,12 +65,12 @@ describe("POST /api/hedge/simulate", () => {
   it("refuses as expired when the transaction's own blockhash is no longer valid, even if it simulates", async () => {
     const info = vi.spyOn(console, "info").mockImplementation(() => {});
     rpc.isBlockhashValid.mockResolvedValue(false);
-    const res = await check({ flow: "standard-open", quotedAt: Date.now() - 45_000 });
+    const res = await check({ flow: "open", step: "openSpot", quotedAt: Date.now() - 45_000 });
     expect(await res.json()).toEqual({ ok: false, expired: true, reason: "expired", message: "The quote expired." });
     expect(rpc.isBlockhashValid).toHaveBeenCalledWith(jupiter.blockhash.blockhash);
     const [logged, ...more] = loggedChecks(info.mock.calls);
     expect(more).toEqual([]);
-    expect(logged).toMatchObject({ flow: "standard-open", bytes: built.bytes, accounts: built.accounts, blockhashValid: false });
+    expect(logged).toMatchObject({ flow: "open", step: "openSpot", bytes: built.bytes, accounts: built.accounts, blockhashValid: false });
     expect(logged.quoteAgeMs).toBeGreaterThanOrEqual(45_000);
   });
 
@@ -93,7 +93,7 @@ describe("POST /api/hedge/simulate", () => {
       ],
       unitsConsumed: 60_291,
     });
-    const res = await check({ flow: "standard-open" });
+    const res = await check({ flow: "open", step: "openSpot" });
     expect(await res.json()).toEqual({
       ok: false,
       expired: false,
@@ -106,7 +106,7 @@ describe("POST /api/hedge/simulate", () => {
   it("reads Phoenix errors on a close as the position having changed", async () => {
     vi.spyOn(console, "info").mockImplementation(() => {});
     rpc.simulateTransaction.mockResolvedValue({ err: { InstructionError: [8, { Custom: 0x6004 }] }, logs: [], unitsConsumed: 0 });
-    const res = await check({ flow: "standard-close" });
+    const res = await check({ flow: "close", step: "closeShort" });
     expect(await res.json()).toMatchObject({ ok: false, reason: "positionChanged", message: expect.stringMatching(/^Position changed on Phoenix\./) });
   });
 });

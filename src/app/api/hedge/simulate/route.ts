@@ -1,7 +1,7 @@
 import { z } from "zod";
 
 import { fundingRecheck, leverageRecheck, type FundingChanged, type LeverageChanged } from "@/lib/hedge";
-import { isBlockhashValid, jupiterDexLabel, simulateTransaction, simulationCode } from "@/lib/hedge-deps";
+import { isBlockhashValid, jupiterDexLabel, leverageSchema, simulateTransaction, simulationCode, stepSchema } from "@/lib/hedge-deps";
 import {
   explainSimulation,
   inspectTransaction,
@@ -11,28 +11,28 @@ import {
   type SimulationResult,
   type SimulationVerdict,
 } from "@/lib/hedge-tx";
-import { MAX_HEDGE_LEVERAGE } from "@/lib/math";
-import { fetchCollateralAssets } from "@/lib/phoenix-collateral";
 import { phoenixMarket } from "@/lib/phoenix-sdk";
 import { HEDGE_RATE_LIMIT } from "@/lib/rate-limit";
 import { routeRateLimiter } from "@/lib/route-rate-limit";
 import { fetchPhoenixFunding, liveRateKey } from "@/lib/solana-funding";
 import { DEFAULT_LEVERAGE } from "@/lib/venues";
 
-// POST /api/hedge/simulate { transaction, legs, hedge?, flow?, quotedAt? } →
-// the last check before the wallet opens. The transaction must need only the
-// wallet's signature and fit Solana's size limits. `hedge` (the quote's symbol,
-// size, margin and leverage) re-reads Phoenix's leverage limit first and
-// refuses with kind "leverageChanged" when it dropped below the quote's
-// leverage, and re-reads Phoenix's funding and refuses with kind
-// "fundingChanged" when it no longer pays shorts. Then the transaction's own
-// blockhash must still be valid (reason "expired" otherwise), and the exact
-// transaction is simulated (sigVerify off, the latest blockhash in place of
-// its own) and explained in plain words with a `reason`, and `excludeDex`
-// when a pool inside the swap failed. `legs` (from the build) only names the
-// failing leg; `flow` marks a close (and is logged) and `quotedAt` (the
-// build's) gives the quote's age in the `hedge.check` log line.
-// Simulation failures are also logged by simulateTransaction.
+// POST /api/hedge/simulate { transaction, legs, hedge?, flow?, step?, quotedAt? }
+// → the last check before the wallet opens, for each step's transaction. The
+// transaction must need only the wallet's signature and fit Solana's size
+// limits. `hedge` (sent for the opening steps: the quote's symbol, size and
+// leverage) re-reads Phoenix's leverage limit first and refuses with kind
+// "leverageChanged" when it dropped below the quote's leverage, and re-reads
+// Phoenix's funding and refuses with kind "fundingChanged" when it no longer
+// pays shorts. Then the transaction's own blockhash must still be valid
+// (reason "expired" otherwise), and the exact transaction is simulated
+// (sigVerify off, the latest blockhash in place of its own) and explained in
+// plain words with a `reason`, and `excludeDex` when a pool inside the swap
+// failed. `legs` (from the build) only names the failing leg; `flow` and
+// `step` are logged and mark a close or withdrawal (Phoenix errors then mean
+// the position changed), and `quotedAt` (the build's) gives the quote's age
+// in the `hedge.check` log line. Simulation failures are also logged by
+// simulateTransaction.
 
 const rateLimit = routeRateLimiter(HEDGE_RATE_LIMIT, "hedge-simulate");
 const bodySchema = z.object({
@@ -42,11 +42,11 @@ const bodySchema = z.object({
     .object({
       symbol: z.string().min(1).max(32),
       amountUsd: z.number().positive(),
-      margin: z.string().min(1).max(16).default("usdc"),
-      leverage: z.number().min(1).max(MAX_HEDGE_LEVERAGE).default(DEFAULT_LEVERAGE),
+      leverage: leverageSchema.default(DEFAULT_LEVERAGE),
     })
     .optional(),
-  flow: z.enum(["standard-open", "efficient-open", "standard-close", "efficient-close"]).optional(),
+  flow: z.enum(["open", "close", "withdraw"]).optional(),
+  step: stepSchema.optional(),
   quotedAt: z.number().int().positive().optional(),
 });
 
@@ -60,18 +60,8 @@ type Hedge = NonNullable<z.infer<typeof bodySchema>["hedge"]>;
 
 /** Phoenix's live limit for the quoted hedge, read again; null while the quote's leverage still holds. */
 async function leverageChanged(hedge: Hedge): Promise<LeverageChanged | null> {
-  const standard = hedge.margin.toLowerCase() === "usdc";
-  const [market, assets] = await Promise.all([phoenixMarket(hedge.symbol, { fresh: true }), standard ? null : fetchCollateralAssets()]);
-  const asset = assets?.find((a) => a.symbol === hedge.margin);
-  // A token Phoenix no longer lists fails the simulation itself.
-  if (!standard && !asset) return null;
-  return leverageRecheck({
-    symbol: hedge.symbol,
-    amountUsd: hedge.amountUsd,
-    leverage: hedge.leverage,
-    market,
-    margin: asset ? { discountBps: asset.discountBps, exchangeRate: 1 } : "usdc",
-  });
+  const market = await phoenixMarket(hedge.symbol, { fresh: true });
+  return leverageRecheck({ symbol: hedge.symbol, amountUsd: hedge.amountUsd, leverage: hedge.leverage, market });
 }
 
 /** Phoenix's funding for the quoted hedge, read again; null while it still pays shorts. */
@@ -90,8 +80,8 @@ export async function POST(request: Request) {
     );
   }
   const parsed = bodySchema.safeParse(await request.json().catch(() => null));
-  if (!parsed.success) return json({ error: "Expected { transaction, legs, hedge?, flow?, quotedAt? }" }, 400);
-  const { transaction, legs, hedge, flow, quotedAt } = parsed.data;
+  if (!parsed.success) return json({ error: "Expected { transaction, legs, hedge?, flow?, step?, quotedAt? }" }, 400);
+  const { transaction, legs, hedge, flow, step, quotedAt } = parsed.data;
   let inspected: InspectedTransaction;
   try {
     inspected = inspectTransaction(transaction);
@@ -105,6 +95,7 @@ export async function POST(request: Request) {
       JSON.stringify({
         event: "hedge.check",
         flow: flow ?? null,
+        step: step ?? null,
         bytes: inspected.bytes,
         accounts: inspected.accounts,
         quoteAgeMs: quotedAt === undefined ? null : Date.now() - quotedAt,
@@ -145,7 +136,8 @@ export async function POST(request: Request) {
     log({ blockhashValid, simulation: simulationCode(simulation.err), reason: "expired" });
     return json({ ok: false, expired: true, reason: "expired", message: "The quote expired." });
   }
-  const verdict = explainSimulation(simulation, legs, { closing: flow?.endsWith("-close") });
+  const closing = flow === "close" || flow === "withdraw" || step === "closeShort" || step === "closeSpot" || step === "withdraw";
+  const verdict = explainSimulation(simulation, legs, { closing });
   if (verdict.ok) {
     log({ blockhashValid, simulation: "ok" });
     return json(verdict);

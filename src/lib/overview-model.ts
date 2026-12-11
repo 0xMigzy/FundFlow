@@ -1,10 +1,10 @@
 // Pure functions that turn CoinGecko tickers into what Home and Scan show, and
-// pick Home's hedges from Earn's rows. No network access here; src/lib/overview.ts
+// order Home's hedges from Earn's rows. No network access here; src/lib/overview.ts
 // loads the inputs.
 import type { AssetInfo, RwaInfo } from "@/lib/coingecko";
 import type { IntervalTicker } from "@/lib/funding-intervals";
 import {
-  dailyEarnedUsd,
+  dailyFundingUsd,
   feesPerThousandDepositedUsd,
   fundingAprFromHourlyRate,
   hourlyRateFromPercent,
@@ -95,34 +95,31 @@ export function toMarkets(
 }
 
 // ---------------------------------------------------------------------------
-// Home: Earn's hedges that pay, the one to lead with, and the table
+// Home: Earn's rows with their return, the one to lead with, and the table
 
 /** Every return Home shows: rowReturn over EXAMPLE_HOLD_DAYS at DEFAULT_LEVERAGE (1×), as Earn ranks. */
 export function overviewReturn(row: RowReturnInputs) {
   return rowReturn(row, EXAMPLE_HOLD_DAYS, DEFAULT_LEVERAGE);
 }
 
-/** A hedge with its Net ROC (overviewReturn), positive. */
-export type Paying<T> = { row: T; returnOnCapital: number };
+/** A hedge with its Net ROC (overviewReturn), which may be negative: the 7-day hold is an example, never a filter. */
+export type WithReturn<T> = { row: T; returnOnCapital: number };
 
-/** The rows whose Net ROC is positive, best return first. */
-export function payingHedges<T extends RowReturnInputs>(rows: readonly T[]): Paying<T>[] {
-  const paying: Paying<T>[] = [];
-  for (const row of rows) {
-    const { returnOnCapital } = overviewReturn(row);
-    if (returnOnCapital !== null && returnOnCapital > 0) paying.push({ row, returnOnCapital });
-  }
-  return paying.sort((a, b) => b.returnOnCapital - a.returnOnCapital);
+/** Every row with its Net ROC, best return first. */
+export function withReturns<T extends RowReturnInputs>(rows: readonly T[]): WithReturn<T>[] {
+  // Every row has capital and the hold is fixed, so there is always a figure.
+  return rows.map((row) => ({ row, returnOnCapital: overviewReturn(row).returnOnCapital ?? 0 })).sort((a, b) => b.returnOnCapital - a.returnOnCapital);
 }
 
 type Graded = Pick<SpotRow, "grade">;
 
 /**
- * The hedge Home leads with, from paying hedges best first: the best graded A
- * or B; else the best ungraded one, flagged unproven; null when neither pays
- * (nothing at all, or only grade C).
+ * The hedge Home leads with, from the rows whose Net ROC is positive, best
+ * first: the best graded A or B; else the best ungraded one, flagged
+ * unproven; null when neither pays (nothing at all, or only grade C).
  */
-export function bestHedge<T extends Graded>(paying: readonly Paying<T>[]): (Paying<T> & { unproven: boolean }) | null {
+export function bestHedge<T extends Graded>(rows: readonly WithReturn<T>[]): (WithReturn<T> & { unproven: boolean }) | null {
+  const paying = rows.filter((r) => r.returnOnCapital > 0).sort((a, b) => b.returnOnCapital - a.returnOnCapital);
   const graded = paying.find((p) => p.row.grade === "A" || p.row.grade === "B");
   if (graded) return { ...graded, unproven: false };
   const ungraded = paying.find((p) => p.row.grade === null);
@@ -132,11 +129,9 @@ export function bestHedge<T extends Graded>(paying: readonly Paying<T>[]): (Payi
 /** Rows in Home's table. */
 export const HOME_TABLE_ROWS = 5;
 
-/** Home's table: up to HOME_TABLE_ROWS paying hedges by risk grade (A, B, C, then ungraded), then return. */
-export function homeTable<T extends Graded>(paying: readonly Paying<T>[]): Paying<T>[] {
-  return [...paying]
-    .sort((a, b) => riskRank(a.row) - riskRank(b.row) || b.returnOnCapital - a.returnOnCapital)
-    .slice(0, HOME_TABLE_ROWS);
+/** Home's table: up to HOME_TABLE_ROWS rows by risk grade (A, B, C, then ungraded), then return, whatever their 7-day example nets. */
+export function homeTable<T extends Graded>(rows: readonly WithReturn<T>[]): WithReturn<T>[] {
+  return [...rows].sort((a, b) => riskRank(a.row) - riskRank(b.row) || b.returnOnCapital - a.returnOnCapital).slice(0, HOME_TABLE_ROWS);
 }
 
 /** Home's example deposit: every "per $1,000" figure. */
@@ -147,7 +142,7 @@ export type ThousandFigures = {
   legUsd: number;
   /** The rest of the deposit: margin backing the short. */
   marginUsd: number;
-  /** What one day of today's funding (and staking) pays on the leg, before fees. */
+  /** What one day of today's funding pays on the leg, before fees. */
   dayEarnedUsd: number;
   /** Every fee to open and close. */
   feesUsd: number;
@@ -158,15 +153,12 @@ export type ThousandFigures = {
 };
 
 /** A hedge on DEPOSIT_USD of total capital (both legs plus margin) at its Net ROC. */
-export function perThousandFigures(
-  row: Pick<SpotRow, "hourlyRate" | "stakingYield" | "feesBps" | "capitalPerDollar" | "breakEvenDays">,
-  returnOnCapital: number
-): ThousandFigures {
+export function perThousandFigures(row: Pick<SpotRow, "hourlyRate" | "feesBps" | "capitalPerDollar" | "breakEvenDays">, returnOnCapital: number): ThousandFigures {
   const legUsd = DEPOSIT_USD / row.capitalPerDollar;
   return {
     legUsd,
     marginUsd: DEPOSIT_USD - legUsd,
-    dayEarnedUsd: dailyEarnedUsd(legUsd, row.hourlyRate, row.stakingYield),
+    dayEarnedUsd: dailyFundingUsd(legUsd, row.hourlyRate),
     feesUsd: feesPerThousandDepositedUsd(row.feesBps, row.capitalPerDollar),
     perDayUsd: perThousandPerDayUsd(returnOnCapital),
     breakEvenDays: row.breakEvenDays,

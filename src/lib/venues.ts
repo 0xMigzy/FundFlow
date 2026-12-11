@@ -536,6 +536,6 @@ export function marketUrl(venueId: VenueId, coingeckoSymbol: string): string {
 
 // Hedge size used for the estimates (design methodology); holds per hedge type live in src/lib/earn-view.ts.
 export const SPOT_PERP_SIZE_USD = 1_000;
-/** Leverage a hedge's short can use; Earn ranks at DEFAULT_LEVERAGE. */
-export const LEVERAGE_OPTIONS = [1, 2, 3, 4, 5] as const;
+/** Leverage a hedge's short can use (1×–3×, MAX_HEDGE_LEVERAGE); Earn ranks at DEFAULT_LEVERAGE. */
+export const LEVERAGE_OPTIONS = [1, 2, 3] as const;
 export const DEFAULT_LEVERAGE = 1;

@@ -1,33 +1,33 @@
-// Portfolio: each market's one-click hedges paired with the wallet's Phoenix
-// short, plus totals, history and the equity series. Pure: the inputs are
-// Turso's hedge records and live Phoenix, Jupiter and CoinGecko data.
+// Portfolio: each market's hedges paired with the wallet's Phoenix short,
+// spot held without a short, idle Phoenix margin, totals, history and the
+// equity series. Pure: the inputs are Turso's hedge records and live Phoenix,
+// Jupiter and CoinGecko data.
 import { z } from "zod";
 
-import { MAX_MARGIN_PEG_GAP, marginKind } from "@/lib/efficient-option";
-import type { HedgeMargin } from "@/lib/efficient-hedge-config";
 import type { ClosedHedge, HedgeClose, HedgeOpen } from "@/lib/hedge-records";
-import type { HedgeKind } from "@/lib/hedge-row";
 import {
   hedgedCapitalUsd,
   liquidationPriceUsd,
   liquidationRise,
-  pegGap,
   positionLeverage,
   remainingBreakEvenDays,
   returnOnCapitalSoFar,
   secondsToNextHour,
-  stakingEarnedUsd,
   sumTokenUnits,
   unhedgedUnits,
   valueUsd,
 } from "@/lib/math";
+import { USDC_DECIMALS } from "@/lib/wallet";
 
 const QUOTE_LOTS_PER_USDC = 1_000_000;
-const USDC_DECIMALS = 6;
 const DAY = 86_400;
 
 export type PortfolioInput = {
   open: HedgeOpen[];
+  /** Bought, no short yet. */
+  spotOnly: HedgeOpen[];
+  /** Short bought back, spot not sold. */
+  closing: HedgeOpen[];
   closed: ClosedHedge[];
   closes: HedgeClose[];
   /** Phoenix GET /v1/trader/state/{authority}; null when the wallet has no Phoenix account. */
@@ -37,12 +37,6 @@ export type PortfolioInput = {
   markPrices: Record<string, number>;
   /** Spot token prices in dollars, by mint. */
   spotPrices: Record<string, number>;
-  /** Underlying per margin token now, from its stake pool, by token symbol (staked hedges). */
-  stakeRates: Record<string, number>;
-  /** CoinGecko prices of each margin token and its underlying, by token symbol (left out for SOL itself, or when CoinGecko has none). */
-  pegPrices: Record<string, { tokenUsd: number; underlyingUsd: number }>;
-  /** Phoenix's haircut on each margin token, bps, by token symbol (from its live collateral registry; left out when it didn't answer). */
-  marginDiscountsBps: Record<string, number>;
   /** Phoenix's maintenance margin as a share of the position, by upper-case symbol: works out a liquidation price when Phoenix reports none. */
   maintenanceFractions: Record<string, number>;
   /** Phoenix funding per hour (fraction; positive pays shorts), by upper-case symbol. */
@@ -56,20 +50,14 @@ export type PortfolioInput = {
 
 export type HedgeCard = {
   symbol: string;
-  /** "usdc" for a standard hedge; else the margin token, whose spot leg is that token held as Phoenix margin. */
-  margin: HedgeMargin;
-  kind: HedgeKind;
-  /** The opening transactions, oldest first. */
+  /** Each hedge's step 1 (the Jupiter buy), oldest first. */
   openSignatures: string[];
+  /** Each hedge's step 2 (the Phoenix short), in the same order. */
+  shortSignatures: string[];
   spotMint: string;
   hedges: number;
   openedAt: number;
-  /** A margin token hedge's `units` are the token still on Phoenix. */
   spot: { units: number; costUsd: number; priceUsd: number | null; valueUsd: number | null; pnlUsd: number | null };
-  /** Staked hedges: what the margin token earned in staking since it was bought, apart from funding; null otherwise or when unknown. */
-  stakingUsd: number | null;
-  /** Margin token vs its underlying (× stake-pool rate for staked tokens), via CoinGecko; null for USDC and SOL margin or without prices. */
-  peg: { tokenUsd: number; underlyingUsd: number; exchangeRate: number; gap: number; flagged: boolean } | null;
   short: {
     size: number;
     entryUsd: number;
@@ -80,14 +68,14 @@ export type HedgeCard = {
     liquidationUsd: number | null;
     riskState: string | null;
   } | null;
-  /** USDC put on Phoenix: the margin of a standard hedge, the top-up of an efficient one. */
+  /** USDC the shorts tie up on Phoenix: their notional at entry ÷ their leverage. */
   marginUsd: number;
-  /** Spot cost plus USDC margin. */
+  /** Spot cost plus margin. */
   capitalUsd: number;
-  /** The short's notional at entry ÷ the margin the hedge put up (math.ts positionLeverage); null without Phoenix's haircut for the margin token. */
+  /** The shorts' notional at entry ÷ their margin (math.ts positionLeverage); null without margin. */
   leverage: number | null;
   feesUsd: number;
-  /** Funding + staking − fees over capital, yearly; null before a full day. */
+  /** Funding − fees over capital, yearly; null before a full day. */
   returnOnCapital: number | null;
   netPnlUsd: number | null;
   netDeltaUnits: number;
@@ -99,14 +87,29 @@ export type HedgeCard = {
   nextPaymentInSeconds: number;
 };
 
-/** `spotToken`: what the hedge bought or sold on Jupiter (the market's token, or an efficient hedge's margin token). */
+/** Spot FundFlow bought that no short hedges: bought without its short yet (spotOnly), or kept after the short closed (closing). */
+export type UnhedgedSpot = {
+  symbol: string;
+  state: "spotOnly" | "closing";
+  /** Raw units. */
+  spotUnits: string;
+  spotDecimals: number;
+  spotMint: string;
+  /** At the live spot price; null without one. */
+  valueUsd: number | null;
+};
+
+/** `spotToken`: what the hedge bought or sold on Jupiter (the market's token). */
 export type HistoryRow =
   | {
       kind: "opened";
       time: number;
       symbol: string;
       amountUsd: number;
+      /** Step 1: the Jupiter buy. */
       signature: string;
+      /** Step 2: the Phoenix short; null while there is none. */
+      shortSignature: string | null;
       source: "FundFlow";
       spotToken: string;
       spotUnits: number;
@@ -119,7 +122,10 @@ export type HistoryRow =
       time: number;
       symbol: string;
       amountUsd: number;
+      /** Step 1: the short buy-back. */
       signature: string;
+      /** Step 2: the spot sale; null until sold, or when kept. */
+      spotSignature: string | null;
       source: "FundFlow";
       spotToken: string;
       spotUnits: number;
@@ -128,19 +134,34 @@ export type HistoryRow =
       feesUsd: number;
       fundingUsd: number | null;
     }
+  | {
+      /** Spot sold back to USDC before any short opened. */
+      kind: "soldBack";
+      time: number;
+      symbol: string;
+      /** USDC received. */
+      amountUsd: number;
+      signature: string;
+      source: "FundFlow";
+      spotToken: string;
+      spotUnits: number;
+      feesUsd: number;
+    }
   | { kind: "funding"; time: number; symbol: string; amountUsd: number; signature: null; source: "Phoenix"; side: string };
 
 export type PortfolioView = {
   equityUsd: number | null;
-  /** Capital in open hedges: spot cost plus USDC margin. */
+  /** Capital in open hedges: spot cost plus margin. */
   inHedgesUsd: number;
   /** Funding received by open hedges: the same basis as `returnOnCapital`. Closed hedges' realised funding stays in `history`. */
   fundingEarnedUsd: number;
-  /** Open staked hedges' staking; null when one of them can't be valued. */
-  stakingEarnedUsd: number | null;
-  /** Open hedges' funding + staking − fees over their capital, yearly; null before a full day. */
+  /** Open hedges' funding − fees over their capital, yearly; null before a full day. */
   returnOnCapital: number | null;
   cards: HedgeCard[];
+  /** Spot held without a short, by market and state. */
+  unhedged: UnhedgedSpot[];
+  /** Phoenix USDC the open hedges don't need (idleMarginUnits) in dollars; null when Phoenix doesn't report it. */
+  idleMarginUsd: number | null;
   history: HistoryRow[];
   series: { takenAt: number; equityUsd: number }[];
   asOf: number;
@@ -169,8 +190,6 @@ const traderStateSchema = z.object({
           portfolioValue: ui,
           positions: z.record(z.string(), z.object({ liquidationPrice: ui.nullable().optional() })),
         }),
-        // Spot margin tokens (efficient hedges), raw units.
-        spotCollaterals: z.array(z.object({ symbol: z.string(), balance: z.string() })).default([]),
       })
     ).default([]),
   }),
@@ -207,8 +226,50 @@ function shortOf(account: Account | undefined, symbol: string, lotDecimals: numb
   };
 }
 
+const collateralSchema = z.object({
+  snapshot: z.object({
+    subaccounts: z
+      .array(
+        z.object({
+          subaccountIndex: z.number(),
+          /** USDC deposited (plus realised results), raw units. */
+          collateral: z.string().optional(),
+          margin: z.object({ withdrawableQuoteCollateral: z.object({ value: z.number() }).optional() }).optional(),
+        })
+      )
+      .default([]),
+  }),
+});
+
+/**
+ * Phoenix USDC the wallet's open hedges don't need, raw units:
+ * max(0, min(Phoenix's withdrawable USDC, USDC collateral − the margin the
+ * open hedges reserve)). Phoenix lets you withdraw down to its own initial
+ * margin (1 ÷ 25 on SOL), far past the leverage a hedge was opened at, so its
+ * withdrawable figure alone would strip the hedges' margin. 0 when the wallet
+ * has no Phoenix account; null when Phoenix doesn't report the figures.
+ * `open`: the wallet's open hedges on every market.
+ */
+export function idleMarginUnits(traderState: unknown, open: readonly Pick<HedgeOpen, "marginUnits">[]): bigint | null {
+  if (!traderState) return BigInt(0);
+  const cross = collateralSchema.parse(traderState).snapshot.subaccounts.find((s) => s.subaccountIndex === 0);
+  if (!cross) return BigInt(0);
+  const withdrawable = cross.margin?.withdrawableQuoteCollateral?.value;
+  if (cross.collateral === undefined || withdrawable === undefined) return null;
+  const reserved = open.reduce((s, h) => s + BigInt(h.marginUnits), BigInt(0));
+  const free = BigInt(cross.collateral) - reserved;
+  const idle = free < BigInt(withdrawable) ? free : BigInt(withdrawable);
+  return idle > BigInt(0) ? idle : BigInt(0);
+}
+
 const usdc = (raw: string) => sumTokenUnits([raw], USDC_DECIMALS);
 const sum = (values: number[]) => values.reduce((s, v) => s + v, 0);
+
+function groupBy<T>(items: readonly T[], key: (item: T) => string): Map<string, T[]> {
+  const groups = new Map<string, T[]>();
+  for (const item of items) groups.set(key(item), [...(groups.get(key(item)) ?? []), item]);
+  return groups;
+}
 
 export function buildPortfolio(input: PortfolioInput): PortfolioView {
   const account = crossAccount(input.traderState);
@@ -218,18 +279,9 @@ export function buildPortfolio(input: PortfolioInput): PortfolioView {
     return price === undefined ? null : Number(price);
   };
 
-  const bySymbol = new Map<string, HedgeOpen[]>();
-  for (const h of input.open) bySymbol.set(h.symbol, [...(bySymbol.get(h.symbol) ?? []), h]);
-
-  const cards: HedgeCard[] = [...bySymbol].map(([symbol, hedges]) => {
-    // A market holds one kind of hedge at a time (POST /api/hedge refuses to mix them).
-    const margin = hedges[0].margin;
-    const efficient = margin !== "usdc";
-    const kind = marginKind(margin);
-    const recordedUnits = sum(hedges.map((h) => sumTokenUnits([h.spotUnits], h.spotDecimals)));
-    // An efficient hedge's spot is what's still on Phoenix (less if Phoenix sold some in a liquidation).
-    const onPhoenix = account?.spotCollaterals.find((c) => c.symbol === margin);
-    const spotUnits = efficient && account ? Math.min(recordedUnits, onPhoenix ? sumTokenUnits([onPhoenix.balance], hedges[0].spotDecimals) : 0) : recordedUnits;
+  const oldestFirst = [...input.open].sort((a, b) => a.openedAt - b.openedAt);
+  const cards: HedgeCard[] = [...groupBy(oldestFirst, (h) => h.symbol)].map(([symbol, hedges]) => {
+    const spotUnits = sum(hedges.map((h) => sumTokenUnits([h.spotUnits], h.spotDecimals)));
     const spotCostUsd = sum(hedges.map((h) => usdc(h.spotCostUnits)));
     const spotPrice = input.spotPrices[hedges[0].spotMint] ?? null;
     const spotValue = spotPrice === null ? null : valueUsd(spotUnits, spotPrice);
@@ -238,21 +290,8 @@ export function buildPortfolio(input: PortfolioInput): PortfolioView {
     const hedgedShort = sum(hedges.map((h) => Number(h.shortSize)));
     const mark = input.markPrices[symbol] ?? null;
     const rate = input.hourlyRates[symbol];
-    const stakeRate = kind === "staked" ? input.stakeRates[margin] : undefined;
-    const pegPrices = efficient ? input.pegPrices[margin] : undefined;
-    const pegRate = kind === "staked" ? stakeRate : 1;
-    const waitSeconds = secondsToNextHour(input.now);
     const marginUsd = sum(hedges.map((h) => usdc(h.marginUnits)));
-    const discountBps = efficient ? input.marginDiscountsBps[margin] : undefined;
-    // The margin the hedge put up, as opened: an efficient hedge's token counts at what it cost.
-    const leverage =
-      efficient && discountBps === undefined
-        ? null
-        : positionLeverage({
-            notionalUsd: sum(hedges.map((h) => Number(h.shortSize) * h.shortEntryUsd)),
-            usdcMarginUsd: marginUsd,
-            token: discountBps === undefined ? null : { valueUsd: spotCostUsd, discountBps },
-          });
+    const leverage = positionLeverage({ notionalUsd: sum(hedges.map((h) => Number(h.shortSize) * h.shortEntryUsd)), usdcMarginUsd: marginUsd });
     const maintenance = input.maintenanceFractions[symbol];
 
     const position = shortOf(account, symbol, input.lotDecimals[symbol] ?? 0);
@@ -269,76 +308,66 @@ export function buildPortfolio(input: PortfolioInput): PortfolioView {
         liquidationOf(symbol) ??
         (leverage === null || maintenance === undefined
           ? null
-          : liquidationPriceUsd({
-              margin: discountBps === undefined ? "usdc" : { discountBps, exchangeRate: stakeRate ?? 1 },
-              entryPriceUsd: position.entryUsd,
-              leverage,
-              maintenanceFraction: maintenance,
-            })),
+          : liquidationPriceUsd({ margin: "usdc", entryPriceUsd: position.entryUsd, leverage, maintenanceFraction: maintenance })),
       riskState: account?.margin.riskState ?? null,
     };
 
     const shortSize = short?.size ?? 0;
     const nextPayment = rate === undefined || mark === null || !short ? null : rate * valueUsd(shortSize, mark);
     const daily = nextPayment === null ? null : nextPayment * 24;
-    // An efficient hedge's exposure is the margin token in the underlying it stakes: units × stake-pool rate.
-    const netDeltaUnits = unhedgedUnits(stakeRate === undefined ? spotUnits : spotUnits * stakeRate, shortSize);
-    const deltaPrice = efficient ? mark : spotPrice;
+    const netDeltaUnits = unhedgedUnits(spotUnits, shortSize);
     const capitalUsd = hedgedCapitalUsd([{ spotCostUsd, marginUsd }]);
     const openedAt = Math.min(...hedges.map((h) => h.openedAt));
-    const stakingUsd =
-      stakeRate === undefined || mark === null
-        ? null
-        : sum(hedges.map((h) => (h.stakeRate === null ? 0 : stakingEarnedUsd(sumTokenUnits([h.spotUnits], h.spotDecimals), stakeRate, h.stakeRate, mark))));
-    const gap = pegPrices && pegRate !== undefined ? pegGap(pegPrices.tokenUsd, pegPrices.underlyingUsd, pegRate) : null;
     return {
       symbol,
-      margin,
-      kind,
-      openSignatures: [...hedges].sort((a, b) => a.openedAt - b.openedAt).map((h) => h.signature),
+      openSignatures: hedges.map((h) => h.signature),
+      shortSignatures: hedges.flatMap((h) => (h.shortSignature ? [h.shortSignature] : [])),
       spotMint: hedges[0].spotMint,
       hedges: hedges.length,
       openedAt,
       spot: { units: spotUnits, costUsd: spotCostUsd, priceUsd: spotPrice, valueUsd: spotValue, pnlUsd: spotPnl },
-      stakingUsd,
-      peg:
-        pegPrices && pegRate !== undefined && gap !== null
-          ? { ...pegPrices, exchangeRate: pegRate, gap, flagged: Math.abs(gap) > MAX_MARGIN_PEG_GAP }
-          : null,
       short,
       marginUsd,
       capitalUsd,
       leverage,
       feesUsd,
-      returnOnCapital: returnOnCapitalSoFar({
-        fundingUsd: short?.fundingUsd ?? 0,
-        stakingUsd: stakingUsd ?? 0,
-        feesUsd,
-        capitalUsd,
-        holdDays: (input.now - openedAt) / DAY,
-      }),
+      returnOnCapital: returnOnCapitalSoFar({ fundingUsd: short?.fundingUsd ?? 0, stakingUsd: 0, feesUsd, capitalUsd, holdDays: (input.now - openedAt) / DAY }),
       netPnlUsd: spotPnl === null || !short || short.pnlUsd === null ? null : spotPnl + short.pnlUsd + short.fundingUsd - feesUsd,
       netDeltaUnits,
-      netDeltaUsd: deltaPrice === null ? null : valueUsd(netDeltaUnits, deltaPrice),
+      netDeltaUsd: spotPrice === null ? null : valueUsd(netDeltaUnits, spotPrice),
       liquidationRise: short?.liquidationUsd != null && mark !== null ? liquidationRise(short.liquidationUsd, mark) : null,
       breakEvenDays: daily === null ? null : remainingBreakEvenDays({ feesUsd, earnedUsd: short?.fundingUsd ?? 0, dailyUsd: daily }),
       nextPaymentUsd: nextPayment,
-      nextPaymentInSeconds: waitSeconds,
+      nextPaymentInSeconds: secondsToNextHour(input.now),
     };
   });
 
-  // Phoenix's portfolio value already counts spot margin tokens at full value: only wallet-held spot adds to it.
-  const spotValues = cards.filter((c) => c.margin === "usdc").map((c) => c.spot.valueUsd);
+  const unhedged: UnhedgedSpot[] = [...groupBy([...input.spotOnly, ...input.closing], (h) => `${h.symbol}:${h.state}`).values()].map((hedges) => {
+    const [first] = hedges;
+    const units = hedges.reduce((s, h) => s + BigInt(h.spotUnits), BigInt(0)).toString();
+    const price = input.spotPrices[first.spotMint];
+    return {
+      symbol: first.symbol,
+      state: first.state === "closing" ? "closing" : "spotOnly",
+      spotUnits: units,
+      spotDecimals: first.spotDecimals,
+      spotMint: first.spotMint,
+      valueUsd: price === undefined ? null : valueUsd(sumTokenUnits([units], first.spotDecimals), price),
+    };
+  });
+
+  // Phoenix's portfolio value holds the USDC margin and the shorts' results; the spot is in the wallet.
+  const spotValues = [...cards.map((c) => c.spot.valueUsd), ...unhedged.map((u) => u.valueUsd)];
   const phoenixValue = account ? Number(account.margin.portfolioValue.ui) : 0;
   const equityUsd = spotValues.some((v) => v === null) ? null : sum(spotValues.map(Number)) + phoenixValue;
+  const idle = idleMarginUnits(input.traderState, input.open);
 
   const firstOpen = cards.length ? Math.min(...cards.map((c) => c.openedAt)) : input.now;
   const openFunding = sum(cards.map((c) => c.short?.fundingUsd ?? 0));
-  const stakingValues = cards.filter((c) => c.kind === "staked").map((c) => c.stakingUsd);
-  const stakingTotal = stakingValues.some((v) => v === null) ? null : sum(stakingValues.map(Number));
   const inHedgesUsd = hedgedCapitalUsd(cards.map((c) => ({ spotCostUsd: c.spot.costUsd, marginUsd: c.marginUsd })));
 
-  const opens = [...input.open, ...input.closed];
+  const opens = [...input.open, ...input.spotOnly, ...input.closing, ...input.closed];
+  const soldBack = new Set(input.closed.flatMap((h) => (h.state === "soldBack" ? [h.closeSignature] : [])));
   const history: HistoryRow[] = [
     ...opens.map((h): HistoryRow => ({
       kind: "opened",
@@ -346,27 +375,26 @@ export function buildPortfolio(input: PortfolioInput): PortfolioView {
       symbol: h.symbol,
       amountUsd: usdc(h.spotCostUnits),
       signature: h.signature,
+      shortSignature: h.shortSignature,
       source: "FundFlow",
-      spotToken: h.margin === "usdc" ? h.symbol : h.margin,
+      spotToken: h.symbol,
       spotUnits: sumTokenUnits([h.spotUnits], h.spotDecimals),
       shortSize: Number(h.shortSize),
       priceUsd: h.shortEntryUsd,
       feesUsd: h.feesUsd,
     })),
     ...input.closes.map((c): HistoryRow => {
-      const opened = input.closed.find((h) => h.closeSignature === c.signature) ?? opens.find((h) => h.symbol === c.symbol);
+      const decimals = opens.find((h) => h.symbol === c.symbol)?.spotDecimals ?? 0;
+      const spotUnits = sumTokenUnits([c.spotUnits], decimals);
+      const base = { time: c.closedAt, symbol: c.symbol, signature: c.signature, source: "FundFlow" as const, spotToken: c.symbol, spotUnits, feesUsd: c.feesUsd };
+      if (soldBack.has(c.signature)) return { kind: "soldBack", ...base, amountUsd: usdc(c.spotProceedsUnits) };
       return {
         kind: "closed",
-        time: c.closedAt,
-        symbol: c.symbol,
+        ...base,
         amountUsd: usdc(c.spotProceedsUnits) + usdc(c.withdrawnUnits),
-        signature: c.signature,
-        source: "FundFlow",
-        spotToken: opened && opened.margin !== "usdc" ? opened.margin : c.symbol,
-        spotUnits: sumTokenUnits([c.spotUnits], opened?.spotDecimals ?? 0),
+        spotSignature: c.spotSignature,
         shortSize: Number(c.shortSize),
         priceUsd: c.shortExitUsd,
-        feesUsd: c.feesUsd,
         fundingUsd: c.realisedFundingUsd,
       };
     }),
@@ -385,15 +413,16 @@ export function buildPortfolio(input: PortfolioInput): PortfolioView {
     equityUsd,
     inHedgesUsd,
     fundingEarnedUsd: openFunding,
-    stakingEarnedUsd: stakingTotal,
     returnOnCapital: returnOnCapitalSoFar({
       fundingUsd: openFunding,
-      stakingUsd: stakingTotal ?? 0,
+      stakingUsd: 0,
       feesUsd: sum(cards.map((c) => c.feesUsd)),
       capitalUsd: inHedgesUsd,
       holdDays: (input.now - firstOpen) / DAY,
     }),
     cards,
+    unhedged,
+    idleMarginUsd: idle === null ? null : usdc(idle.toString()),
     history,
     series: equityUsd === null ? input.snapshots : [...input.snapshots, { takenAt: input.now, equityUsd }],
     asOf: input.now,

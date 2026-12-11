@@ -1,7 +1,7 @@
 import "server-only";
 
 import { getSpotRows } from "@/lib/market-data";
-import { bestHedge, homeTable, marketsTracked, payingHedges, type Paying } from "@/lib/overview-model";
+import { bestHedge, homeTable, marketsTracked, withReturns, type WithReturn } from "@/lib/overview-model";
 import { getScanWire } from "@/lib/scan-data";
 import type { ScanVenue } from "@/lib/scan-routes";
 import type { SpotRow } from "@/lib/scanner-model";
@@ -9,12 +9,10 @@ import type { SpotRow } from "@/lib/scanner-model";
 export type OverviewData = {
   /** When Earn's market data was read (ms). */
   fetchedAt: number;
-  /** The standard hedge Home leads with (overview-model bestHedge); null when none qualifies. */
-  best: (Paying<SpotRow> & { unproven: boolean }) | null;
-  /** Home's table: paying standard hedges by risk grade, then return (overview-model homeTable). */
-  table: Paying<SpotRow>[];
-  /** Earn's standard hedges with a positive Net ROC: what the table lists (its top 5). */
-  passing: number;
+  /** The hedge Home leads with: a positive one (overview-model bestHedge); null when none qualifies. */
+  best: (WithReturn<SpotRow> & { unproven: boolean }) | null;
+  /** Home's table: the first Earn rows by risk grade, then return (overview-model homeTable). */
+  table: WithReturn<SpotRow>[];
   /** Markets read across Scan's venues; null when Scan's data fails. */
   marketsTracked: number | null;
   /** Scan's venues, for how many are live when the page renders; null when Scan's data fails. */
@@ -34,12 +32,11 @@ export async function getOverviewData(): Promise<OverviewData> {
       return null;
     }),
   ]);
-  const paying = payingHedges(spot.rows);
+  const rows = withReturns(spot.rows);
   return {
     fetchedAt: spot.fetchedAt,
-    best: bestHedge(paying),
-    table: homeTable(paying),
-    passing: paying.length,
+    best: bestHedge(rows),
+    table: homeTable(rows),
     marketsTracked: scan ? marketsTracked(scan.venues) : null,
     venues: scan?.venues ?? null,
   };

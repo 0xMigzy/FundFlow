@@ -354,7 +354,7 @@ function SelectedRoute({ market, route, venues, titleId }: { market: ScanMarket;
             href={earnHref(market.asset.symbol)}
             className="inline-flex min-h-11 items-center px-1 text-sm font-medium underline underline-offset-2 hover:text-muted-foreground focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none max-sm:basis-full"
           >
-            Spot hedge on Earn →
+            Earn →
           </Link>
         )}
       </div>
