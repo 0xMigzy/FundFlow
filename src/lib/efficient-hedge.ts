@@ -15,6 +15,7 @@ import { AccountRole, address, type Address, type Instruction } from "@solana/ki
 import { EFFICIENT_MARGIN_TOKENS } from "@/lib/efficient-hedge-config";
 import {
   buildAtomic,
+  executionRecheck,
   fail,
   leverageAllowed,
   leverageQuote,
@@ -24,6 +25,7 @@ import {
   type EfficientQuote,
   type HedgeBuild,
   type HedgeDeps,
+  type HedgeEconomics,
   type HedgeFailure,
 } from "@/lib/hedge";
 import { HEDGE_SLIPPAGE_BPS, parseJupiterBuild, type JupiterBuild } from "@/lib/hedge-tx";
@@ -69,7 +71,16 @@ export type MarginMarket = {
 
 export type EfficientHedgeDeps = Pick<
   HedgeDeps,
-  "lookupTable" | "traderActivated" | "balances" | "jupiterBuild" | "phoenixInstructions" | "missingAccounts" | "simulate" | "now"
+  | "lookupTable"
+  | "traderActivated"
+  | "balances"
+  | "jupiterBuild"
+  | "phoenixInstructions"
+  | "missingAccounts"
+  | "simulate"
+  | "fundingRate"
+  | "exitLiquidityUsd"
+  | "now"
 > & {
   /** NEXT_PUBLIC_EFFICIENT_HEDGE is on. */
   enabled: boolean;
@@ -85,7 +96,7 @@ export type EfficientHedgeDeps = Pick<
 };
 
 /** `leverage`: 1× (the full haircut topped up in USDC) up to the token's 1 ÷ (1 − discount) (no top-up). */
-export type EfficientHedgeRequest = { wallet: Address; symbol: string; amountUsd: number; margin: string; leverage: number };
+export type EfficientHedgeRequest = { wallet: Address; symbol: string; amountUsd: number; margin: string; leverage: number; economics: HedgeEconomics };
 
 /** The registry's entry for `margin` when it can back a `symbol` short right now, or why not. */
 function usableMargin(assets: readonly MarginAsset[], margin: string, symbol: string): { asset: MarginAsset } | HedgeFailure {
@@ -249,6 +260,9 @@ export async function buildEfficientHedge(req: EfficientHedgeRequest, deps: Effi
   const margin = { discountBps: asset.discountBps, exchangeRate: ctx.rate };
   const allowed = leverageAllowed({ symbol, leverage, notionalUsd: amountUsd, market, margin });
   if ("ok" in allowed) return allowed;
+  // Exit liquidity is the margin token's: it is what gets sold to close.
+  const refusal = await executionRecheck({ symbol, mint: ctx.mint, token: asset.symbol, amountUsd, economics: req.economics }, deps);
+  if (refusal) return refusal;
 
   const swapUnits = usdToUnits(amountUsd, USDC_DECIMALS);
   const topUpUsd = efficientTopUpUsd(amountUsd, asset.discountBps, leverage);

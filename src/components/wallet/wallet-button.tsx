@@ -120,7 +120,7 @@ function ConnectedWallet({ address, walletName, prices }: { address: string; wal
         <span className="font-mono text-[13px] font-medium">{short}</span>
         <span className="max-w-52 truncate text-[11px] font-normal text-muted-foreground max-sm:hidden">{line}</span>
       </PopoverTrigger>
-      <PopoverContent align="end" className="w-72 max-w-[calc(100vw-2rem)] gap-3 p-4">
+      <PopoverContent align="end" aria-label="Your wallet" className="w-72 max-w-[calc(100vw-2rem)] gap-3 p-4">
         <div>
           <p className="text-xs text-muted-foreground">Connected with {walletName}</p>
           <p className="font-mono text-[13px] break-all">{address}</p>

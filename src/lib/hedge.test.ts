@@ -7,7 +7,7 @@ import phoenixJson from "./__fixtures__/hedge/phoenix-hedge-ixs-sol.json";
 import blockhashSim from "./__fixtures__/hedge/simulation-blockhash-not-found.json";
 import okSim from "./__fixtures__/hedge/simulation-hedge-ok.json";
 import partialFillSim from "./__fixtures__/hedge/simulation-hedge-partial-fill.json";
-import { buildHedge, QUOTE_TTL_MS, type HedgeDeps } from "./hedge";
+import { buildHedge, exitLiquidityRefusal, fundingRecheck, fundingRefusal, QUOTE_TTL_MS, type HedgeDeps, type HedgeEconomics } from "./hedge";
 import { instructionFromJson } from "./hedge-tx";
 import { liquidationPriceUsd, liquidationRise, sellPriceLimitUsd } from "./math";
 import marketsJson from "./__fixtures__/phoenix-markets.json";
@@ -21,10 +21,10 @@ const NOW = 1_796_820_000_000;
 const tiersOf = (symbol: string) => marketsJson.find((m) => m.symbol === symbol)!.leverageTiers;
 const SOL_TIERS = tiersOf("SOL");
 
-type Calls = { jupiter: number[]; phoenix: unknown[]; simulated: number };
+type Calls = { jupiter: number[]; phoenix: unknown[]; simulated: number; funding: string[]; liquidity: string[] };
 
 function deps(overrides: Partial<HedgeDeps> = {}): { deps: HedgeDeps; calls: Calls } {
-  const calls: Calls = { jupiter: [], phoenix: [], simulated: 0 };
+  const calls: Calls = { jupiter: [], phoenix: [], simulated: 0, funding: [], liquidity: [] };
   return {
     calls,
     deps: {
@@ -46,13 +46,24 @@ function deps(overrides: Partial<HedgeDeps> = {}): { deps: HedgeDeps; calls: Cal
         calls.simulated++;
         return okSim;
       },
+      // 0.01%/h (87.6% a year) pays well past the fees; $5M of exit liquidity takes up to $50,000.
+      fundingRate: async (symbol) => {
+        calls.funding.push(symbol);
+        return 0.0001;
+      },
+      exitLiquidityUsd: async (mint) => {
+        calls.liquidity.push(mint);
+        return 5_000_000;
+      },
       now: () => NOW,
       ...overrides,
     },
   };
 }
 
-const request = { wallet: WALLET, symbol: "SOL", mint: SOL_MINT, amountUsd: 10, leverage: 1 };
+// A standard row's economics: 25 bps of fees, $2 of capital per $1, the 7-day Standard hold.
+const STANDARD: HedgeEconomics = { feesBps: 25, stakingYield: null, capitalPerDollar: 2, marginOption: null, holdDays: 7 };
+const request = { wallet: WALLET, symbol: "SOL", mint: SOL_MINT, amountUsd: 10, leverage: 1, economics: STANDARD };
 
 describe("buildHedge", () => {
   it("builds the hedge, simulates it and sets the compute limit 50% above the simulation", async () => {
@@ -237,5 +248,97 @@ describe("buildHedge", () => {
   it("marks a quote whose blockhash is gone as expired, for an automatic re-quote", async () => {
     const result = await buildHedge(request, deps({ simulate: async () => blockhashSim }).deps);
     expect(result).toEqual({ ok: false, kind: "expired", message: "The quote expired." });
+  });
+});
+
+describe("fundingRefusal", () => {
+  it("refuses funding that no longer pays shorts", () => {
+    expect(fundingRefusal({ symbol: "SOL", hourlyRate: -0.00002, economics: STANDARD })).toEqual({
+      ok: false,
+      kind: "fundingChanged",
+      message: "Funding on SOL no longer pays shorts (−17.5% a year now), so this hedge would lose money.",
+    });
+    expect(fundingRefusal({ symbol: "SOL", hourlyRate: 0, economics: null })?.kind).toBe("fundingChanged");
+  });
+
+  it("refuses funding that no longer earns back the fees over the hold, and judges it at the row's hold", () => {
+    // 0.001%/h over 7 days is 16.8 bps, under 25 bps of fees; over 30 days it is 72 bps.
+    expect(fundingRefusal({ symbol: "SOL", hourlyRate: 0.00001, economics: STANDARD })).toEqual({
+      ok: false,
+      kind: "fundingChanged",
+      message: "At SOL's funding now (+8.8% a year), this hedge no longer earns back its fees over the 7-day hold.",
+    });
+    expect(fundingRefusal({ symbol: "SOL", hourlyRate: 0.00001, economics: { ...STANDARD, holdDays: 30 } })).toBeNull();
+  });
+
+  it("counts staking towards the fees", () => {
+    // 0.0002%/h over 30 days is 14.4 bps, under 17 bps of fees; 6% staking adds 49 bps.
+    const efficient: HedgeEconomics = { feesBps: 17, stakingYield: null, capitalPerDollar: 1.2, marginOption: { discountBps: 2000 }, holdDays: 30 };
+    expect(fundingRefusal({ symbol: "SOL", hourlyRate: 0.000002, economics: efficient })?.kind).toBe("fundingChanged");
+    expect(fundingRefusal({ symbol: "SOL", hourlyRate: 0.000002, economics: { ...efficient, stakingYield: 0.06 } })).toBeNull();
+  });
+
+  it("lets a paying hedge through, and without the row checks only that funding pays", () => {
+    expect(fundingRefusal({ symbol: "SOL", hourlyRate: 0.0001, economics: STANDARD })).toBeNull();
+    expect(fundingRefusal({ symbol: "SOL", hourlyRate: 0.00001, economics: null })).toBeNull();
+  });
+
+  it("comes back from the simulate step in its verdict shape", () => {
+    expect(fundingRecheck({ symbol: "SOL", hourlyRate: -0.00002, economics: STANDARD })).toEqual({
+      ok: false,
+      expired: false,
+      kind: "fundingChanged",
+      message: "Funding on SOL no longer pays shorts (−17.5% a year now), so this hedge would lose money.",
+    });
+    expect(fundingRecheck({ symbol: "SOL", hourlyRate: 0.0001, economics: STANDARD })).toBeNull();
+  });
+});
+
+describe("exitLiquidityRefusal", () => {
+  it("refuses a size over 1% of exit liquidity and names the most that fits", () => {
+    expect(exitLiquidityRefusal({ token: "SOL", amountUsd: 10, liquidityUsd: 500 })).toEqual({
+      ok: false,
+      kind: "exitLiquidity",
+      message: "$10 is more than 1% of the $500 in SOL's top Solana pools, so selling it later could move the price. Enter $5 or less.",
+    });
+  });
+
+  it("lets a size at the limit through, and doesn't refuse when liquidity is unknown", () => {
+    expect(exitLiquidityRefusal({ token: "SOL", amountUsd: 5, liquidityUsd: 500 })).toBeNull();
+    expect(exitLiquidityRefusal({ token: "SOL", amountUsd: 10_000_000, liquidityUsd: null })).toBeNull();
+  });
+});
+
+describe("buildHedge's re-checks before building", () => {
+  it("reads Phoenix's funding for the market and the spot token's exit liquidity", async () => {
+    const { deps: d, calls } = deps();
+    expect((await buildHedge(request, d)).ok).toBe(true);
+    expect(calls.funding).toEqual(["SOL"]);
+    expect(calls.liquidity).toEqual([SOL_MINT]);
+  });
+
+  it("refuses before quoting when funding no longer pays shorts", async () => {
+    const { deps: d, calls } = deps({ fundingRate: async () => -0.00002 });
+    expect(await buildHedge(request, d)).toMatchObject({ ok: false, kind: "fundingChanged" });
+    expect(calls.jupiter).toEqual([]);
+  });
+
+  it("refuses when funding no longer beats the fees over the 7-day hold", async () => {
+    expect(await buildHedge(request, deps({ fundingRate: async () => 0.00001 }).deps)).toMatchObject({ ok: false, kind: "fundingChanged" });
+  });
+
+  it("can't check a market Phoenix reports no funding for", async () => {
+    expect(await buildHedge(request, deps({ fundingRate: async () => null }).deps)).toEqual({
+      ok: false,
+      kind: "unavailable",
+      message: "Phoenix isn't reporting SOL's funding right now, so FundFlow can't check this hedge still pays.",
+    });
+  });
+
+  it("refuses a size the token's exit liquidity can't take, and builds when liquidity is unknown", async () => {
+    const { deps: thin, calls } = deps({ exitLiquidityUsd: async () => 500 });
+    expect(await buildHedge(request, thin)).toMatchObject({ ok: false, kind: "exitLiquidity" });
+    expect(calls.jupiter).toEqual([]);
+    expect((await buildHedge(request, deps({ exitLiquidityUsd: async () => null }).deps)).ok).toBe(true);
   });
 });

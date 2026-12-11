@@ -124,10 +124,10 @@ export async function getOtherPerpTickers(): Promise<{ tickers: PerpTicker[]; fe
   return { tickers: pages.flat(), fetchedAt: Date.now() };
 }
 
-/** Solana perp tickers, refreshed every 2 minutes. */
+/** Solana perp tickers, refreshed every 30 seconds: CoinGecko updates /derivatives every 30 seconds, and these venues fit one page. */
 export async function getSolanaPerpTickers(): Promise<{ tickers: PerpTicker[]; fetchedAt: number }> {
   "use cache";
-  cacheLife({ stale: 60, revalidate: 120, expire: 3600 });
+  cacheLife({ stale: 30, revalidate: 30, expire: 3600 });
   return { tickers: await fetchSolanaPerpTickers(), fetchedAt: Date.now() };
 }
 

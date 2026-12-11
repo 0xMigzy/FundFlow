@@ -5,7 +5,7 @@ import openJson from "./__fixtures__/hedge/efficient-open.json";
 import lutJson from "./__fixtures__/hedge/phoenix-lut-addresses.json";
 import partialFillSim from "./__fixtures__/hedge/simulation-hedge-partial-fill.json";
 import { buildEfficientHedge, type EfficientHedgeDeps } from "./efficient-hedge";
-import { QUOTE_TTL_MS } from "./hedge";
+import { QUOTE_TTL_MS, type HedgeEconomics } from "./hedge";
 import { computeUnitPriceOf, instructionFromJson, parseJupiterBuild } from "./hedge-tx";
 import {
   formatUnits,
@@ -33,10 +33,10 @@ const MARK = openJson.market.markPriceUsd;
 
 const withJitoSol = (change: Partial<MarginAsset>) => ASSETS.map((a) => (a.symbol === "JitoSOL" ? { ...a, ...change } : a));
 
-type Calls = { jupiter: unknown[]; phoenix: unknown[]; sink: unknown[]; simulated: number; tables: number };
+type Calls = { jupiter: unknown[]; phoenix: unknown[]; sink: unknown[]; simulated: number; tables: number; liquidity: string[] };
 
 function deps(overrides: Partial<EfficientHedgeDeps> = {}): { deps: EfficientHedgeDeps; calls: Calls } {
-  const calls: Calls = { jupiter: [], phoenix: [], sink: [], simulated: 0, tables: 0 };
+  const calls: Calls = { jupiter: [], phoenix: [], sink: [], simulated: 0, tables: 0, liquidity: [] };
   return {
     calls,
     deps: {
@@ -68,13 +68,21 @@ function deps(overrides: Partial<EfficientHedgeDeps> = {}): { deps: EfficientHed
         calls.simulated++;
         return openJson.simulation;
       },
+      // 0.01%/h pays well past the fees; $5M of exit liquidity takes up to $50,000.
+      fundingRate: async () => 0.0001,
+      exitLiquidityUsd: async (mint) => {
+        calls.liquidity.push(mint);
+        return 5_000_000;
+      },
       now: () => NOW,
       ...overrides,
     },
   };
 }
 
-const request = { wallet: WALLET, symbol: "SOL", amountUsd: 10, margin: "JitoSOL", leverage: 1 };
+// A JitoSOL row's economics: 17 bps of fees, 6% staking, $1.20 of capital per $1 (20% haircut), the 30-day Efficient hold.
+const JITO: HedgeEconomics = { feesBps: 17, stakingYield: 0.06, capitalPerDollar: 1.2, marginOption: { discountBps: 2000 }, holdDays: 30 };
+const request = { wallet: WALLET, symbol: "SOL", amountUsd: 10, margin: "JitoSOL", leverage: 1, economics: JITO };
 const lstOut = Number(openJson.jupiter.outAmount) / 1e9;
 
 describe("buildEfficientHedge", () => {
@@ -278,6 +286,37 @@ describe("buildEfficientHedge", () => {
       ok: false,
       kind: "notActivated",
       message: "Activate on Phoenix first.",
+    });
+  });
+});
+
+describe("buildEfficientHedge's re-checks before building", () => {
+  it("checks the margin token's exit liquidity (what is sold to close) and refuses a size over its limit", async () => {
+    const { deps: d, calls } = deps({
+      exitLiquidityUsd: async (mint) => {
+        calls.liquidity.push(mint);
+        return 500;
+      },
+    });
+    expect(await buildEfficientHedge(request, d)).toEqual({
+      ok: false,
+      kind: "exitLiquidity",
+      message: "$10 is more than 1% of the $500 in JitoSOL's top Solana pools, so selling it later could move the price. Enter $5 or less.",
+    });
+    expect(calls.liquidity).toEqual([JITOSOL]);
+    expect(calls.jupiter).toEqual([]);
+  });
+
+  it("refuses when funding no longer pays shorts, staking or not", async () => {
+    expect(await buildEfficientHedge(request, deps({ fundingRate: async () => -0.00002 }).deps)).toMatchObject({ ok: false, kind: "fundingChanged" });
+  });
+
+  it("judges the fees over the 30-day Efficient hold", async () => {
+    const noStaking = { ...request, economics: { ...JITO, stakingYield: null } };
+    expect(await buildEfficientHedge(noStaking, deps({ fundingRate: async () => 0.000002 }).deps)).toEqual({
+      ok: false,
+      kind: "fundingChanged",
+      message: "At SOL's funding now (+1.8% a year), this hedge no longer earns back its fees over the 30-day hold.",
     });
   });
 });

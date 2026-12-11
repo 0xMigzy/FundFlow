@@ -7,6 +7,7 @@ import {
   fundingAprFromHourlyRate,
   fundingOverDaysUsd,
   hedgeReturn,
+  holdNetUsd,
   hourlyRateFromPercent,
   mean,
   rowReturn,
@@ -18,7 +19,8 @@ import {
 } from "@/lib/math";
 import { LIQUIDITY_MIN_OPEN_INTEREST_USD, LIQUIDITY_MIN_VOLUME_24H_USD } from "@/lib/grades";
 import type { SpotRow } from "@/lib/scanner-model";
-import { DEFAULT_HOLD_DAYS, DEFAULT_LEVERAGE, SPOT_PERP_SIZE_USD, venueById, type VenueId, type VenueType } from "@/lib/venues";
+import { holdDaysFor } from "@/lib/earn-view";
+import { DEFAULT_LEVERAGE, SPOT_PERP_SIZE_USD, venueById, type VenueId, type VenueType } from "@/lib/venues";
 
 export type Asset = {
   /** Unique across coins and real-world assets, e.g. "coin:solana", "rwa:nvidia". */
@@ -137,11 +139,14 @@ export function summarizeCategories(
 }
 
 // ---------------------------------------------------------------------------
-// Overview's returns: Earn's figures at the default hold, unleveraged
+// Overview's returns: Earn's figures at the Standard hold, unleveraged
 
-/** Every return Overview shows: rowReturn over DEFAULT_HOLD_DAYS at DEFAULT_LEVERAGE (1×), as Earn ranks. */
+/** Days Overview's returns assume: the Standard hedge's hold (7), as Earn ranks its hedges. */
+export const OVERVIEW_HOLD_DAYS = holdDaysFor("standard");
+
+/** Every return Overview shows: rowReturn over OVERVIEW_HOLD_DAYS at DEFAULT_LEVERAGE (1×), as Earn ranks. */
 export function overviewReturn(row: RowReturnInputs) {
-  return rowReturn(row, DEFAULT_HOLD_DAYS, DEFAULT_LEVERAGE);
+  return rowReturn(row, OVERVIEW_HOLD_DAYS, DEFAULT_LEVERAGE);
 }
 
 // ---------------------------------------------------------------------------
@@ -155,7 +160,7 @@ export type HowItWorksFigures = {
   rates: { venue: { id: string; name: string }; apr: number; share: number }[];
   /** The one-transaction legs on SPOT_PERP_SIZE_USD at 1×. */
   hedge: { spotUsd: number; perpUsd: number; marginUsd: number; capitalUsd: number; feesUsd: number; exposureUsd: number };
-  /** Funding over DEFAULT_HOLD_DAYS: running totals at CHART_BARS even steps, the total, fees, net, and the yearly return on capital. */
+  /** Funding over OVERVIEW_HOLD_DAYS: running totals at CHART_BARS even steps, the total, fees, net, and the yearly return on capital. */
   hold: { days: number; cumulativeUsd: number[]; earnedUsd: number; feesUsd: number; netUsd: number; returnOnCapital: number | null };
 };
 
@@ -173,7 +178,7 @@ export function howItWorksFigures(row: Pick<SpotRow, "asset" | "venue" | "apr" |
   const amountUsd = SPOT_PERP_SIZE_USD;
   const feesUsd = bpsOfUsd(amountUsd, row.feesBps);
   const capitalUsd = standardCapitalUsd(amountUsd, DEFAULT_LEVERAGE);
-  const days = DEFAULT_HOLD_DAYS;
+  const days = OVERVIEW_HOLD_DAYS;
   const cumulativeUsd = Array.from({ length: CHART_BARS }, (_, i) => fundingOverDaysUsd(amountUsd, row.hourlyRate, ((i + 1) * days) / CHART_BARS));
   const projected = hedgeReturn({ amountUsd, hourlyRate: row.hourlyRate, stakingYield: null, feesUsd, capitalUsd, holdDays: days });
   return {
@@ -186,7 +191,7 @@ export function howItWorksFigures(row: Pick<SpotRow, "asset" | "venue" | "apr" |
       feesUsd,
       exposureUsd: netExposureUsd(amountUsd, amountUsd),
     },
-    hold: { days, cumulativeUsd, earnedUsd: projected.fundingUsd, feesUsd, netUsd: projected.fundingUsd - feesUsd, returnOnCapital: projected.returnOnCapital },
+    hold: { days, cumulativeUsd, earnedUsd: projected.fundingUsd, feesUsd, netUsd: holdNetUsd({ fundingUsd: projected.fundingUsd, stakingUsd: projected.stakingUsd, feesUsd }), returnOnCapital: projected.returnOnCapital },
   };
 }
 

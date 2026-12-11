@@ -7,13 +7,12 @@ import { RemoteLogo } from "@/components/remote-logo";
 import { buttonVariants } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { formatInteger, formatPercent } from "@/lib/math";
-import { earnHref, overviewReturn } from "@/lib/overview-model";
+import { earnHref, OVERVIEW_HOLD_DAYS, overviewReturn } from "@/lib/overview-model";
 import type { SpotRow } from "@/lib/scanner-model";
-import { DEFAULT_HOLD_DAYS } from "@/lib/venues";
 
-/** Earn's top three hedges, return on capital at a 30-day hold and 1× first, each opening Earn on that coin. */
+/** Earn's top three hedges, return on capital at the Standard hold (OVERVIEW_HOLD_DAYS) and 1× first, each opening Earn on that coin. */
 export function PickCards({ rows }: { rows: SpotRow[] }) {
-  const hold = `${formatInteger(DEFAULT_HOLD_DAYS)}-day hold`;
+  const hold = `${formatInteger(OVERVIEW_HOLD_DAYS)}-day hold`;
   const returns = rows.map(overviewReturn);
   return (
     <section aria-labelledby="top-picks-title" className="flex flex-col gap-3">

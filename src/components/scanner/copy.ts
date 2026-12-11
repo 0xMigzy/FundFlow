@@ -9,5 +9,5 @@ export type ScannerCopy = {
 
 export const EARN_COPY: ScannerCopy = {
   title: "Earn",
-  text: "Buy on Jupiter, short on Phoenix, collect funding every hour. Both legs open in one transaction. Pick the hedge that suits your capital.",
+  text: "Earn hourly funding through price-neutral hedges. Buy on Jupiter and short on Phoenix in a single transaction to minimise price exposure.",
 };

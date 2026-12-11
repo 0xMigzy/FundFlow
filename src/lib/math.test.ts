@@ -822,3 +822,22 @@ describe("leverage", () => {
     expect([1, 1.25, 4 / 3, 1.538, 5].map(formatLeverage)).toEqual(["1×", "1.25×", "1.33×", "1.54×", "5×"]);
   });
 });
+
+import { holdNetUsd } from "@/lib/math";
+
+describe("holdNetUsd", () => {
+  it("is funding plus staking minus fees, negative when fees win", () => {
+    expect(holdNetUsd({ fundingUsd: 5, stakingUsd: 1.5, feesUsd: 2 })).toBeCloseTo(4.5, 12);
+    expect(holdNetUsd({ fundingUsd: 1, stakingUsd: 0, feesUsd: 3 })).toBeCloseTo(-2, 12);
+  });
+});
+
+import { exitLiquidityLimitUsd } from "@/lib/math";
+
+describe("exitLiquidityLimitUsd", () => {
+  it("is the share of exit liquidity in whole dollars, never negative", () => {
+    expect(exitLiquidityLimitUsd(2_100_000, 0.01)).toBe(21_000);
+    expect(exitLiquidityLimitUsd(123_456, 0.01)).toBe(1_234);
+    expect(exitLiquidityLimitUsd(0, 0.01)).toBe(0);
+  });
+});

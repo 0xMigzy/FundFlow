@@ -1,6 +1,7 @@
 import type { Metadata, Viewport } from "next";
 import { Inter, JetBrains_Mono } from "next/font/google";
 
+import { HideOnEarn } from "@/components/earn/hide-on-earn";
 import { SiteFooter } from "@/components/site-footer";
 import { SiteHeader } from "@/components/site-header";
 import { ThemeProvider } from "@/components/theme-provider";
@@ -68,7 +69,9 @@ export default function RootLayout({
                 className="mx-auto flex max-w-[1328px] flex-col gap-6 px-6 pt-7 pb-10 outline-none max-sm:gap-5 max-sm:px-4 max-sm:pt-5 max-sm:pb-[calc(100px+env(safe-area-inset-bottom))]"
               >
                 {children}
-                <SiteFooter />
+                <HideOnEarn>
+                  <SiteFooter />
+                </HideOnEarn>
               </main>
               <Toaster />
             </WalletProviders>
