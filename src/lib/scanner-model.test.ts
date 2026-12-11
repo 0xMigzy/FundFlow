@@ -17,7 +17,8 @@ import {
   type RowFilters,
 } from "./scanner-model";
 import { SPOT_QUOTE_MAX_AGE_SECONDS, type SpotQuote } from "./spot-quotes";
-import { DEFAULT_HOLD_DAYS, historyKey, venueById } from "./venues";
+import { EFFICIENT_HOLD_DAYS, STANDARD_HOLD_DAYS } from "./earn-view";
+import { historyKey, venueById } from "./venues";
 
 // Test inputs shaped like CoinGecko responses; values chosen for hand-checkable sums.
 const DEEP = { openInterestUsd: 5_000_000, volume24hUsd: 5_000_000 };
@@ -97,18 +98,25 @@ describe("buildSpotRows", () => {
     expect(row("JUP").feesBps).toBeCloseTo(25.5, 9);
     // $2.55 of fees ÷ $1.44 a day on $1,000.
     expect(row("JUP").breakEvenDays).toBeCloseTo(2.55 / 1.44, 9);
-    // Returns at the 30-day default hold: $43.20 of funding less $2.55 of fees.
-    expect(row("JUP").netApr).toBeCloseTo(((43.2 - 2.55) / 1000) * (365 / 30), 9);
+    // Returns at the 7-day Standard hold: $10.08 of funding less $2.55 of fees.
+    expect(STANDARD_HOLD_DAYS).toBe(7);
+    expect(row("JUP").netApr).toBeCloseTo(((10.08 - 2.55) / 1000) * (365 / 7), 9);
     // Return on capital: the same over the $2,000 the hedge ties up (spot + USDC margin).
-    expect(row("JUP").returnOnCapital).toBeCloseTo(((43.2 - 2.55) / 2000) * (365 / 30), 9);
+    expect(row("JUP").returnOnCapital).toBeCloseTo(((10.08 - 2.55) / 2000) * (365 / 7), 9);
     expect(row("JUP")).toMatchObject({ margin: "USDC", kind: "standard", stakingYield: null, capitalPerDollar: 2, marginOption: null, marginOptions: [] });
   });
 
   it("leaves out markets whose fees eat the funding", () => {
-    // 500 bps of Jupiter round trip on NVDA: $50.70 of fees against $14.40 of funding over 30 days.
+    // 500 bps of Jupiter round trip on NVDA: $50.70 of fees against $3.36 of funding over 7 days.
     const costly = buildSpotRows({ ...input, quotes: { ...QUOTES, "rwa:nvidia": quote("NVDAxmint", 500, 129, 128.5) } });
     expect(costly.map((r) => r.symbol)).toEqual(["JUP"]);
     expect(rows.every((r) => r.returnOnCapital > 0)).toBe(true);
+  });
+
+  it("filters at the 7-day Standard hold: a hedge that pays back only after a week is left out", () => {
+    // NVDA: 7 bps + 30 bps of round trip = $3.70 of fees against $3.36 of funding in 7 days (but $14.40 in 30).
+    const slow = buildSpotRows({ ...input, quotes: { ...QUOTES, "rwa:nvidia": quote("NVDAxmint", 30, 129, 128.5) } });
+    expect(slow.map((r) => r.symbol)).toEqual(["JUP"]);
   });
 
   it("grades a market with 7 days of history", () => {
@@ -192,11 +200,11 @@ describe("buildEfficientRows", () => {
     expect(byToken("wETH").returnOnCapital).toBeLessThan(0);
   });
 
-  it("carries what any hold's return is recomputed from, and its returns at the default hold", () => {
+  it("carries what any hold's return is recomputed from, and its returns at the 30-day Efficient hold", () => {
     const jito = byToken("JitoSOL");
     // Phoenix 7 bps + 10 bps JitoSOL round trip; 1.2 per $1 hedged (20% haircut); staking counts.
     expect(jito).toMatchObject({ kind: "staked", feesBps: 17, stakingYield: 0.06, capitalPerDollar: 1.2, marginOption: JITOSOL });
-    const r = rowReturn(jito, DEFAULT_HOLD_DAYS);
+    const r = rowReturn(jito, EFFICIENT_HOLD_DAYS);
     expect(jito.netApr).toBeCloseTo(r.netApr, 12);
     expect(jito.returnOnCapital).toBeCloseTo(r.returnOnCapital!, 12);
     // 0.004%/h is 35.04% a year; fees 0.17% over 30 days; staking 6%.

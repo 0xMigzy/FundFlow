@@ -34,6 +34,13 @@ export async function fetchPhoenixMarks(): Promise<Record<string, number>> {
   return parsePhoenixMarks(await res.json());
 }
 
+/** Phoenix's current funding per upper-case symbol (fraction per hour), read now (never cached): the hedge routes' re-check before signing. */
+export async function fetchPhoenixFunding(): Promise<LiveRates> {
+  const res = await fetch(SOURCES.phoenix!.url, { signal: AbortSignal.timeout(8_000), cache: "no-store" });
+  if (!res.ok) throw new Error(`Phoenix stats returned ${res.status}`);
+  return parsePhoenixStats(await res.json());
+}
+
 // BULK: GET https://mainnet-api1.bulk.trade/api/v1/stats, funding.rates[symbol].current
 // as a fraction per hour (the response is cached by BULK for up to 10 minutes).
 export function parseBulkStats(json: unknown): LiveRates {

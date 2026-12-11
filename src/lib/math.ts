@@ -53,6 +53,11 @@ export function shareOf(part: number, whole: number): number | null {
   return whole > 0 ? part / whole : null;
 }
 
+/** The largest hedge, in whole dollars, that stays within `maxShare` of exit liquidity (1% of $2.1M → $21,000). */
+export function exitLiquidityLimitUsd(liquidityUsd: number, maxShare: number): number {
+  return Math.max(0, Math.floor(liquidityUsd * maxShare));
+}
+
 /**
  * Days (24-hour blocks, oldest first; the last may be shorter when a few hours
  * are missing) whose funding summed above zero: "funding paid 6 of 7 days".
@@ -660,6 +665,11 @@ export function hedgeReturn(input: {
     fundingUsd,
     stakingUsd,
   };
+}
+
+/** What a hedge nets over its hold: funding plus staking minus every fee to open and close. */
+export function holdNetUsd(input: { fundingUsd: number; stakingUsd: number; feesUsd: number }): number {
+  return input.fundingUsd + input.stakingUsd - input.feesUsd;
 }
 
 /** What a hedge row carries so any hold can be recomputed: every figure scales with the hedge size, so it's per $1 hedged. */

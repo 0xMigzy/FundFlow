@@ -21,7 +21,8 @@ import {
   type LeverageLimits,
 } from "@/lib/math";
 import { SPOT_QUOTE_MAX_AGE_SECONDS, type SpotQuote } from "@/lib/spot-quotes";
-import { DEFAULT_HOLD_DAYS, historyKey, marketUrl, SPOT_PERP_SIZE_USD, SPOT_PERP_VENUE_ID, type VenueId } from "@/lib/venues";
+import { EFFICIENT_HOLD_DAYS, STANDARD_HOLD_DAYS } from "@/lib/earn-view";
+import { historyKey, marketUrl, SPOT_PERP_SIZE_USD, SPOT_PERP_VENUE_ID, type VenueId } from "@/lib/venues";
 
 /** Market data older than this shows "Data delayed". */
 export const DATA_DELAYED_AFTER_MS = 5 * 60_000;
@@ -38,7 +39,8 @@ export type ScannerVenue = { id: VenueId; name: string };
 /**
  * One hedge on a Phoenix market. `hourlyRate`, `feesBps`, `stakingYield` and
  * `capitalPerDollar` are what any hold's return is recomputed from (math.ts
- * rowReturn); `netApr` and `returnOnCapital` are that at DEFAULT_HOLD_DAYS.
+ * rowReturn); `netApr` and `returnOnCapital` are that at the row's hold
+ * (earn-view.ts holdDaysFor: Standard 7 days, Efficient 30).
  */
 export type SpotRow = HedgeRowFigures & {
   /** The market's history key; an efficient row's adds ":<token>". */
@@ -56,9 +58,9 @@ export type SpotRow = HedgeRowFigures & {
   feesBps: number;
   /** Days of funding (and staking) that pay back the fees, whatever the hold; null when the hedge doesn't earn. */
   breakEvenDays: number | null;
-  /** Funding after fees plus staking, yearly, on the hedge size, at DEFAULT_HOLD_DAYS. */
+  /** Funding after fees plus staking, yearly, on the hedge size, at the row's hold. */
   netApr: number;
-  /** Net yearly return on everything the hedge ties up (capitalPerDollar per $1), at DEFAULT_HOLD_DAYS. */
+  /** Net yearly return on everything the hedge ties up (capitalPerDollar per $1), at the row's hold. */
   returnOnCapital: number;
   /** CoinGecko checks on a $1,000 hedge; the preview reruns them for the amount you enter. */
   checks: HedgeChecks;
@@ -120,7 +122,7 @@ function rowLeverageLimits(m: Market, tiers: PhoenixLeverageTiers | undefined): 
   return leverageLimitsFrom({ tiers: t.leverageTiers, maintenanceBps: t.maintenanceBps, lotDecimals: t.lotDecimals, markPriceUsd: m.priceUsd });
 }
 
-/** One row on a Phoenix market: fees, break-even, returns at DEFAULT_HOLD_DAYS (staking included), checks and grade. */
+/** One row on a Phoenix market: fees, break-even, returns at `holdDays` (staking included), checks and grade. */
 function hedgeRow(
   m: Market,
   ctx: RowContext,
@@ -131,6 +133,7 @@ function hedgeRow(
     checkInputs: CheckInputs | null;
     marginPeg: MarginPeg | null;
     figures: HedgeRowFigures;
+    holdDays: number;
   }
 ): SpotRow {
   const marketKey = historyKey(m.venue.id, m.symbol);
@@ -144,7 +147,7 @@ function hedgeRow(
   const perpFeesBps = spotPerpFeesBps({ perpTakerFeeBps: m.venue.takerFeeBps, perpSpreadPercent: m.spreadPercent ?? 0, spotCostBps: 0 });
   const feesBps = perpFeesBps + row.spotCostBps;
   const { stakingYield, capitalPerDollar } = row.figures;
-  const projected = rowReturn({ hourlyRate: m.hourlyRate, feesBps, stakingYield, capitalPerDollar }, DEFAULT_HOLD_DAYS);
+  const projected = rowReturn({ hourlyRate: m.hourlyRate, feesBps, stakingYield, capitalPerDollar }, row.holdDays);
   const days = breakEvenDays(bpsOfUsd(SPOT_PERP_SIZE_USD, feesBps), dailyEarnedUsd(SPOT_PERP_SIZE_USD, m.hourlyRate, stakingYield));
   const checks = hedgeChecks({
     ...(row.checkInputs ?? NO_CHECK_INPUTS),
@@ -197,7 +200,7 @@ function hedgeRow(
 
 /**
  * Standard hedges (USDC margin): one row per Phoenix market whose spot token
- * passes the Jupiter checks and that pays after fees at DEFAULT_HOLD_DAYS,
+ * passes the Jupiter checks and that pays after fees at STANDARD_HOLD_DAYS,
  * best return on capital first. Fees, break-even and returns don't depend on
  * the amount: every cost and the funding scale with it. Each row carries the
  * margin tokens its perp takes, for the dialog's margin choice.
@@ -231,6 +234,7 @@ export function buildSpotRows(input: {
       usdcSpotCostBps: quote.costBps,
       checkInputs: input.checkInputs?.[m.asset.key] ?? null,
       marginPeg: null,
+      holdDays: STANDARD_HOLD_DAYS,
       figures: {
         margin: "USDC",
         kind: "standard",
@@ -252,7 +256,7 @@ export function buildSpotRows(input: {
  * (taker twice, spread) plus a $1,000 Jupiter round trip of the margin token.
  * The checks read the market's coin (will it last, entry basis against its
  * CoinGecko price) and the margin token (exit liquidity, peg). Best return on
- * capital at DEFAULT_HOLD_DAYS first.
+ * capital at EFFICIENT_HOLD_DAYS first.
  */
 export function buildEfficientRows(input: {
   markets: readonly Market[];
@@ -282,6 +286,7 @@ export function buildEfficientRows(input: {
         usdcSpotCostBps: quote && isSpotLegVerified(quote, input.spotMints?.[m.asset.key], nowSeconds) ? quote.costBps : null,
         checkInputs: { ...(input.checkInputs?.[m.asset.key] ?? NO_CHECK_INPUTS), liquidityUsd: option.exitLiquidityUsd, rwaUsd: null },
         marginPeg: option.peg && { symbol: option.token, limit: MAX_MARGIN_PEG_GAP, ...option.peg },
+        holdDays: EFFICIENT_HOLD_DAYS,
         figures: {
           margin: option.token,
           kind: option.kind,

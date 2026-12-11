@@ -6,6 +6,7 @@ import { z } from "zod";
 
 import type { Client } from "@libsql/client";
 
+import { getExitLiquidityUsd } from "@/lib/coingecko";
 import { EFFICIENT_HEDGE_ENABLED } from "@/lib/efficient-hedge-config";
 import type { EfficientHedgeDeps } from "@/lib/efficient-hedge";
 import type { HedgeDeps } from "@/lib/hedge";
@@ -24,6 +25,7 @@ import {
   phoenixMarket,
   phoenixSpotDepositSink,
 } from "@/lib/phoenix-sdk";
+import { fetchPhoenixFunding, liveRateKey } from "@/lib/solana-funding";
 import { fetchStakePoolRate } from "@/lib/stake-pool";
 import { tokenUnits } from "@/lib/portfolio-data";
 import { phoenixShort } from "@/lib/portfolio";
@@ -164,6 +166,12 @@ export function serverHedgeDeps(): HedgeDeps {
       return addresses.filter((_, i) => value[i] === null);
     },
     simulate: (transaction) => simulateTransaction(transaction, { replaceRecentBlockhash: true }),
+    fundingRate: async (symbol) => (await fetchPhoenixFunding())[liveRateKey(symbol)] ?? null,
+    exitLiquidityUsd: (mint) =>
+      getExitLiquidityUsd(mint).catch((error: unknown) => {
+        console.error("Exit liquidity re-check unavailable:", error instanceof Error ? error.message : error);
+        return null;
+      }),
     now: () => Date.now(),
   };
 }

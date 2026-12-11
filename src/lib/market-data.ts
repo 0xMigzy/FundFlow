@@ -20,7 +20,7 @@ import {
 import { getDb } from "@/lib/db";
 import { toMarkets, type Market } from "@/lib/overview-model";
 import { loadFundingIntervals, NO_INTERVALS, withFundingIntervals, type IntervalTicker } from "@/lib/funding-intervals";
-import { loadWeeks } from "@/lib/history";
+import { latestHours, loadWeeks } from "@/lib/history";
 import { isMarginBuildable } from "@/lib/efficient-hedge-config";
 import {
   marginKind,
@@ -31,6 +31,7 @@ import {
   stakingYieldFromHistory,
   storedSpotCostBps,
 } from "@/lib/efficient-option";
+import type { EarnData, SourceFreshness } from "@/lib/earn-view";
 import type { CheckInputs } from "@/lib/hedge-checks";
 import type { MarginOption } from "@/lib/hedge-row";
 import { spotRoundTrip } from "@/lib/jupiter";
@@ -43,7 +44,7 @@ import { fetchPhoenixMarks, fetchSolanaFunding, withVenueFunding } from "@/lib/s
 import { loadDayAgo } from "@/lib/day-ago";
 import { buildEfficientRows, buildSpotRows, xstockCoinId, type PhoenixLeverageTiers, type SpotRow } from "@/lib/scanner-model";
 import { loadSpotQuotes, type SpotQuote } from "@/lib/spot-quotes";
-import { SOLANA_VENUE_IDS, SPOT_PERP_SIZE_USD, SPOT_PERP_VENUE_ID } from "@/lib/venues";
+import { historyKey, SOLANA_VENUE_IDS, SPOT_PERP_SIZE_USD, SPOT_PERP_VENUE_ID } from "@/lib/venues";
 
 const IDS_PER_REQUEST = 250;
 const HOUR = 3600;
@@ -96,13 +97,22 @@ export async function buildMarketData(tickers: readonly IntervalTicker[], fetche
 }
 
 /**
- * Markets on the Solana venues, refreshed every 2 minutes, with each venue's own
- * current rate; throws when CoinGecko fails. Phoenix and Backpack markets need
- * their funding interval stored by the cron.
+ * Market data's lifetime: CoinGecko updates /derivatives every 30 seconds on
+ * every plan, and the Solana venues' tickers are one 250-ticker page, so a
+ * refresh is one CoinGecko call plus the venues' own funding (free APIs): at
+ * most 2 calls a minute per server instance against the plan's 500 a minute
+ * and 500,000 a month.
+ */
+const MARKET_CACHE = { stale: 30, revalidate: 30, expire: 3600 };
+
+/**
+ * Markets on the Solana venues, refreshed every 30 seconds, with each venue's
+ * own current rate; throws when CoinGecko fails. Phoenix and Backpack markets
+ * need their funding interval stored by the cron.
  */
 export async function getMarketData(): Promise<MarketData> {
   "use cache";
-  cacheLife({ stale: 60, revalidate: 120, expire: 3600 });
+  cacheLife(MARKET_CACHE);
   const db = getDb();
   const [{ tickers, fetchedAt }, intervals, live] = await Promise.all([
     getSolanaPerpTickers(),
@@ -130,24 +140,37 @@ export async function getMarketMedians(): Promise<Record<string, Benchmark>> {
   return marketMedians(markets, venues);
 }
 
-/** Stored 7-day histories and spot quotes; empty when Turso isn't configured or the cron hasn't run. */
+/**
+ * Stored 7-day histories and spot quotes, and the newest stored Phoenix funding
+ * hour (unix seconds; null before any); empty when Turso isn't configured or
+ * the cron hasn't run. The hourly cron writes them, so 5 minutes is plenty.
+ */
 export async function getStored(): Promise<{
   weeks: Record<string, number[] | null>;
   quotes: Record<string, SpotQuote>;
   dayAgoRates: Record<string, number>;
+  latestHistoryHour: number | null;
 }> {
   "use cache";
   cacheLife({ stale: 60, revalidate: 300, expire: 3600 });
   const db = getDb();
-  if (!db) return { weeks: {}, quotes: {}, dayAgoRates: {} };
+  if (!db) return { weeks: {}, quotes: {}, dayAgoRates: {}, latestHistoryHour: null };
   const nowSeconds = Math.floor(Date.now() / 1000);
   const currentHour = Math.floor(nowSeconds / HOUR) * HOUR;
-  const [weeks, quotes, dayAgo] = await Promise.all([
+  const [weeks, quotes, dayAgo, latest] = await Promise.all([
     loadWeeks(db, currentHour).catch(missingTable({})),
     loadSpotQuotes(db).catch(missingTable({})),
     loadDayAgo(db, nowSeconds),
+    latestHours(db).catch(missingTable({} as Record<string, number>)),
   ]);
-  return { weeks, quotes, dayAgoRates: Object.fromEntries(Object.entries(dayAgo).map(([key, d]) => [key, d.hourlyRate])) };
+  const phoenixPrefix = historyKey(SPOT_PERP_VENUE_ID, "");
+  const phoenixHours = Object.entries(latest).flatMap(([key, hour]) => (key.startsWith(phoenixPrefix) ? [hour] : []));
+  return {
+    weeks,
+    quotes,
+    dayAgoRates: Object.fromEntries(Object.entries(dayAgo).map(([key, d]) => [key, d.hourlyRate])),
+    latestHistoryHour: phoenixHours.length ? Math.max(...phoenixHours) : null,
+  };
 }
 
 /** Tables only exist once the cron has run. */
@@ -160,7 +183,9 @@ function missingTable<T>(empty: T) {
 
 export type SpotData = {
   fetchedAt: number;
-  /** Standard hedges (USDC margin) that pay after fees at DEFAULT_HOLD_DAYS, each with the margin tokens its perp takes. */
+  /** When each source behind the rows last updated (src/lib/earn-view.ts). */
+  freshness: SourceFreshness;
+  /** Standard hedges (USDC margin) that pay after fees at STANDARD_HOLD_DAYS, each with the margin tokens its perp takes. */
   rows: SpotRow[];
   /** Efficient hedges: every Phoenix market × margin token with a Jupiter quote, paying or not, best return on capital first. */
   efficientRows: SpotRow[];
@@ -206,25 +231,46 @@ async function loadCheckInputs(targets: readonly CheckTarget[], medians: Record<
   );
 }
 
-/** A live $1,000 Jupiter buy-and-sell of a margin token, in bps, for a token the hourly cron hasn't quoted yet; refreshed every 10 minutes, server only. */
-async function getLiveSpotCostBps(mint: string): Promise<number> {
+/** A live $1,000 Jupiter buy-and-sell of a margin token, in bps, and when it was quoted (ms), for a token the hourly cron hasn't quoted yet; refreshed every 10 minutes, server only. */
+async function getLiveSpotCost(mint: string): Promise<{ costBps: number; quotedAt: number }> {
   "use cache";
   cacheLife({ stale: 300, revalidate: 600, expire: 3600 });
   const { returnedUsd } = await spotRoundTrip(mint, SPOT_PERP_SIZE_USD);
-  return roundTripCostBps(SPOT_PERP_SIZE_USD, returnedUsd);
+  return { costBps: roundTripCostBps(SPOT_PERP_SIZE_USD, returnedUsd), quotedAt: Date.now() };
 }
+
+/** Staking figures change slowly: stake-pool rates and the 30-day CoinGecko history are refreshed every 15 minutes. */
+const STAKING_CACHE = { stale: 300, revalidate: 900, expire: 3600 };
+
+/** A liquid staking token's stake-pool rate (underlying per token) and when it was read (ms); throws (uncached) when the pool can't be read. */
+async function getStakePoolRate(symbol: string): Promise<{ rate: number; at: number }> {
+  "use cache";
+  cacheLife(STAKING_CACHE);
+  return { rate: await fetchStakePoolRate(symbol), at: Date.now() };
+}
+
+/** A token's yearly staking yield from its 30-day price ratio to the underlying coin, and when it was read (ms); throws (uncached) when CoinGecko fails. */
+async function getStakingYield(tokenId: string, underlyingId: string): Promise<{ yield: number | null; at: number }> {
+  "use cache";
+  cacheLife(STAKING_CACHE);
+  const [token, underlying] = await Promise.all([getPriceHistory(tokenId, STAKING_YIELD_DAYS), getPriceHistory(underlyingId, STAKING_YIELD_DAYS)]);
+  return { yield: stakingYieldFromHistory(token, underlying), at: Date.now() };
+}
+
+/** Margin options with when each one's Jupiter round trip was quoted (ms, by token) and the oldest staking read behind them (ms; null without one). */
+type LoadedMargins = { options: MarginOption[]; quotedAt: Record<string, number>; stakingAt: number | null };
 
 /**
  * Every margin token Phoenix's live registry maps to a perp, with its stake
- * pool's rate (LSTs), CoinGecko's 30-day staking yield, peg and exit
- * liquidity, and its Jupiter round trip (the hourly cron's stored quote; a
- * cached live one only when none is stored). Loaded whether or not the hedge
- * is switched on (`buildable` says if it can be built); a source that fails
- * leaves its figure out.
+ * pool's rate (LSTs), CoinGecko's 30-day staking yield (both every 15
+ * minutes), peg and exit liquidity, and its Jupiter round trip (the hourly
+ * cron's stored quote; a cached live one only when none is stored). Loaded
+ * whether or not the hedge is switched on (`buildable` says if it can be
+ * built); a source that fails leaves its figure out.
  */
-async function loadMarginOptions(registry: readonly MarginAsset[], data: MarketData, quotes: Record<string, SpotQuote>): Promise<MarginOption[]> {
+async function loadMarginOptions(registry: readonly MarginAsset[], data: MarketData, quotes: Record<string, SpotQuote>): Promise<LoadedMargins> {
   const targets = marginTargets(registry, data.markets, data.spotMints);
-  if (targets.length === 0) return [];
+  if (targets.length === 0) return { options: [], quotedAt: {}, stakingAt: null };
   const mints = await getSolanaMints().catch(orEmpty("CoinGecko mints", {} as Record<string, string>));
   const coinByMint = Object.fromEntries(Object.entries(mints).map(([coinId, mint]) => [mint, coinId]));
   const nowSeconds = Date.now() / 1000;
@@ -240,47 +286,56 @@ async function loadMarginOptions(registry: readonly MarginAsset[], data: MarketD
   const prices = await getCheckPrices(priceIds).catch(orEmpty("Margin token prices", {} as Record<string, number>));
   // Live quotes one after another: Jupiter rate-limits parallel calls (spotRoundTrip waits after each).
   let queue: Promise<unknown> = Promise.resolve();
-  const liveCostBps = (mint: string) => {
-    const next = queue.then(() => getLiveSpotCostBps(mint));
+  const liveCost = (mint: string) => {
+    const next = queue.then(() => getLiveSpotCost(mint));
     queue = next.catch(() => null);
     return next;
   };
+  const quotedAt: Record<string, number> = {};
+  const stakingReads: number[] = [];
   const options = await Promise.all(
     priced.map(async ({ token, mint, underlyingId, tokenId, staked }) => {
-      const stored = storedSpotCostBps(quotes[marginQuoteKey(mint)], mint, nowSeconds);
-      const [rate, history, liquidity, spotCostBps] = await Promise.all([
-        staked ? fetchStakePoolRate(token.symbol).catch(orEmpty(`${token.symbol} stake pool`, null)) : null,
-        staked && tokenId && underlyingId
-          ? Promise.all([getPriceHistory(tokenId, STAKING_YIELD_DAYS), getPriceHistory(underlyingId, STAKING_YIELD_DAYS)]).catch(
-              orEmpty(`${token.symbol} price history`, null)
-            )
-          : null,
+      const storedQuote = quotes[marginQuoteKey(mint)];
+      const stored = storedSpotCostBps(storedQuote, mint, nowSeconds);
+      const [rate, staking, liquidity, cost] = await Promise.all([
+        staked ? getStakePoolRate(token.symbol).catch(orEmpty(`${token.symbol} stake pool`, null)) : null,
+        staked && tokenId && underlyingId ? getStakingYield(tokenId, underlyingId).catch(orEmpty(`${token.symbol} price history`, null)) : null,
         getExitLiquidityUsd(mint).catch(orEmpty(`${token.symbol} exit liquidity`, null)),
-        stored ?? liveCostBps(mint).catch(orEmpty(`${token.symbol} Jupiter round trip`, null)),
+        stored !== null && storedQuote
+          ? { costBps: stored, quotedAt: storedQuote.quotedAt * 1000 }
+          : liveCost(mint).catch(orEmpty(`${token.symbol} Jupiter round trip`, null)),
       ]);
+      if (cost) quotedAt[token.symbol] = cost.quotedAt;
+      for (const read of [rate, staking]) if (read) stakingReads.push(read.at);
       return marginOption(token, {
-        exchangeRate: rate,
-        stakingYield: history ? stakingYieldFromHistory(history[0], history[1]) : null,
+        exchangeRate: rate?.rate ?? null,
+        stakingYield: staking?.yield ?? null,
         tokenUsd: tokenId ? (prices[tokenId] ?? null) : null,
         underlyingUsd: underlyingId ? (prices[underlyingId] ?? null) : null,
         exitLiquidityUsd: liquidity,
         nativeMint: mint,
-        spotCostBps,
+        spotCostBps: cost?.costBps ?? null,
         buildable: isMarginBuildable(token.symbol),
       });
     })
   );
-  return options.filter((o): o is MarginOption => o !== null);
+  return {
+    options: options.filter((o): o is MarginOption => o !== null),
+    quotedAt,
+    stakingAt: stakingReads.length ? Math.min(...stakingReads) : null,
+  };
 }
 
 /**
  * Earn's rows: standard hedges on Phoenix markets whose spot token passed the
  * Jupiter checks and that pay after fees, and efficient hedges on every
  * Phoenix market a margin token backs, with CoinGecko checks and grades.
+ * Refreshed every 30 seconds with the market data; each slower source keeps
+ * its own cache (stored data 5 minutes, checks 10, staking 15).
  */
 export async function getSpotRows(): Promise<SpotData> {
   "use cache";
-  cacheLife({ stale: 60, revalidate: 120, expire: 3600 });
+  cacheLife(MARKET_CACHE);
   const [data, stored, medians, registry, leverageTiers] = await Promise.all([
     getMarketData(),
     getStored(),
@@ -288,7 +343,8 @@ export async function getSpotRows(): Promise<SpotData> {
     fetchCollateralAssets().catch(orEmpty("Phoenix collateral registry", [] as MarginAsset[])),
     phoenixLeverageTiers().catch(orEmpty("Phoenix leverage tiers", {} as PhoenixLeverageTiers)),
   ]);
-  const input = { markets: data.markets, spotMints: data.spotMints, ...stored, now: new Date() };
+  const { latestHistoryHour, ...storedRows } = stored;
+  const input = { markets: data.markets, spotMints: data.spotMints, ...storedRows, now: new Date() };
   const standard: CheckTarget[] = buildSpotRows(input).map((r) => ({
     key: r.asset.key,
     kind: r.asset.kind,
@@ -305,24 +361,45 @@ export async function getSpotRows(): Promise<SpotData> {
       ? [{ key: m.asset.key, kind: m.asset.kind, symbol: m.symbol, coinId: m.asset.id, mint: null }]
       : []
   );
-  const [checkInputs, marginOptions] = await Promise.all([
+  const [checkInputs, margins] = await Promise.all([
     loadCheckInputs([...standard, ...backed], medians),
     loadMarginOptions(registry, data, stored.quotes),
   ]);
+  const marginOptions = margins.options;
+  const rows = buildSpotRows({ ...input, checkInputs, marginOptions, leverageTiers });
+  const efficientRows = buildEfficientRows({
+    markets: data.markets,
+    weeks: stored.weeks,
+    dayAgoRates: stored.dayAgoRates,
+    now: input.now,
+    marginOptions,
+    checkInputs,
+    quotes: stored.quotes,
+    spotMints: data.spotMints,
+    leverageTiers,
+  });
+  // The Jupiter round trips priced into the rows' fees: each standard row's stored quote, each efficient row's margin token quote.
+  const quoteTimes = [
+    ...rows.flatMap((r) => (stored.quotes[r.asset.key] ? [stored.quotes[r.asset.key].quotedAt * 1000] : [])),
+    ...efficientRows.flatMap((r) => (margins.quotedAt[r.margin] === undefined ? [] : [margins.quotedAt[r.margin]])),
+  ];
+  const staked = efficientRows.some((r) => r.kind === "staked");
   return {
     fetchedAt: data.fetchedAt,
-    rows: buildSpotRows({ ...input, checkInputs, marginOptions, leverageTiers }),
-    efficientRows: buildEfficientRows({
-      markets: data.markets,
-      weeks: stored.weeks,
-      dayAgoRates: stored.dayAgoRates,
-      now: input.now,
-      marginOptions,
-      checkInputs,
-      quotes: stored.quotes,
-      spotMints: data.spotMints,
-      leverageTiers,
-    }),
+    freshness: {
+      market: data.fetchedAt,
+      quotes: quoteTimes.length ? Math.min(...quoteTimes) : null,
+      history: latestHistoryHour === null ? null : latestHistoryHour * 1000,
+      staking: staked ? margins.stakingAt : null,
+    },
+    rows,
+    efficientRows,
     logos: data.logos,
   };
+}
+
+/** GET /api/earn's body: Earn's rows and when each source behind them last updated. Throws when the market data fails. */
+export async function getEarnData(): Promise<EarnData> {
+  const { fetchedAt, rows, efficientRows, freshness } = await getSpotRows();
+  return { fetchedAt, rows, efficientRows, freshness };
 }

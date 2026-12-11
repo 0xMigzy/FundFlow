@@ -5,6 +5,36 @@
 // swap included, fails. Everything outside (Jupiter, Phoenix, the RPC) comes in
 // as `deps`, so the steps run the same on recorded responses in tests. Closing
 // shares buildAtomic (src/lib/hedge-close.ts).
+//
+// What is revalidated server-side before the wallet opens, never taken from
+// Earn's cached table:
+// - POST /api/hedge (buildHedge, buildEfficientHedge):
+//   1. FundFlow's lookup table and the wallet's Phoenix activation;
+//   2. efficient: the flag, the token's rollout and Phoenix's live collateral
+//      registry (active, backs this perp, oracle not stale), its stake-pool
+//      rate, the wallet's Phoenix balance and the per-trader and global caps;
+//   3. Phoenix's market read now: mark price, lot size (the smallest short),
+//      taker fee and leverage tiers; the leverage against the tier for this
+//      size, the 5× ceiling, an efficient token's 1 ÷ (1 − discount) and the
+//      tier's initial margin (kind "leverage");
+//   4. Phoenix's current funding rate, read now (executionRecheck, kind
+//      "fundingChanged"): it must still pay shorts, and funding (plus staking)
+//      over the hedge type's hold must still beat the fees (the row's fees:
+//      Phoenix taker fee twice, its spread, the Jupiter round trip);
+//   5. exit liquidity of the token bought (the margin token for an efficient
+//      hedge), pool reserves via CoinGecko at most 10 minutes old (kind
+//      "exitLiquidity"): the size must stay within MAX_EXIT_LIQUIDITY_SHARE;
+//      unknown liquidity is not refused, as on Earn;
+//   6. a fresh Jupiter route for the exact size, with its slippage minimum
+//      (HEDGE_SLIPPAGE_BPS), and the short's price limit 1% under the mark,
+//      so the swap and the fill are bounded on-chain;
+//   7. collateral: the USDC deposit (size ÷ leverage, or the haircut top-up),
+//      the wallet's USDC and SOL for fees, rent and new accounts;
+//   8. that it fits one v0 transaction, then a simulation of it, and compute
+//      limits set from what the simulation used.
+// - POST /api/hedge/simulate, right before signing: Phoenix's leverage limit
+//   read again (kind "leverageChanged"), Phoenix's funding read again (kind
+//   "fundingChanged"), and the exact transaction simulated once more.
 import type { Address, Instruction } from "@solana/kit";
 
 import {
@@ -21,12 +51,19 @@ import {
   type Leg,
   type SimulationResult,
 } from "@/lib/hedge-tx";
+import { hedgeTypeOf, holdDaysFor } from "@/lib/earn-view";
+import { MAX_EXIT_LIQUIDITY_SHARE } from "@/lib/hedge-checks";
 import {
   baseUnitsForUsd,
   computeUnitLimitFor,
   efficientMaxLeverage,
   efficientTopUpUsd,
+  exitLiquidityLimitUsd,
+  formatCompactUsd,
+  formatInteger,
   formatLeverage,
+  formatPercent,
+  fundingAprFromHourlyRate,
   leverageLimitsFrom,
   liquidationPriceUsd,
   liquidationRise,
@@ -40,10 +77,13 @@ import {
   lotSize,
   MAX_COMPUTE_UNITS,
   networkFeeLamports,
+  rowReturn,
   sellPriceLimitUsd,
   shortfallUnits,
   usdToUnits,
+  type RowReturnInputs,
 } from "@/lib/math";
+import type { SpotRow } from "@/lib/scanner-model";
 import { USDC_MINT } from "@/lib/wallet";
 
 /** How long a preview's quote stands before it's fetched again. Blockhashes last about 60–90 seconds. */
@@ -84,6 +124,10 @@ export type HedgeDeps = {
   /** The addresses that don't exist on-chain yet. */
   missingAccounts(addresses: Address[]): Promise<Address[]>;
   simulate(transactionBase64: string): Promise<SimulationResult>;
+  /** Phoenix's current funding for the market, fraction per hour, read now; null when Phoenix doesn't report it. */
+  fundingRate(symbol: string): Promise<number | null>;
+  /** Exit liquidity (USD in the token's top Solana pools); null when unknown. */
+  exitLiquidityUsd(mint: string): Promise<number | null>;
   now(): number;
 };
 
@@ -95,8 +139,26 @@ export type PhoenixMarket = {
   maintenanceBps: number | null;
 };
 
+/**
+ * What the funding re-check prices a hedge with: the row's fees, staking and
+ * capital per $1 (src/lib/math.ts rowReturn) and its hedge type's hold
+ * (src/lib/earn-view.ts holdDaysFor). The funding rate itself is read again.
+ */
+export type HedgeEconomics = Omit<RowReturnInputs, "hourlyRate"> & { holdDays: number };
+
+/** A listed row's economics for the re-check, at its hedge type's hold. */
+export function rowEconomics(row: SpotRow): HedgeEconomics {
+  return {
+    feesBps: row.feesBps,
+    stakingYield: row.stakingYield,
+    capitalPerDollar: row.capitalPerDollar,
+    marginOption: row.marginOption,
+    holdDays: holdDaysFor(hedgeTypeOf(row)),
+  };
+}
+
 /** `leverage`: the short's size ÷ the margin behind it (1×–5×; an efficient hedge up to its token's 1 ÷ (1 − discount)). */
-export type HedgeRequest = { wallet: Address; symbol: string; mint: string; amountUsd: number; leverage: number };
+export type HedgeRequest = { wallet: Address; symbol: string; mint: string; amountUsd: number; leverage: number; economics: HedgeEconomics };
 
 /** What the preview shows; raw amounts as strings so they survive JSON. */
 export type HedgeQuote = {
@@ -142,7 +204,18 @@ export type EfficientQuote = {
   staleLiquidationPriceUsd: number | null;
 };
 
-export type HedgeFailureKind = "unavailable" | "notActivated" | "tooSmall" | "funds" | "tooLarge" | "simulation" | "expired" | "cap" | "leverage";
+export type HedgeFailureKind =
+  | "unavailable"
+  | "notActivated"
+  | "tooSmall"
+  | "funds"
+  | "tooLarge"
+  | "simulation"
+  | "expired"
+  | "cap"
+  | "leverage"
+  | "fundingChanged"
+  | "exitLiquidity";
 
 export type HedgeBuild =
   | { ok: true; transaction: string; legs: Leg[]; lastValidBlockHeight: string; expiresAt: number; quote: HedgeQuote }
@@ -228,6 +301,65 @@ export function leverageRecheck(input: {
   return { ok: false, expired: false, kind: "leverageChanged", message: `Phoenix lowered its limit since this quote. ${allowed.message} Choose a lower leverage.` };
 }
 
+/**
+ * Refuses a hedge whose funding, read now, no longer pays shorts, or no longer
+ * earns back the fees over the hold (kind "fundingChanged"); null while it
+ * does. Without `economics` (Earn no longer lists the row) only the first holds.
+ */
+export function fundingRefusal(input: { symbol: string; hourlyRate: number; economics: HedgeEconomics | null }): HedgeFailure | null {
+  const { symbol, hourlyRate, economics } = input;
+  const apr = formatPercent(fundingAprFromHourlyRate(hourlyRate), { signed: true });
+  if (hourlyRate <= 0) {
+    return fail("fundingChanged", `Funding on ${symbol} no longer pays shorts (${apr} a year now), so this hedge would lose money.`);
+  }
+  if (!economics) return null;
+  const { returnOnCapital } = rowReturn({ ...economics, hourlyRate }, economics.holdDays);
+  if (returnOnCapital === null || returnOnCapital <= 0) {
+    return fail(
+      "fundingChanged",
+      `At ${symbol}'s funding now (${apr} a year), this hedge no longer earns back its fees over the ${formatInteger(economics.holdDays)}-day hold.`
+    );
+  }
+  return null;
+}
+
+/** Refuses a size over MAX_EXIT_LIQUIDITY_SHARE of `token`'s exit liquidity (kind "exitLiquidity"); null while it fits or liquidity is unknown. */
+export function exitLiquidityRefusal(input: { token: string; amountUsd: number; liquidityUsd: number | null }): HedgeFailure | null {
+  const { token, amountUsd, liquidityUsd } = input;
+  if (liquidityUsd === null) return null;
+  const limitUsd = exitLiquidityLimitUsd(liquidityUsd, MAX_EXIT_LIQUIDITY_SHARE);
+  if (amountUsd <= limitUsd) return null;
+  return fail(
+    "exitLiquidity",
+    `${formatUsd(amountUsd)} is more than ${formatPercent(MAX_EXIT_LIQUIDITY_SHARE, { decimals: 0 })} of the ${formatCompactUsd(liquidityUsd)} in ${token}'s top Solana pools, so selling it later could move the price. Enter ${formatUsd(limitUsd)} or less.`
+  );
+}
+
+/**
+ * The economic re-checks before building, from sources read now: Phoenix's
+ * funding (fundingRefusal) and the exit liquidity of `mint` (exitLiquidityRefusal).
+ */
+export async function executionRecheck(
+  input: { symbol: string; mint: string; token: string; amountUsd: number; economics: HedgeEconomics },
+  deps: Pick<HedgeDeps, "fundingRate" | "exitLiquidityUsd">
+): Promise<HedgeFailure | null> {
+  const [hourlyRate, liquidityUsd] = await Promise.all([deps.fundingRate(input.symbol), deps.exitLiquidityUsd(input.mint)]);
+  if (hourlyRate === null) return fail("unavailable", `Phoenix isn't reporting ${input.symbol}'s funding right now, so FundFlow can't check this hedge still pays.`);
+  return (
+    fundingRefusal({ symbol: input.symbol, hourlyRate, economics: input.economics }) ??
+    exitLiquidityRefusal({ token: input.token, amountUsd: input.amountUsd, liquidityUsd })
+  );
+}
+
+/** The simulate step's refusal when Phoenix's funding, read again, no longer pays (fundingRefusal). */
+export type FundingChanged = { ok: false; expired: false; kind: "fundingChanged"; message: string };
+
+/** fundingRefusal in the simulate step's shape: null while the hedge still pays. */
+export function fundingRecheck(input: { symbol: string; hourlyRate: number; economics: HedgeEconomics | null }): FundingChanged | null {
+  const refusal = fundingRefusal(input);
+  return refusal && { ok: false, expired: false, kind: "fundingChanged", message: refusal.message };
+}
+
 export async function buildHedge(req: HedgeRequest, deps: HedgeDeps): Promise<HedgeBuild> {
   const table = await deps.lookupTable();
   if (!table) return fail("unavailable", "One-click hedges aren't set up yet.");
@@ -245,6 +377,11 @@ export async function buildHedge(req: HedgeRequest, deps: HedgeDeps): Promise<He
   }
   const allowed = leverageAllowed({ symbol: req.symbol, leverage: req.leverage, notionalUsd: req.amountUsd, market, margin: "usdc" });
   if ("ok" in allowed) return allowed;
+  const refusal = await executionRecheck(
+    { symbol: req.symbol, mint: req.mint, token: req.symbol, amountUsd: req.amountUsd, economics: req.economics },
+    deps
+  );
+  if (refusal) return refusal;
 
   // The margin deposited for the short: its size ÷ leverage.
   const spotUnits = usdToUnits(req.amountUsd, USDC_DECIMALS);
