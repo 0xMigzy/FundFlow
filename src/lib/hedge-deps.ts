@@ -6,12 +6,25 @@ import { z } from "zod";
 
 import type { Client } from "@libsql/client";
 
+import { EFFICIENT_HEDGE_ENABLED } from "@/lib/efficient-hedge-config";
+import type { EfficientHedgeDeps } from "@/lib/efficient-hedge";
 import type { HedgeDeps } from "@/lib/hedge";
 import type { CloseDeps } from "@/lib/hedge-close";
 import { loadHedges, migrateHedges } from "@/lib/hedge-records";
 import { HEDGE_SLIPPAGE_BPS, inspectTransaction, type SimulationResult } from "@/lib/hedge-tx";
 import { fetchJupiterBuild, JupiterBuildError } from "@/lib/jupiter";
-import { fetchTraderActivated, fetchTraderState, phoenixCloseInstructions, phoenixHedgeInstructions, phoenixMarket } from "@/lib/phoenix-sdk";
+import { fetchCollateralAssets } from "@/lib/phoenix-collateral";
+import {
+  fetchTraderActivated,
+  fetchTraderSpotCollateral,
+  fetchTraderState,
+  phoenixCloseInstructions,
+  phoenixEfficientCloseInstructions,
+  phoenixHedgeInstructions,
+  phoenixMarket,
+  phoenixSpotDepositSink,
+} from "@/lib/phoenix-sdk";
+import { fetchStakePoolRate } from "@/lib/stake-pool";
 import { tokenUnits } from "@/lib/portfolio-data";
 import { phoenixShort } from "@/lib/portfolio";
 import { PlainError, rpcCall } from "@/lib/solana-rpc";
@@ -119,9 +132,17 @@ export function serverHedgeDeps(): HedgeDeps {
       if (!value) throw new PlainError("The spot token's mint wasn't found on Solana.");
       return mintSchema.parse(value.data.parsed.info).decimals;
     },
-    async jupiterBuild({ inputMint, outputMint, amountUnits, taker, maxAccounts }) {
+    async jupiterBuild({ inputMint, outputMint, amountUnits, taker, maxAccounts, destinationTokenAccount }) {
       try {
-        return await fetchJupiterBuild({ inputMint, outputMint, amountUnits, taker, maxAccounts, slippageBps: HEDGE_SLIPPAGE_BPS });
+        return await fetchJupiterBuild({
+          inputMint,
+          outputMint,
+          amountUnits,
+          taker,
+          maxAccounts,
+          slippageBps: HEDGE_SLIPPAGE_BPS,
+          destinationTokenAccount,
+        });
       } catch (error) {
         if (error instanceof JupiterBuildError && error.status === 400) {
           throw new PlainError("Jupiter has no route to buy this token right now.");
@@ -147,6 +168,19 @@ export function serverHedgeDeps(): HedgeDeps {
   };
 }
 
+/** Everything an efficient hedge reads: the standard hedge's deps plus Phoenix's collateral registry, the trader's margin tokens and the stake pool. */
+export function serverEfficientHedgeDeps(): EfficientHedgeDeps {
+  return {
+    ...serverHedgeDeps(),
+    enabled: EFFICIENT_HEDGE_ENABLED,
+    market: phoenixMarket,
+    collateralAssets: fetchCollateralAssets,
+    stakePoolRate: fetchStakePoolRate,
+    traderCollateral: fetchTraderSpotCollateral,
+    depositSink: phoenixSpotDepositSink,
+  };
+}
+
 /** Jupiter, Phoenix, Solana and FundFlow's hedge records for closing a hedge. */
 export function serverCloseDeps(db: Client): CloseDeps {
   const base = serverHedgeDeps();
@@ -158,6 +192,9 @@ export function serverCloseDeps(db: Client): CloseDeps {
     now: base.now,
     market: phoenixMarket,
     phoenixCloseInstructions,
+    phoenixEfficientCloseInstructions,
+    collateralAssets: fetchCollateralAssets,
+    traderCollateral: fetchTraderSpotCollateral,
     async openHedges(wallet, symbol) {
       await migrateHedges(db);
       return (await loadHedges(db, wallet)).open.filter((h) => h.symbol === symbol);

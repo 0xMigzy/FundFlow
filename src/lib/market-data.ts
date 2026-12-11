@@ -7,6 +7,7 @@ import {
   getCategoryCoins,
   getCheckPrices,
   getExitLiquidityUsd,
+  getPriceHistory,
   getRwaPrices,
   getCoins,
   getExchangeLogos,
@@ -20,13 +21,29 @@ import { getDb } from "@/lib/db";
 import { toMarkets, type Market } from "@/lib/overview-model";
 import { loadFundingIntervals, NO_INTERVALS, withFundingIntervals, type IntervalTicker } from "@/lib/funding-intervals";
 import { loadWeeks } from "@/lib/history";
+import { isMarginBuildable } from "@/lib/efficient-hedge-config";
+import {
+  marginKind,
+  marginOption,
+  marginQuoteKey,
+  marginTargets,
+  STAKING_YIELD_DAYS,
+  stakingYieldFromHistory,
+  storedSpotCostBps,
+} from "@/lib/efficient-option";
 import type { CheckInputs } from "@/lib/hedge-checks";
+import type { MarginOption } from "@/lib/hedge-row";
+import { spotRoundTrip } from "@/lib/jupiter";
+import { roundTripCostBps } from "@/lib/math";
 import { otherVenueMarkets } from "@/lib/other-venues";
+import { fetchCollateralAssets, type MarginAsset } from "@/lib/phoenix-collateral";
+import { phoenixLeverageTiers } from "@/lib/phoenix-sdk";
+import { fetchStakePoolRate } from "@/lib/stake-pool";
 import { fetchPhoenixMarks, fetchSolanaFunding, withVenueFunding } from "@/lib/solana-funding";
 import { loadDayAgo } from "@/lib/day-ago";
-import { buildSpotRows, xstockCoinId, type SpotRow } from "@/lib/scanner-model";
+import { buildEfficientRows, buildSpotRows, xstockCoinId, type PhoenixLeverageTiers, type SpotRow } from "@/lib/scanner-model";
 import { loadSpotQuotes, type SpotQuote } from "@/lib/spot-quotes";
-import { SOLANA_VENUE_IDS } from "@/lib/venues";
+import { SOLANA_VENUE_IDS, SPOT_PERP_SIZE_USD, SPOT_PERP_VENUE_ID } from "@/lib/venues";
 
 const IDS_PER_REQUEST = 250;
 const HOUR = 3600;
@@ -143,7 +160,10 @@ function missingTable<T>(empty: T) {
 
 export type SpotData = {
   fetchedAt: number;
+  /** Standard hedges (USDC margin) that pay after fees at DEFAULT_HOLD_DAYS, each with the margin tokens its perp takes. */
   rows: SpotRow[];
+  /** Efficient hedges: every Phoenix market × margin token with a Jupiter quote, paying or not, best return on capital first. */
+  efficientRows: SpotRow[];
   logos: Record<string, string>;
 };
 
@@ -159,7 +179,7 @@ const orEmpty = <T,>(what: string, empty: T) => (error: unknown): T => {
   return empty;
 };
 
-/** A market whose checks are read: its asset, Phoenix symbol, the CoinGecko coin priced for the basis, and the mint whose exit liquidity counts. */
+/** A market whose checks are read: its asset, Phoenix symbol, the CoinGecko coin priced for the basis, and the mint whose exit liquidity counts (none when the row's margin token brings its own). */
 type CheckTarget = { key: string; kind: "coin" | "rwa"; symbol: string; coinId: string | null; mint: string | null };
 
 /** The CoinGecko checks' inputs for these markets (each cached 10 minutes); a source that fails leaves its check out. */
@@ -186,30 +206,123 @@ async function loadCheckInputs(targets: readonly CheckTarget[], medians: Record<
   );
 }
 
+/** A live $1,000 Jupiter buy-and-sell of a margin token, in bps, for a token the hourly cron hasn't quoted yet; refreshed every 10 minutes, server only. */
+async function getLiveSpotCostBps(mint: string): Promise<number> {
+  "use cache";
+  cacheLife({ stale: 300, revalidate: 600, expire: 3600 });
+  const { returnedUsd } = await spotRoundTrip(mint, SPOT_PERP_SIZE_USD);
+  return roundTripCostBps(SPOT_PERP_SIZE_USD, returnedUsd);
+}
+
 /**
- * Earn's rows: Phoenix markets whose spot token passed the Jupiter checks and
- * that pay after fees, best return on capital first, with CoinGecko checks and grades.
+ * Every margin token Phoenix's live registry maps to a perp, with its stake
+ * pool's rate (LSTs), CoinGecko's 30-day staking yield, peg and exit
+ * liquidity, and its Jupiter round trip (the hourly cron's stored quote; a
+ * cached live one only when none is stored). Loaded whether or not the hedge
+ * is switched on (`buildable` says if it can be built); a source that fails
+ * leaves its figure out.
+ */
+async function loadMarginOptions(registry: readonly MarginAsset[], data: MarketData, quotes: Record<string, SpotQuote>): Promise<MarginOption[]> {
+  const targets = marginTargets(registry, data.markets, data.spotMints);
+  if (targets.length === 0) return [];
+  const mints = await getSolanaMints().catch(orEmpty("CoinGecko mints", {} as Record<string, string>));
+  const coinByMint = Object.fromEntries(Object.entries(mints).map(([coinId, mint]) => [mint, coinId]));
+  const nowSeconds = Date.now() / 1000;
+  const priced = targets.map(({ token, market, mint }) => ({
+    token,
+    mint,
+    // The coin the token stands for: the Phoenix market's (solana for JitoSOL, hSOL and SOL; bitcoin for cbBTC).
+    underlyingId: market.asset.kind === "coin" ? market.asset.id : null,
+    tokenId: token.mint ? (coinByMint[token.mint] ?? null) : null,
+    staked: marginKind(token.symbol) === "staked",
+  }));
+  const priceIds = [...new Set(priced.flatMap((t) => [t.tokenId, t.underlyingId].filter((id): id is string => id !== null)))];
+  const prices = await getCheckPrices(priceIds).catch(orEmpty("Margin token prices", {} as Record<string, number>));
+  // Live quotes one after another: Jupiter rate-limits parallel calls (spotRoundTrip waits after each).
+  let queue: Promise<unknown> = Promise.resolve();
+  const liveCostBps = (mint: string) => {
+    const next = queue.then(() => getLiveSpotCostBps(mint));
+    queue = next.catch(() => null);
+    return next;
+  };
+  const options = await Promise.all(
+    priced.map(async ({ token, mint, underlyingId, tokenId, staked }) => {
+      const stored = storedSpotCostBps(quotes[marginQuoteKey(mint)], mint, nowSeconds);
+      const [rate, history, liquidity, spotCostBps] = await Promise.all([
+        staked ? fetchStakePoolRate(token.symbol).catch(orEmpty(`${token.symbol} stake pool`, null)) : null,
+        staked && tokenId && underlyingId
+          ? Promise.all([getPriceHistory(tokenId, STAKING_YIELD_DAYS), getPriceHistory(underlyingId, STAKING_YIELD_DAYS)]).catch(
+              orEmpty(`${token.symbol} price history`, null)
+            )
+          : null,
+        getExitLiquidityUsd(mint).catch(orEmpty(`${token.symbol} exit liquidity`, null)),
+        stored ?? liveCostBps(mint).catch(orEmpty(`${token.symbol} Jupiter round trip`, null)),
+      ]);
+      return marginOption(token, {
+        exchangeRate: rate,
+        stakingYield: history ? stakingYieldFromHistory(history[0], history[1]) : null,
+        tokenUsd: tokenId ? (prices[tokenId] ?? null) : null,
+        underlyingUsd: underlyingId ? (prices[underlyingId] ?? null) : null,
+        exitLiquidityUsd: liquidity,
+        nativeMint: mint,
+        spotCostBps,
+        buildable: isMarginBuildable(token.symbol),
+      });
+    })
+  );
+  return options.filter((o): o is MarginOption => o !== null);
+}
+
+/**
+ * Earn's rows: standard hedges on Phoenix markets whose spot token passed the
+ * Jupiter checks and that pay after fees, and efficient hedges on every
+ * Phoenix market a margin token backs, with CoinGecko checks and grades.
  */
 export async function getSpotRows(): Promise<SpotData> {
   "use cache";
   cacheLife({ stale: 60, revalidate: 120, expire: 3600 });
-  const [data, stored, medians] = await Promise.all([
+  const [data, stored, medians, registry, leverageTiers] = await Promise.all([
     getMarketData(),
     getStored(),
     getMarketMedians().catch(orEmpty("Market median", {} as Record<string, Benchmark>)),
+    fetchCollateralAssets().catch(orEmpty("Phoenix collateral registry", [] as MarginAsset[])),
+    phoenixLeverageTiers().catch(orEmpty("Phoenix leverage tiers", {} as PhoenixLeverageTiers)),
   ]);
   const input = { markets: data.markets, spotMints: data.spotMints, ...stored, now: new Date() };
-  const targets: CheckTarget[] = buildSpotRows(input).map((r) => ({
+  const standard: CheckTarget[] = buildSpotRows(input).map((r) => ({
     key: r.asset.key,
     kind: r.asset.kind,
     symbol: r.symbol,
     coinId: data.spotCoinIds[r.asset.key] ?? null,
     mint: data.spotMints[r.asset.key] ?? null,
   }));
-  const checkInputs = await loadCheckInputs(targets, medians);
+  // Markets a margin token backs that have no standard row: their coin's price for the basis; exit liquidity is the token's.
+  const backed: CheckTarget[] = data.markets.flatMap((m) =>
+    m.venue.id === SPOT_PERP_VENUE_ID &&
+    m.asset.kind === "coin" &&
+    registry.some((a) => a.perpSymbol === m.symbol.toUpperCase()) &&
+    !standard.some((t) => t.key === m.asset.key)
+      ? [{ key: m.asset.key, kind: m.asset.kind, symbol: m.symbol, coinId: m.asset.id, mint: null }]
+      : []
+  );
+  const [checkInputs, marginOptions] = await Promise.all([
+    loadCheckInputs([...standard, ...backed], medians),
+    loadMarginOptions(registry, data, stored.quotes),
+  ]);
   return {
     fetchedAt: data.fetchedAt,
-    rows: buildSpotRows({ ...input, checkInputs }),
+    rows: buildSpotRows({ ...input, checkInputs, marginOptions, leverageTiers }),
+    efficientRows: buildEfficientRows({
+      markets: data.markets,
+      weeks: stored.weeks,
+      dayAgoRates: stored.dayAgoRates,
+      now: input.now,
+      marginOptions,
+      checkInputs,
+      quotes: stored.quotes,
+      spotMints: data.spotMints,
+      leverageTiers,
+    }),
     logos: data.logos,
   };
 }

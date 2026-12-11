@@ -25,6 +25,8 @@ export function hedgeCheckList(
   opts: {
     /** A tokenised stock: its peg to the stock is checked. */
     tokenised: boolean;
+    /** The margin token of an efficient hedge: its peg to its coin is checked. */
+    margin?: string;
   }
 ): CheckLine[] {
   const { lasting, exitLiquidity, basis, peg } = checks;
@@ -53,7 +55,15 @@ export function hedgeCheckList(
       detail: basis ? `${basisText(basis)}${basis.flagged ? ": the short starts below spot" : ""}.` : NO_DATA,
     },
   ];
-  if (opts.tokenised) {
+  if (opts.margin) {
+    lines.push({
+      key: "peg",
+      label: "Margin peg",
+      short: "Peg",
+      state: peg ? (peg.flagged ? "warn" : "pass") : "none",
+      detail: peg ? `Peg gap ${formatPercent(peg.gap, { signed: true, decimals: 2 })} between ${opts.margin} and its coin.` : NO_DATA,
+    });
+  } else if (opts.tokenised) {
     lines.push({
       key: "peg",
       label: "Stock peg",

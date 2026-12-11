@@ -11,12 +11,14 @@ export function Segmented<T extends string>({
   options,
   onChange,
   itemClassName,
+  className,
 }: {
   label: string;
   value: T;
-  options: readonly { value: T; label: string }[];
+  options: readonly { value: T; label: string; disabled?: boolean }[];
   onChange: (value: T) => void;
   itemClassName?: string;
+  className?: string;
 }) {
   return (
     <ToggleGroup
@@ -27,14 +29,15 @@ export function Segmented<T extends string>({
         if (next.length > 0) onChange(next[0] as T);
       }}
       spacing={0.5}
-      className="rounded-[10px] bg-muted p-[3px]"
+      className={cn("rounded-[10px] bg-muted p-[3px]", className)}
     >
       {options.map((o) => (
         <ToggleGroupItem
           key={o.value}
           value={o.value}
+          disabled={o.disabled}
           className={cn(
-            "h-auto min-h-[30px] rounded-md px-3 py-1 text-sm font-medium text-muted-foreground hover:bg-transparent aria-pressed:bg-card aria-pressed:text-foreground aria-pressed:shadow-sm max-sm:min-h-11 max-sm:min-w-11",
+            "h-auto min-h-[30px] rounded-md px-3 py-1 text-sm font-medium text-muted-foreground hover:bg-transparent aria-pressed:bg-card aria-pressed:text-foreground aria-pressed:shadow-sm disabled:opacity-50 max-sm:min-h-11 max-sm:min-w-11",
             itemClassName
           )}
         >

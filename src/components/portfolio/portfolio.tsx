@@ -11,6 +11,7 @@ import { PageHeading } from "@/components/page-heading";
 import { RiskLine } from "@/components/risk-line";
 import { CloseDialog } from "@/components/portfolio/close-dialog";
 import { Segmented } from "@/components/scanner/segmented";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { solscanTransactionUrl } from "@/lib/hedge-flow";
@@ -19,6 +20,7 @@ import {
   formatDateTime,
   formatDecimalDays,
   formatInteger,
+  formatLeverage,
   formatMinutes,
   formatPercent,
   formatTokenAmount,
@@ -56,7 +58,7 @@ export function Portfolio() {
   const wallet = publicKey?.toBase58() ?? null;
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   const [reload, setReload] = useState(0);
-  const [closing, setClosing] = useState<{ symbol: string; session: number; open: boolean } | null>(null);
+  const [closing, setClosing] = useState<{ symbol: string; margin: string; session: number; open: boolean } | null>(null);
 
   useEffect(() => {
     if (!wallet) return;
@@ -102,12 +104,16 @@ export function Portfolio() {
           </Button>
         </div>
       ) : (
-        <PortfolioBody view={current.view} onClose={(symbol) => setClosing((c) => ({ symbol, session: (c?.session ?? 0) + 1, open: true }))} />
+        <PortfolioBody
+          view={current.view}
+          onClose={(card) => setClosing((c) => ({ symbol: card.symbol, margin: card.margin, session: (c?.session ?? 0) + 1, open: true }))}
+        />
       )}
       {closing && (
         <CloseDialog
           key={closing.session}
           symbol={closing.symbol}
+          margin={closing.margin}
           open={closing.open}
           onOpenChange={(open) => setClosing((c) => (c ? { ...c, open } : c))}
           onClosed={() => setReload((n) => n + 1)}
@@ -117,7 +123,7 @@ export function Portfolio() {
   );
 }
 
-function PortfolioBody({ view, onClose }: { view: PortfolioView; onClose: (symbol: string) => void }) {
+function PortfolioBody({ view, onClose }: { view: PortfolioView; onClose: (card: HedgeCard) => void }) {
   return (
     <>
       <Equity view={view} />
@@ -133,9 +139,15 @@ function PortfolioBody({ view, onClose }: { view: PortfolioView; onClose: (symbo
           value={formatUsdFine(view.fundingEarnedUsd, { signed: true })}
           className={view.fundingEarnedUsd > 0 ? "text-positive" : view.fundingEarnedUsd < 0 ? "text-destructive" : undefined}
         />
+        <Stat
+          label="Staking earned"
+          value={view.stakingEarnedUsd === null ? <Missing reason="A stake pool isn't answering" /> : formatUsdFine(view.stakingEarnedUsd, { signed: true })}
+          className={view.stakingEarnedUsd !== null && view.stakingEarnedUsd > 0 ? "text-positive" : undefined}
+        />
       </dl>
       <p className="-mt-1 text-[13px] text-muted-foreground">
-        Totals cover open hedges. Funding from closed hedges is listed in History.
+        Totals cover open hedges. Staking is what a staked token held as margin earned since you bought it, apart from funding. Funding
+        from closed hedges is listed in History.
       </p>
       <RiskLine />
 
@@ -149,7 +161,7 @@ function PortfolioBody({ view, onClose }: { view: PortfolioView; onClose: (symbo
           .
         </p>
       ) : (
-        view.cards.map((card) => <HedgeCardView key={card.symbol} card={card} onClose={() => onClose(card.symbol)} />)
+        view.cards.map((card) => <HedgeCardView key={card.symbol} card={card} onClose={() => onClose(card)} />)
       )}
 
       <h2 id="pf-history" className="mt-2 text-lg font-semibold">
@@ -250,15 +262,27 @@ const riskLabel = (state: string) => {
 
 function HedgeCardView({ card, onClose }: { card: HedgeCard; onClose: () => void }) {
   const { symbol, short } = card;
+  const efficient = card.margin !== "usdc";
+  // An efficient hedge's spot leg is its margin token, held on Phoenix.
+  const spotToken = efficient ? card.margin : symbol;
   const healthy = short?.riskState === "healthy";
   const tokens = (n: number) => formatTokenAmount(n, TOKEN_DECIMALS_SHOWN);
+  const riseAway = card.liquidationRise === null ? null : `${formatPercent(card.liquidationRise, { decimals: 0 })} price rise away`;
   return (
     <article aria-label={`${symbol} hedge on Phoenix`} className={cn(CARD, "flex flex-wrap items-center gap-4 p-4")}>
       <div className="flex-[1_1_240px]">
-        <h3 className="text-base font-semibold">{symbol} hedge · Phoenix</h3>
+        <div className="flex flex-wrap items-center gap-2">
+          <h3 className="text-base font-semibold">{symbol} hedge · Phoenix</h3>
+          {efficient && (
+            <Badge variant="secondary" className="text-[13px]">
+              {card.margin} margin
+            </Badge>
+          )}
+        </div>
         <p className="mt-0.5 text-[13px] text-muted-foreground">
-          {tokens(card.spot.units)} {symbol} spot +{" "}
-          {short ? `${tokens(short.size)} ${symbol}-PERP short` : "no Phoenix short"} · opened {formatDateTime(card.openedAt)}
+          {tokens(card.spot.units)} {spotToken} {efficient ? "on Phoenix" : "spot"} +{" "}
+          {short ? `${tokens(short.size)} ${symbol}-PERP short` : "no Phoenix short"}
+          {card.leverage !== null && ` · ${formatLeverage(card.leverage)}`} · opened {formatDateTime(card.openedAt)}
         </p>
       </div>
       <div className="flex-[1_1_160px]">
@@ -279,7 +303,7 @@ function HedgeCardView({ card, onClose }: { card: HedgeCard; onClose: () => void
           <div className={cn("flex items-center gap-1.5 font-semibold", healthy ? "text-positive" : "text-warning")}>
             {healthy ? <Check aria-hidden="true" className="size-3.5" strokeWidth={3} /> : <TriangleAlert aria-hidden="true" className="size-3.5" />}
             {riskLabel(short.riskState)}
-            {card.liquidationDistance !== null && ` · ${formatPercent(card.liquidationDistance, { decimals: 0 })} from liquidation`}
+            {riseAway && ` · ${riseAway}`}
           </div>
         ) : (
           <div className="font-semibold text-warning">Phoenix shows no {symbol} short</div>
@@ -296,8 +320,11 @@ function HedgeCardView({ card, onClose }: { card: HedgeCard; onClose: () => void
       </Button>
 
       <dl className="grid w-full gap-x-4 gap-y-3 border-t pt-3 sm:grid-cols-2">
-        <Detail term="Spot · Jupiter" tone={card.spot.pnlUsd === null ? undefined : card.spot.pnlUsd >= 0 ? "positive" : "negative"}>
-          {tokens(card.spot.units)} {symbol} · {formatUsd(card.spot.costUsd)} → {card.spot.valueUsd === null ? "—" : formatUsdFine(card.spot.valueUsd)}
+        <Detail
+          term={efficient ? `Spot · ${card.margin} on Phoenix` : "Spot · Jupiter"}
+          tone={card.spot.pnlUsd === null ? undefined : card.spot.pnlUsd >= 0 ? "positive" : "negative"}
+        >
+          {tokens(card.spot.units)} {spotToken} · {formatUsd(card.spot.costUsd)} → {card.spot.valueUsd === null ? "—" : formatUsdFine(card.spot.valueUsd)}
           {card.spot.pnlUsd !== null && ` · ${formatUsdFine(card.spot.pnlUsd, { signed: true })}`}
         </Detail>
         <Detail term="Short · Phoenix" tone={short?.pnlUsd == null ? undefined : short.pnlUsd >= 0 ? "positive" : "negative"}>
@@ -316,6 +343,11 @@ function HedgeCardView({ card, onClose }: { card: HedgeCard; onClose: () => void
         <Detail term="Funding earned" tone={short && short.fundingUsd > 0 ? "positive" : undefined}>
           {short ? formatUsdFine(short.fundingUsd, { signed: true }) : "—"}
         </Detail>
+        {card.kind === "staked" && (
+          <Detail term="Staking earned" tone={card.stakingUsd !== null && card.stakingUsd > 0 ? "positive" : undefined}>
+            {card.stakingUsd === null ? <Missing reason={`${card.margin}'s stake pool isn't answering`} /> : formatUsdFine(card.stakingUsd, { signed: true })}
+          </Detail>
+        )}
         <Detail term="Fees paid">{formatUsdFine(-card.feesUsd)}</Detail>
         <Detail term="Net PnL" tone={card.netPnlUsd === null ? undefined : card.netPnlUsd >= 0 ? "positive" : "negative"}>
           {card.netPnlUsd === null ? "—" : formatUsdFine(card.netPnlUsd, { signed: true })}
@@ -328,8 +360,41 @@ function HedgeCardView({ card, onClose }: { card: HedgeCard; onClose: () => void
         <Detail term="Fees paid back in">
           {card.breakEvenDays === null ? "Not at today's rate" : card.breakEvenDays === 0 ? "Paid back" : formatDecimalDays(card.breakEvenDays)}
         </Detail>
-        <Detail term="Liquidation price">{short?.liquidationUsd == null ? "—" : formatUsd(short.liquidationUsd)}</Detail>
+        <Detail term="Leverage">
+          {card.leverage === null ? <Missing reason={`Phoenix's haircut on ${card.margin} isn't available`} /> : formatLeverage(card.leverage)}
+        </Detail>
+        <Detail term="Liquidation price">
+          {short?.liquidationUsd == null ? "—" : formatUsd(short.liquidationUsd)}
+          {riseAway && ` · ${riseAway}`}
+        </Detail>
+        {efficient && card.margin !== "SOL" && (
+          <Detail term="Peg · via CoinGecko" tone={card.peg?.flagged ? "warning" : undefined}>
+            {card.peg === null ? (
+              <Missing reason="CoinGecko has no price for it right now" />
+            ) : (
+              `${formatPercent(card.peg.gap, { signed: true, decimals: 2 })} vs ${symbol}${card.kind === "staked" ? " × stake rate" : ""}`
+            )}
+          </Detail>
+        )}
       </dl>
+
+      {efficient && (card.peg?.flagged || card.marginUsd === 0) && (
+        <ul className="flex w-full flex-col gap-1 text-[13px] text-warning">
+          {card.peg?.flagged && (
+            <li className="flex items-start gap-1.5">
+              <TriangleAlert aria-hidden="true" className="mt-0.5 size-3.5 flex-none" />
+              {card.margin} trades {formatPercent(Math.abs(card.peg.gap), { decimals: 2 })} {card.peg.gap < 0 ? "below" : "above"} what it&apos;s
+              worth in {symbol} on CoinGecko.
+            </li>
+          )}
+          {card.marginUsd === 0 && (
+            <li className="flex items-start gap-1.5">
+              <TriangleAlert aria-hidden="true" className="mt-0.5 size-3.5 flex-none" />
+              If {card.margin}&apos;s price feed stalls, the short can be liquidated.
+            </li>
+          )}
+        </ul>
+      )}
 
       <div className="flex w-full flex-wrap gap-x-4 border-t pt-2">
         {card.openSignatures.map((signature, i) => (
@@ -350,7 +415,7 @@ function HedgeCardView({ card, onClose }: { card: HedgeCard; onClose: () => void
   );
 }
 
-function Detail({ term, tone, children }: { term: string; tone?: "positive" | "negative"; children: React.ReactNode }) {
+function Detail({ term, tone, children }: { term: string; tone?: "positive" | "negative" | "warning"; children: React.ReactNode }) {
   return (
     <div>
       <dt className="text-[13px] text-muted-foreground">{term}</dt>
@@ -358,7 +423,8 @@ function Detail({ term, tone, children }: { term: string; tone?: "positive" | "n
         className={cn(
           "font-mono text-sm",
           tone === "positive" && "text-positive",
-          tone === "negative" && "text-destructive"
+          tone === "negative" && "text-destructive",
+          tone === "warning" && "text-warning"
         )}
       >
         {children}
@@ -374,11 +440,12 @@ function detail(row: HistoryRow): string {
   const tokens = (n: number) => formatTokenAmount(n, TOKEN_DECIMALS_SHOWN);
   if (row.kind === "funding") return `${row.symbol}-PERP ${row.side} on Phoenix`;
   if (row.kind === "opened") {
-    const spot = `Bought ${tokens(row.spotUnits)} ${row.symbol} on Jupiter`;
+    const margin = row.spotToken === row.symbol ? "" : " as Phoenix margin";
+    const spot = `Bought ${tokens(row.spotUnits)} ${row.spotToken} on Jupiter${margin}`;
     return `${spot}, shorted ${tokens(row.shortSize)} ${row.symbol}-PERP on Phoenix at ${formatUsd(row.priceUsd)} · fees ${formatUsdFine(row.feesUsd)}`;
   }
   const funding = row.fundingUsd === null ? "" : ` · funding ${formatUsdFine(row.fundingUsd, { signed: true })}`;
-  return `Sold ${tokens(row.spotUnits)} ${row.symbol} on Jupiter, bought back ${tokens(row.shortSize)} ${row.symbol}-PERP at ${formatUsd(row.priceUsd)}${funding} · fees ${formatUsdFine(row.feesUsd)}`;
+  return `Sold ${tokens(row.spotUnits)} ${row.spotToken} on Jupiter, bought back ${tokens(row.shortSize)} ${row.symbol}-PERP at ${formatUsd(row.priceUsd)}${funding} · fees ${formatUsdFine(row.feesUsd)}`;
 }
 
 function History({ rows }: { rows: HistoryRow[] }) {

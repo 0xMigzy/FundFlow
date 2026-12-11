@@ -33,6 +33,10 @@ const built: Extract<HedgeBuild, { ok: true }> = {
     computeUnitLimit: 362_842,
     bytes: 1_100,
     accounts: 40,
+    leverage: 1,
+    maxLeverage: 5,
+    liquidationPriceUsd: 119.16,
+    liquidationRise: 0.9608,
   },
 };
 const preview: HedgeFlowState = { step: "preview", build: built };

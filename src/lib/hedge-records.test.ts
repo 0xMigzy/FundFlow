@@ -1,10 +1,13 @@
 import { createClient, type Client } from "@libsql/client";
+import { getBase58Decoder } from "@solana/kit";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import efficientOpenJson from "./__fixtures__/hedge/efficient-open.json";
 import positions from "./__fixtures__/hedge/phoenix-positions.json";
 import tradesHistory from "./__fixtures__/hedge/phoenix-trades-history.json";
 import closeSimulation from "./__fixtures__/hedge/simulation-close-ok.json";
 import openTx from "./__fixtures__/hedge/transaction-hedge-open-sol.json";
 import {
+  openedSpot,
   findClosedPositionFunding,
   findPhoenixFill,
   hedgeCloseFromTransaction,
@@ -31,6 +34,7 @@ const open: HedgeOpen = {
   signature: SIGNATURE,
   wallet: WALLET,
   symbol: "SOL",
+  margin: "usdc",
   spotMint: SOL_MINT,
   spotDecimals: 9,
   spotUnits: "161500645",
@@ -42,6 +46,42 @@ const open: HedgeOpen = {
   feesUsd: 0.00347 + 0.000007558 * 62,
   networkFeeLamports: 7_558,
   openedAt: 1_796_825_849,
+  stakeRate: null,
+};
+
+// An efficient open in a transaction's shape, from the simulated $10 JitoSOL hedge
+// (efficient-open.json): 10 USDC → 0.126885578 JitoSOL paid into Phoenix custody, 2 USDC top-up.
+const USDC = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
+const JITOSOL = "J1toso1uCk3RLmjorhTtrVwY9HJ7X8V9yYac6Y7kGCPn";
+const CUSTODY_OWNER = efficientOpenJson.sink.before.find((ix) => ix.programAddress.startsWith("AToken"))!.accounts[2].address;
+const jupiterReturn = (units: bigint) => {
+  const data = Buffer.alloc(8);
+  data.writeBigUInt64LE(units);
+  return `Program return: JUP6LkbZbjS1jKKwapdHNy74zcZ3tLUZoi5QNyVTaV4 ${data.toString("base64")}`;
+};
+const efficientOpenTx = {
+  blockTime: 1_796_910_000,
+  meta: {
+    err: null,
+    fee: 7_000,
+    logMessages: [jupiterReturn(126_885_578n), "Program log: Phoenix Eternal: SyncSpot", "Program log: Transferring 2000000 tokens to global vault"],
+    preTokenBalances: [{ mint: USDC, owner: WALLET, uiTokenAmount: { amount: "14070406" } }],
+    postTokenBalances: [
+      { mint: USDC, owner: WALLET, uiTokenAmount: { amount: "2070406" } },
+      { mint: JITOSOL, owner: CUSTODY_OWNER, uiTokenAmount: { amount: "126885578" } },
+    ],
+  },
+  transaction: { signatures: ["EFFICIENT"], message: { accountKeys: [WALLET] } },
+};
+const efficientFill = { signature: "EFFICIENT", symbol: "SOL", baseDelta: -0.17, priceUsd: 59.98, feesUsd: 0.00357 };
+// Native SOL goes to the wallet's Phoenix trader account with a System Program transfer (accounts: wallet, trader account).
+const TRADER_ACCOUNT = "8B5r2wW4cUHKjpVcGTrC4huzQRkwif5EU27jQxm1m4EN";
+const SYSTEM = "11111111111111111111111111111111";
+const solTransferIx = (lamports: bigint) => {
+  const data = Buffer.alloc(12);
+  data.writeUInt32LE(2, 0);
+  data.writeBigUInt64LE(lamports, 4);
+  return { programIdIndex: 2, accounts: [0, 1], data: getBase58Decoder().decode(data) };
 };
 
 describe("findPhoenixFill", () => {
@@ -71,18 +111,66 @@ describe("findClosedPositionFunding", () => {
 });
 
 describe("hedgeOpenFromTransaction", () => {
+  const accounts = { custodyOwner: CUSTODY_OWNER, traderAccount: TRADER_ACCOUNT };
+
   it("reads both legs of the hedge from the transaction and its Phoenix fill", () => {
     const fill = findPhoenixFill(tradesHistory, SIGNATURE)!;
-    expect(hedgeOpenFromTransaction({ transaction: openTx, fill, spotMint: SOL_MINT, spotDecimals: 9, solPriceUsd: 62 })).toEqual(open);
+    const opened = openedSpot(openTx, accounts);
+    expect(opened).toEqual({ via: "swap", units: 161_500_645n });
+    expect(hedgeOpenFromTransaction({ transaction: openTx, fill, spotMint: SOL_MINT, spotDecimals: 9, solPriceUsd: 62, opened })).toEqual(open);
   });
 
-  it("refuses a transaction that failed, or one without a Jupiter swap", () => {
-    const fill = findPhoenixFill(tradesHistory, SIGNATURE)!;
-    const read = (transaction: unknown) => () => hedgeOpenFromTransaction({ transaction, fill, spotMint: SOL_MINT, spotDecimals: 9, solPriceUsd: 62 });
+  it("refuses a transaction that failed, or one that shows no spot at all", () => {
     const failed = { ...openTx, meta: { ...openTx.meta, err: { InstructionError: [8, { Custom: 24578 }] } } };
-    expect(read(failed)).toThrow("failed on-chain");
+    expect(() => openedSpot(failed, accounts)).toThrow("failed on-chain");
     const noSwap = { ...openTx, meta: { ...openTx.meta, logMessages: openTx.meta.logMessages.filter((l) => !l.startsWith("Program return: JUP6")) } };
-    expect(read(noSwap)).toThrow("no Jupiter swap");
+    expect(() => openedSpot(noSwap, accounts)).toThrow("no Jupiter swap");
+  });
+
+  it("records an efficient hedge: the JitoSOL that reached Phoenix custody, the top-up and the stake-pool rate", () => {
+    const opened = openedSpot(efficientOpenTx, accounts);
+    expect(opened).toEqual({ via: "custody", mint: JITOSOL, units: 126_885_578n });
+    const marginToken = { symbol: "JitoSOL", stakeRate: 1.3159689 };
+    expect(
+      hedgeOpenFromTransaction({ transaction: efficientOpenTx, fill: efficientFill, spotMint: JITOSOL, spotDecimals: 9, solPriceUsd: 60, opened, marginToken })
+    ).toEqual({
+      signature: "EFFICIENT",
+      wallet: WALLET,
+      symbol: "SOL",
+      margin: "JitoSOL",
+      spotMint: JITOSOL,
+      spotDecimals: 9,
+      spotUnits: "126885578",
+      // 12 USDC left the wallet: 10 for the swap, 2 for the top-up.
+      spotCostUnits: "10000000",
+      marginUnits: "2000000",
+      shortSize: "0.17",
+      shortEntryUsd: 59.98,
+      feesUsd: 0.00357 + 0.000007 * 60,
+      networkFeeLamports: 7_000,
+      openedAt: 1_796_910_000,
+      stakeRate: 1.3159689,
+    });
+  });
+
+  it("records native SOL bought as margin: the lamports moved to the trader account, at their share of the swap's cost", () => {
+    // Jupiter returned 0.1691 SOL; the wallet moved the guaranteed 0.1674 SOL to Phoenix.
+    const tx = {
+      ...efficientOpenTx,
+      meta: { ...efficientOpenTx.meta, logMessages: [jupiterReturn(169_100_000n), "Program log: Transferring 2000000 tokens to global vault"], postTokenBalances: [efficientOpenTx.meta.postTokenBalances[0]] },
+      transaction: { ...efficientOpenTx.transaction, message: { accountKeys: [WALLET, TRADER_ACCOUNT, SYSTEM], instructions: [solTransferIx(167_400_000n)] } },
+    };
+    const opened = openedSpot(tx, accounts);
+    expect(opened).toEqual({ via: "native", units: 167_400_000n });
+    const marginToken = { symbol: "SOL", stakeRate: null };
+    expect(hedgeOpenFromTransaction({ transaction: tx, fill: efficientFill, spotMint: SOL_MINT, spotDecimals: 9, solPriceUsd: 60, opened, marginToken })).toMatchObject({
+      margin: "SOL",
+      spotUnits: "167400000",
+      // 10 USDC × 167.4 ÷ 169.1
+      spotCostUnits: "9899467",
+      marginUnits: "2000000",
+      stakeRate: null,
+    });
   });
 });
 
@@ -113,6 +201,24 @@ describe("hedgeCloseFromTransaction", () => {
       networkFeeLamports: 9_100,
       realisedFundingUsd: 0.0123,
     });
+  });
+
+  it("reads an efficient close's USDC withdrawal from the wallet's USDC beyond the JitoSOL sale", () => {
+    const efficientClose = {
+      blockTime: 1_796_990_000,
+      meta: {
+        err: null,
+        fee: 8_000,
+        logMessages: [jupiterReturn(9_977_791n)],
+        preTokenBalances: [{ mint: USDC, owner: WALLET, uiTokenAmount: { amount: "2070406" } }],
+        postTokenBalances: [{ mint: USDC, owner: WALLET, uiTokenAmount: { amount: String(2_070_406 + 9_977_791 + 1_894_447) } }],
+      },
+      transaction: { signatures: ["EFFICIENT-CLOSE"], message: { accountKeys: [WALLET] } },
+    };
+    const buyBack = { signature: "EFFICIENT-CLOSE", symbol: "SOL", baseDelta: 0.17, priceUsd: 60.01, feesUsd: 0.00357 };
+    expect(
+      hedgeCloseFromTransaction({ transaction: efficientClose, fill: buyBack, spotUnits: "126625989", realisedFundingUsd: null, solPriceUsd: 60, fromBalances: true })
+    ).toMatchObject({ spotUnits: "126625989", spotProceedsUnits: "9977791", withdrawnUnits: "1894447" });
   });
 });
 
@@ -146,7 +252,30 @@ describe("hedges table", () => {
     expect(await walletsWithOpenHedges(db)).toEqual([WALLET]);
   });
 
-  it("saves into a table that still has the retired margin, stake-rate and origin columns", async () => {
+  it("stores an efficient hedge's margin token and stake-pool rate", async () => {
+    const efficient: HedgeOpen = { ...open, signature: "EFFICIENT", margin: "JitoSOL", spotUnits: "126885578", stakeRate: 1.3159689 };
+    await saveHedgeOpen(db, efficient);
+    expect((await loadHedges(db, WALLET)).open).toEqual([efficient]);
+  });
+
+  it("adds the efficient hedge's columns to a table created before them, reading old hedges as standard", async () => {
+    const old = createClient({ url: ":memory:" });
+    await old.execute(`CREATE TABLE hedges (
+      signature TEXT PRIMARY KEY, wallet TEXT NOT NULL, symbol TEXT NOT NULL, spot_mint TEXT NOT NULL, spot_decimals INTEGER NOT NULL,
+      spot_units TEXT NOT NULL, spot_cost_units TEXT NOT NULL, margin_units TEXT NOT NULL, short_size TEXT NOT NULL,
+      short_entry_usd REAL NOT NULL, fees_usd REAL NOT NULL, network_fee_lamports INTEGER NOT NULL, opened_at INTEGER NOT NULL, close_signature TEXT
+    )`);
+    await old.execute({
+      sql: "INSERT INTO hedges VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)",
+      args: [SIGNATURE, WALLET, "SOL", SOL_MINT, 9, "161500645", "10000000", "10000000", "0.16", 61.95, open.feesUsd, 7_558, 1_796_825_849],
+    });
+    await migrateHedges(old);
+    await migrateHedges(old);
+    expect((await loadHedges(old, WALLET)).open).toEqual([open]);
+    old.close();
+  });
+
+  it("saves into a table that still has the retired origin column", async () => {
     const old = createClient({ url: ":memory:" });
     await old.execute(`CREATE TABLE hedges (
       signature TEXT PRIMARY KEY, wallet TEXT NOT NULL, symbol TEXT NOT NULL, spot_mint TEXT NOT NULL, spot_decimals INTEGER NOT NULL,

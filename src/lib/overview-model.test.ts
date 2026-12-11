@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { AssetInfo, RwaInfo } from "./coingecko";
-import { howItWorksFigures, summarizeCategories, toMarkets } from "./overview-model";
+import { howItWorksFigures, overviewReturn, summarizeCategories, toMarkets } from "./overview-model";
 import type { IntervalTicker } from "./funding-intervals";
 import { venueById } from "./venues";
 
@@ -117,14 +117,28 @@ describe("howItWorksFigures", () => {
     // Spot and short of $1,000 each plus $1,000 of USDC margin.
     expect(figures.hedge).toMatchObject({ spotUsd: 1000, perpUsd: 1000, marginUsd: 1000, capitalUsd: 2000, exposureUsd: 0 });
     expect(figures.hedge.feesUsd).toBeCloseTo(2.55, 9);
-    expect(figures.week.cumulativeUsd).toHaveLength(7);
-    expect(figures.week.cumulativeUsd[0]).toBeCloseTo(1.44, 9);
-    expect(figures.week.earnedUsd).toBeCloseTo(10.08, 9);
-    expect(figures.week.netUsd).toBeCloseTo(10.08 - 2.55, 9);
+    // A 30-day hold at 0.006%/h: $1.44 a day, charted in 7 even steps.
+    expect(figures.hold.days).toBe(30);
+    expect(figures.hold.cumulativeUsd).toHaveLength(7);
+    expect(figures.hold.cumulativeUsd[0]).toBeCloseTo((1.44 * 30) / 7, 9);
+    expect(figures.hold.cumulativeUsd[6]).toBeCloseTo(43.2, 9);
+    expect(figures.hold.earnedUsd).toBeCloseTo(43.2, 9);
+    expect(figures.hold.netUsd).toBeCloseTo(43.2 - 2.55, 9);
+    // ($43.20 − $2.55) ÷ $2,000 × 365 ÷ 30
+    expect(figures.hold.returnOnCapital).toBeCloseTo(((43.2 - 2.55) / 2000) * (365 / 30), 9);
   });
 
   it("still shows the hedge's Phoenix rate when no market data matches the coin", () => {
     const figures = howItWorksFigures(row, []);
     expect(figures.rates).toEqual([{ venue: row.venue, apr: jup.apr, share: 1 }]);
+  });
+});
+
+describe("overviewReturn", () => {
+  it("is Earn's return at a 30-day hold and 1×, matching How it works", () => {
+    const jup = find("phoenix", "JUP");
+    const row = { hourlyRate: jup.hourlyRate, feesBps: 25.5, stakingYield: null, capitalPerDollar: 2, marginOption: null };
+    const figures = howItWorksFigures({ asset: jup.asset, venue: { id: "phoenix", name: "Phoenix" }, apr: jup.apr, hourlyRate: jup.hourlyRate, feesBps: 25.5 }, markets);
+    expect(overviewReturn(row).returnOnCapital).toBeCloseTo(figures.hold.returnOnCapital!, 12);
   });
 });

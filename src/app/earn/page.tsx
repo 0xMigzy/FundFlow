@@ -32,5 +32,5 @@ async function EarnResults({ searchParams }: { searchParams: SearchParams }) {
     return <ScannerUnavailable id="earn-title" copy={EARN_COPY} />;
   }
   // Keyed by the coin so following another `?coin=` link while on Earn resets the search.
-  return <SpotScanner key={query} rows={data.rows} fetchedAt={data.fetchedAt} initialQuery={query} />;
+  return <SpotScanner key={query} rows={data.rows} efficientRows={data.efficientRows} fetchedAt={data.fetchedAt} initialQuery={query} />;
 }

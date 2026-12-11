@@ -1,0 +1,206 @@
+[
+  {
+    "symbol": "METADAO",
+    "baseLotsDecimals": 1,
+    "takerFee": 0.00035,
+    "leverageTiers": [
+      {
+        "maxLeverage": 3.0,
+        "maxSizeBaseLots": 518700,
+        "limitOrderRiskFactor": 100.0,
+        "limitOrderRiskFactorBps": 10000
+      },
+      {
+        "maxLeverage": 1.0,
+        "maxSizeBaseLots": 518710,
+        "limitOrderRiskFactor": 100.0,
+        "limitOrderRiskFactorBps": 10000
+      },
+      {
+        "maxLeverage": 1.0,
+        "maxSizeBaseLots": 518720,
+        "limitOrderRiskFactor": 100.0,
+        "limitOrderRiskFactorBps": 10000
+      },
+      {
+        "maxLeverage": 1.0,
+        "maxSizeBaseLots": 518730,
+        "limitOrderRiskFactor": 100.0,
+        "limitOrderRiskFactorBps": 10000
+      }
+    ],
+    "riskFactors": {
+      "maintenanceBps": 5000
+    }
+  },
+  {
+    "symbol": "SOL",
+    "baseLotsDecimals": 2,
+    "takerFee": 0.00035,
+    "leverageTiers": [
+      {
+        "maxLeverage": 25.0,
+        "maxSizeBaseLots": 32164684,
+        "limitOrderRiskFactor": 100.0,
+        "limitOrderRiskFactorBps": 10000
+      },
+      {
+        "maxLeverage": 1.0,
+        "maxSizeBaseLots": 32164685,
+        "limitOrderRiskFactor": 100.0,
+        "limitOrderRiskFactorBps": 10000
+      },
+      {
+        "maxLeverage": 1.0,
+        "maxSizeBaseLots": 32164686,
+        "limitOrderRiskFactor": 100.0,
+        "limitOrderRiskFactorBps": 10000
+      },
+      {
+        "maxLeverage": 1.0,
+        "maxSizeBaseLots": 32164687,
+        "limitOrderRiskFactor": 100.0,
+        "limitOrderRiskFactorBps": 10000
+      }
+    ],
+    "riskFactors": {
+      "maintenanceBps": 5000
+    }
+  },
+  {
+    "symbol": "TSLA",
+    "baseLotsDecimals": 3,
+    "takerFee": 0.00035,
+    "leverageTiers": [
+      {
+        "maxLeverage": 20.0,
+        "maxSizeBaseLots": 13602112,
+        "limitOrderRiskFactor": 100.0,
+        "limitOrderRiskFactorBps": 10000
+      },
+      {
+        "maxLeverage": 1.0,
+        "maxSizeBaseLots": 13602113,
+        "limitOrderRiskFactor": 100.0,
+        "limitOrderRiskFactorBps": 10000
+      },
+      {
+        "maxLeverage": 1.0,
+        "maxSizeBaseLots": 13602114,
+        "limitOrderRiskFactor": 100.0,
+        "limitOrderRiskFactorBps": 10000
+      },
+      {
+        "maxLeverage": 1.0,
+        "maxSizeBaseLots": 13602115,
+        "limitOrderRiskFactor": 100.0,
+        "limitOrderRiskFactorBps": 10000
+      }
+    ],
+    "riskFactors": {
+      "maintenanceBps": 5000
+    }
+  },
+  {
+    "symbol": "BTC",
+    "baseLotsDecimals": 4,
+    "takerFee": 0.00035,
+    "leverageTiers": [
+      {
+        "maxLeverage": 40.0,
+        "maxSizeBaseLots": 10658936,
+        "limitOrderRiskFactor": 100.0,
+        "limitOrderRiskFactorBps": 10000
+      },
+      {
+        "maxLeverage": 1.0,
+        "maxSizeBaseLots": 10658937,
+        "limitOrderRiskFactor": 100.0,
+        "limitOrderRiskFactorBps": 10000
+      },
+      {
+        "maxLeverage": 1.0,
+        "maxSizeBaseLots": 10658938,
+        "limitOrderRiskFactor": 100.0,
+        "limitOrderRiskFactorBps": 10000
+      },
+      {
+        "maxLeverage": 1.0,
+        "maxSizeBaseLots": 10658939,
+        "limitOrderRiskFactor": 100.0,
+        "limitOrderRiskFactorBps": 10000
+      }
+    ],
+    "riskFactors": {
+      "maintenanceBps": 5000
+    }
+  },
+  {
+    "symbol": "ETH",
+    "baseLotsDecimals": 3,
+    "takerFee": 0.00035,
+    "leverageTiers": [
+      {
+        "maxLeverage": 25.0,
+        "maxSizeBaseLots": 24146424,
+        "limitOrderRiskFactor": 100.0,
+        "limitOrderRiskFactorBps": 10000
+      },
+      {
+        "maxLeverage": 1.0,
+        "maxSizeBaseLots": 24146425,
+        "limitOrderRiskFactor": 100.0,
+        "limitOrderRiskFactorBps": 10000
+      },
+      {
+        "maxLeverage": 1.0,
+        "maxSizeBaseLots": 24146426,
+        "limitOrderRiskFactor": 100.0,
+        "limitOrderRiskFactorBps": 10000
+      },
+      {
+        "maxLeverage": 1.0,
+        "maxSizeBaseLots": 24146427,
+        "limitOrderRiskFactor": 100.0,
+        "limitOrderRiskFactorBps": 10000
+      }
+    ],
+    "riskFactors": {
+      "maintenanceBps": 5000
+    }
+  },
+  {
+    "symbol": "HYPE",
+    "baseLotsDecimals": 2,
+    "takerFee": 0.00035,
+    "leverageTiers": [
+      {
+        "maxLeverage": 10.0,
+        "maxSizeBaseLots": 4455534,
+        "limitOrderRiskFactor": 100.0,
+        "limitOrderRiskFactorBps": 10000
+      },
+      {
+        "maxLeverage": 1.0,
+        "maxSizeBaseLots": 4455535,
+        "limitOrderRiskFactor": 100.0,
+        "limitOrderRiskFactorBps": 10000
+      },
+      {
+        "maxLeverage": 1.0,
+        "maxSizeBaseLots": 4455536,
+        "limitOrderRiskFactor": 100.0,
+        "limitOrderRiskFactorBps": 10000
+      },
+      {
+        "maxLeverage": 1.0,
+        "maxSizeBaseLots": 4455537,
+        "limitOrderRiskFactor": 100.0,
+        "limitOrderRiskFactorBps": 10000
+      }
+    ],
+    "riskFactors": {
+      "maintenanceBps": 5000
+    }
+  }
+]

@@ -75,3 +75,14 @@ describe("checkFacts", () => {
     ]);
   });
 });
+
+describe("Margin token peg", () => {
+  it("counts a margin token's peg as the hedge's peg check, against its own limit", () => {
+    const off = hedgeChecks({ ...base, ...NO_CHECK_INPUTS, marginPeg: { symbol: "JitoSOL", limit: 0.005, gap: -0.008, flagged: true } });
+    expect(off.peg).toEqual({ gap: -0.008, flagged: true, margin: { symbol: "JitoSOL", limit: 0.005 } });
+    expect(failedChecks(off)).toEqual([{ check: "peg", reason: "Peg gap −0.80% between JitoSOL and its underlying (limit 0.5%) (via CoinGecko)." }]);
+    const on = hedgeChecks({ ...base, ...NO_CHECK_INPUTS, marginPeg: { symbol: "cbBTC", limit: 0.005, gap: 0.001, flagged: false } });
+    expect(failedChecks(on)).toEqual([]);
+    expect(checkFacts(on, null)).toEqual(["peg gap 0.1%"]);
+  });
+});

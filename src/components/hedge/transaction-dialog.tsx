@@ -66,6 +66,9 @@ export function TransactionDialog<Q>({
   onRecorded,
   header,
   unavailable,
+  canSign = true,
+  blockedActions,
+  checkWith,
   className,
 }: {
   title: string;
@@ -78,7 +81,13 @@ export function TransactionDialog<Q>({
   done: React.ReactNode;
   onRecorded?: () => void;
   /** Shown above the flow at every step: choices that change `body` re-quote. */
-  header?: (step: HedgeFlowState<Q>["step"]) => React.ReactNode;
+  header?: (step: HedgeFlowState<Q>["step"], build: Built<Q> | null) => React.ReactNode;
+  /** False while a confirmation the preview asks for isn't ticked yet: Sign stays off. */
+  canSign?: boolean;
+  /** Extra ways out of a refusal, by the server's kind ("leverage", "leverageChanged"…). */
+  blockedActions?: (kind: string) => React.ReactNode;
+  /** Sent with the last check so it can re-check live limits (/api/hedge/simulate's `hedge`). */
+  checkWith?: Record<string, unknown>;
   /** Why this request can't be quoted or signed right now (a margin that isn't open yet, say): shown instead of the flow. */
   unavailable?: string | null;
   className?: string;
@@ -106,7 +115,7 @@ export function TransactionDialog<Q>({
           <DialogTitle>{title}</DialogTitle>
           <DialogDescription>{description}</DialogDescription>
         </DialogHeader>
-        {open && header?.(state.step)}
+        {open && header?.(state.step, "build" in state ? state.build : null)}
         {open && unavailable && (
           <>
             <p role="status" className="rounded-lg bg-muted px-3 py-2.5 text-pretty">
@@ -116,7 +125,18 @@ export function TransactionDialog<Q>({
           </>
         )}
         {open && !unavailable && (
-          <Steps endpoint={endpoint} body={body} state={state} dispatch={dispatch} preview={preview} done={done} onRecorded={onRecorded} />
+          <Steps
+            endpoint={endpoint}
+            body={body}
+            state={state}
+            dispatch={dispatch}
+            preview={preview}
+            done={done}
+            onRecorded={onRecorded}
+            canSign={canSign}
+            blockedActions={blockedActions}
+            checkWith={checkWith}
+          />
         )}
       </DialogContent>
     </Dialog>
@@ -131,7 +151,13 @@ function Steps<Q>({
   preview,
   done,
   onRecorded,
+  canSign,
+  blockedActions,
+  checkWith,
 }: {
+  canSign: boolean;
+  checkWith?: Record<string, unknown>;
+  blockedActions?: (kind: string) => React.ReactNode;
   endpoint: string;
   body: Record<string, unknown>;
   state: HedgeFlowState<Q>;
@@ -144,6 +170,9 @@ function Steps<Q>({
   const { publicKey, signTransaction } = useWallet();
   const wallet = publicKey?.toBase58() ?? null;
   const request = JSON.stringify({ wallet, ...body });
+  const extra = JSON.stringify(checkWith ?? {});
+  // The last check's own refusal kind ("leverageChanged"), which the flow files under "simulation".
+  const [checkKind, setCheckKind] = useState<string | null>(null);
 
   // Quote: build and check the transaction on the server.
   useEffect(() => {
@@ -176,11 +205,14 @@ function Steps<Q>({
     fetch("/api/hedge/simulate", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ transaction: state.build.transaction, legs: state.build.legs }),
+      body: JSON.stringify({ transaction: state.build.transaction, legs: state.build.legs, ...JSON.parse(extra) }),
       signal: controller.signal,
     })
       .then(async (res) => {
-        const verdict = parseSimulationCheck(await res.json().catch(() => null));
+        const json: unknown = await res.json().catch(() => null);
+        const verdict = parseSimulationCheck(json);
+        const kind = typeof json === "object" && json !== null && "kind" in json && typeof json.kind === "string" ? json.kind : null;
+        setCheckKind(verdict && !verdict.ok ? kind : null);
         if (!verdict) {
           return dispatch({ type: "checkFailed", expired: false, message: `Couldn't check the transaction one last time.` });
         }
@@ -192,7 +224,7 @@ function Steps<Q>({
         }
       });
     return () => controller.abort();
-  }, [state, dispatch]);
+  }, [state, dispatch, extra]);
 
   // Sign once in the wallet (signTransaction only), then send it ourselves
   // through /api/rpc with preflight on.
@@ -256,7 +288,7 @@ function Steps<Q>({
           {preview(state.build)}
           {state.notice && <Status notice={state.notice} />}
           <Footer>
-            <Button className="h-11" onClick={() => dispatch({ type: "sign" })}>
+            <Button className="h-11" disabled={!canSign} onClick={() => dispatch({ type: "sign" })}>
               Sign in wallet
             </Button>
           </Footer>
@@ -269,6 +301,7 @@ function Steps<Q>({
             {state.message}
           </p>
           <Footer>
+            {blockedActions?.(state.kind === "simulation" ? (checkKind ?? state.kind) : state.kind)}
             {state.kind === "notActivated" ? (
               <ExternalButton href={PHOENIX_ACTIVATE_URL}>Activate on Phoenix</ExternalButton>
             ) : state.kind === "unavailable" ? null : (

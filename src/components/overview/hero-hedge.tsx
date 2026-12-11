@@ -11,11 +11,10 @@ import { usePhoenixActivation } from "@/components/hedge/use-phoenix-activation"
 import { RemoteLogo } from "@/components/remote-logo";
 import { LastingTag } from "@/components/scanner/lasting-tag";
 import { buttonVariants } from "@/components/ui/button";
-import { formatPercent } from "@/lib/math";
-import { earnHref } from "@/lib/overview-model";
+import { formatInteger, formatPercent } from "@/lib/math";
+import { earnHref, overviewReturn } from "@/lib/overview-model";
 import type { SpotRow } from "@/lib/scanner-model";
-import { SPOT_PERP_SIZE_USD } from "@/lib/venues";
-
+import { DEFAULT_HOLD_DAYS, DEFAULT_LEVERAGE, SPOT_PERP_SIZE_USD } from "@/lib/venues";
 
 function HowItWorksLink() {
   return (
@@ -25,32 +24,31 @@ function HowItWorksLink() {
   );
 }
 
-/** The hero's live line: Earn's best hedge, its will-it-last tag and grade, and Start earning. */
+/** The hero's live line: Earn's best standard hedge at a 30-day hold and 1×, its will-it-last tag and grade, and Start earning. */
 export function HeroHedge({ row }: { row: SpotRow }) {
   const activation = usePhoenixActivation();
   // `session` gives each opening a fresh quote.
   const [dialog, setDialog] = useState<{ session: number; open: boolean } | null>(null);
+  const { returnOnCapital } = overviewReturn(row);
   return (
     <>
       <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-lg">
         <span>
           Earn{" "}
-          <span className="font-mono font-semibold text-positive">
-            ≈{formatPercent(row.returnOnCapital ?? row.netApr)}
-          </span>{" "}
-          on
+          <span className="font-mono font-semibold text-positive">{returnOnCapital === null ? "—" : `≈${formatPercent(returnOnCapital)}`}</span>{" "}
+          on capital · {formatInteger(DEFAULT_HOLD_DAYS)}-day hold
         </span>
-        <span className="inline-flex items-center gap-1.5 font-semibold">
-          <RemoteLogo src={row.asset.image} size={24} />
-          {row.asset.symbol}
+        <span className="inline-flex items-center gap-1.5 text-muted-foreground">
+          · hedging
+          <span className="inline-flex items-center gap-1.5 font-semibold text-foreground">
+            <RemoteLogo src={row.asset.image} size={24} />
+            {row.asset.symbol}
+          </span>
+          in one transaction
         </span>
-        <span className="text-muted-foreground">· one transaction</span>
       </p>
       <p className="flex flex-wrap items-center gap-x-3 gap-y-2 text-xs text-muted-foreground">
-        <span>
-          Estimate: {row.returnOnCapital === null ? "net APR" : "yearly return on capital"} after fees, at today&apos;s
-          funding · via CoinGecko
-        </span>
+        <span>Estimate: yearly return on capital after fees, at today&apos;s funding, with no leverage · via CoinGecko</span>
         <LastingTag lasting={row.checks.lasting} />
         <GradeBadge state={row} />
       </p>
@@ -75,6 +73,9 @@ export function HeroHedge({ row }: { row: SpotRow }) {
           key={dialog.session}
           row={row}
           amountUsd={SPOT_PERP_SIZE_USD}
+          holdDays={DEFAULT_HOLD_DAYS}
+          leverage={DEFAULT_LEVERAGE}
+          margin={row.margin}
           open={dialog.open}
           onOpenChange={(open) => setDialog((d) => (d ? { ...d, open } : d))}
         />

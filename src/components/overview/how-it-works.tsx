@@ -7,7 +7,7 @@ import { hedgeCheckList } from "@/components/scanner/check-list";
 import { CheckPills } from "@/components/scanner/check-pills";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import type { HowItWorksFigures } from "@/lib/overview-model";
-import { formatPercent, formatUsd, shareOfMax } from "@/lib/math";
+import { formatInteger, formatPercent, formatUsd, shareOfMax } from "@/lib/math";
 import type { SpotRow } from "@/lib/scanner-model";
 
 /** A step's worked example; `tag` says what kind of figure it is ("Estimate", "via CoinGecko"). */
@@ -126,37 +126,46 @@ function HedgeFigure({ row, figures }: FigureProps) {
   );
 }
 
-function WeekFigure({ figures }: FigureProps) {
-  const { week } = figures;
-  const max = week.earnedUsd;
+function HoldFigure({ figures }: FigureProps) {
+  const { hold } = figures;
+  const days = formatInteger(hold.days);
+  const max = hold.earnedUsd;
+  const bars = hold.cumulativeUsd.length;
   return (
-    <Figure title="First 7 days" tag="Estimate · via CoinGecko">
+    <Figure title={`First ${days} days`} tag="Estimate · via CoinGecko">
       <div className="flex items-end justify-between gap-3">
         <div>
           <div className="text-xs whitespace-nowrap text-muted-foreground">Funding earned</div>
-          <div className="font-mono text-lg font-semibold text-positive">{formatUsd(week.earnedUsd, { signed: true })}</div>
+          <div className="font-mono text-lg font-semibold text-positive">{formatUsd(hold.earnedUsd, { signed: true })}</div>
         </div>
         <svg
           width="112"
           height="36"
           viewBox="0 0 112 36"
           role="img"
-          aria-label={`Funding earned grows from ${formatUsd(week.cumulativeUsd[0])} on day 1 to ${formatUsd(week.earnedUsd)} on day 7`}
+          aria-label={`Funding earned grows to ${formatUsd(hold.earnedUsd)} over ${days} days`}
           className="flex-none text-positive"
         >
           <g fill="currentColor">
-            {week.cumulativeUsd.map((v, i) => {
+            {hold.cumulativeUsd.map((v, i) => {
               const h = Math.max(2, shareOfMax(v, max) * 36);
               return (
-                <rect key={i} x={i * 16} y={36 - h} width="12" height={h} rx="2" opacity={0.35 + (0.65 * i) / 6} />
+                <rect key={i} x={i * 16} y={36 - h} width="12" height={h} rx="2" opacity={0.35 + (0.65 * i) / (bars - 1)} />
               );
             })}
           </g>
         </svg>
       </div>
-      <div className="mt-2.5 border-t border-dashed border-input pt-2 text-[13px]">
-        Net after {formatUsd(week.feesUsd)} fees{" "}
-        <b className="font-mono font-semibold">{formatUsd(week.netUsd, { signed: true })}</b>
+      <div className="mt-2.5 flex flex-col gap-0.5 border-t border-dashed border-input pt-2 text-[13px]">
+        <span>
+          Net after {formatUsd(hold.feesUsd)} fees <b className="font-mono font-semibold">{formatUsd(hold.netUsd, { signed: true })}</b>
+        </span>
+        {hold.returnOnCapital !== null && (
+          <span className="text-muted-foreground">
+            <span className="font-mono font-semibold text-foreground">≈{formatPercent(hold.returnOnCapital)}</span> on capital · {days}-day
+            hold
+          </span>
+        )}
       </div>
     </Figure>
   );
@@ -172,7 +181,7 @@ const STEPS = [
   {
     icon: ShieldCheck,
     title: "Judge",
-    text: "CoinGecko checks every opportunity. Each hedge gets a grade from its funding history, liquidity and price gap.",
+    text: "CoinGecko checks every hedge. Each one gets a grade from its funding history, liquidity and price gap.",
     figure: JudgeFigure,
   },
   {
@@ -185,7 +194,7 @@ const STEPS = [
     icon: ChartLine,
     title: "Track",
     text: "Funding arrives every hour. Watch it in Portfolio and close both legs in one click.",
-    figure: WeekFigure,
+    figure: HoldFigure,
   },
 ];
 

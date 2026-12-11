@@ -5,6 +5,8 @@ import { connection } from "next/server";
 
 import { RemoteLogo } from "@/components/remote-logo";
 import { getCoinImageUrl } from "@/lib/coingecko";
+import { formatInteger } from "@/lib/math";
+import { DEFAULT_HOLD_DAYS } from "@/lib/venues";
 
 async function SolanaLogo() {
   await connection();
@@ -22,8 +24,8 @@ export function SiteFooter() {
   return (
     <footer className="flex flex-wrap justify-between gap-3 rounded-xl border bg-card px-4 py-3.5 text-[13px] text-muted-foreground shadow-sm">
       <p className="max-w-[680px] text-pretty">
-        Rates are annualised on notional. Net APR assumes a 7 day hold, taker
-        fees on both legs and the basis closing by exit.{" "}
+        Rates are annualised on notional. Returns assume a {formatInteger(DEFAULT_HOLD_DAYS)}-day hold unless you pick another, taker fees on both
+        legs and the basis closing by exit.{" "}
         <Link
           href="/methodology"
           className="font-medium text-accent-foreground underline max-sm:flex max-sm:min-h-11 max-sm:w-fit max-sm:items-center"

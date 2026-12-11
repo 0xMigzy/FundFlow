@@ -510,4 +510,11 @@ export function marketUrl(venueId: VenueId, coingeckoSymbol: string): string {
 
 // Hedge size and hold used for the estimates (design methodology).
 export const SPOT_PERP_SIZE_USD = 1_000;
-export const HOLD_DAYS = 7;
+/** Hold periods a return can be worked out for, in days. */
+export const HOLD_OPTIONS = [7, 30, 90] as const;
+export type HoldDays = (typeof HOLD_OPTIONS)[number];
+/** The hold every server-computed return (rows' returnOnCapital and netApr, Overview) assumes. */
+export const DEFAULT_HOLD_DAYS: HoldDays = 30;
+/** Leverage a hedge's short can use; Earn ranks at DEFAULT_LEVERAGE. */
+export const LEVERAGE_OPTIONS = [1, 2, 3, 4, 5] as const;
+export const DEFAULT_LEVERAGE = 1;

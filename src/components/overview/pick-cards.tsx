@@ -6,12 +6,15 @@ import { GradeBadge } from "@/components/grade-badge";
 import { RemoteLogo } from "@/components/remote-logo";
 import { buttonVariants } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
-import { formatPercent } from "@/lib/math";
-import { earnHref } from "@/lib/overview-model";
+import { formatInteger, formatPercent } from "@/lib/math";
+import { earnHref, overviewReturn } from "@/lib/overview-model";
 import type { SpotRow } from "@/lib/scanner-model";
+import { DEFAULT_HOLD_DAYS } from "@/lib/venues";
 
-/** Earn's top three hedges, return on capital first, each opening Earn on that coin. */
+/** Earn's top three hedges, return on capital at a 30-day hold and 1× first, each opening Earn on that coin. */
 export function PickCards({ rows }: { rows: SpotRow[] }) {
+  const hold = `${formatInteger(DEFAULT_HOLD_DAYS)}-day hold`;
+  const returns = rows.map(overviewReturn);
   return (
     <section aria-labelledby="top-picks-title" className="flex flex-col gap-3">
       <h2 id="top-picks-title" className="text-lg font-semibold">
@@ -33,15 +36,13 @@ export function PickCards({ rows }: { rows: SpotRow[] }) {
               </div>
               <p>
                 <span className="font-mono text-[28px] font-semibold text-positive">
-                  {formatPercent(r.returnOnCapital ?? r.netApr, { signed: true })}
+                  {returns[i].returnOnCapital === null ? "—" : `≈${formatPercent(returns[i].returnOnCapital)}`}
                 </span>{" "}
-                <span className="text-[13px] text-muted-foreground">
-                  {r.returnOnCapital === null ? "net APR" : "return on capital"}
-                </span>
+                <span className="text-[13px] text-muted-foreground">on capital · {hold}</span>
               </p>
               <p className="-mt-1.5 text-[13px] text-pretty text-muted-foreground">
-                Estimate · funding {formatPercent(r.apr, { signed: true })} · net APR{" "}
-                {formatPercent(r.netApr, { signed: true })} · via CoinGecko
+                Estimate, no leverage · funding {formatPercent(r.apr, { signed: true })} · net APR{" "}
+                {formatPercent(returns[i].netApr, { signed: true })} · via CoinGecko
               </p>
               <Link
                 href={earnHref(r.asset.symbol)}

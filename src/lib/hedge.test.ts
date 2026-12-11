@@ -9,13 +9,17 @@ import okSim from "./__fixtures__/hedge/simulation-hedge-ok.json";
 import partialFillSim from "./__fixtures__/hedge/simulation-hedge-partial-fill.json";
 import { buildHedge, QUOTE_TTL_MS, type HedgeDeps } from "./hedge";
 import { instructionFromJson } from "./hedge-tx";
-import { sellPriceLimitUsd } from "./math";
+import { liquidationPriceUsd, liquidationRise, sellPriceLimitUsd } from "./math";
+import marketsJson from "./__fixtures__/phoenix-markets.json";
 
 // Recorded responses (9 Dec 2026) stand in for Jupiter, Phoenix and the RPC.
 const WALLET = address("D4oyhJpW2FiGazJf1VcFmDGpB7U4XS5LFmoCuoZDyevJ");
 const TABLE = address("BnouXqk6UVhXXESoMY6UxHXrSzXYaqP7xokguFaCfJXu");
 const SOL_MINT = "So11111111111111111111111111111111111111112";
 const NOW = 1_796_820_000_000;
+// Phoenix /exchange/markets (10 Dec 2026): SOL 25× in its first tier, METADAO 3×.
+const tiersOf = (symbol: string) => marketsJson.find((m) => m.symbol === symbol)!.leverageTiers;
+const SOL_TIERS = tiersOf("SOL");
 
 type Calls = { jupiter: number[]; phoenix: unknown[]; simulated: number };
 
@@ -26,7 +30,7 @@ function deps(overrides: Partial<HedgeDeps> = {}): { deps: HedgeDeps; calls: Cal
     deps: {
       lookupTable: async () => ({ address: TABLE, addresses: lutJson.addresses.map((a) => address(a)) }),
       traderActivated: async () => true,
-      market: async () => ({ markPriceUsd: phoenixJson.markPrice, lotDecimals: 2 }),
+      market: async () => ({ markPriceUsd: phoenixJson.markPrice, lotDecimals: 2, leverageTiers: SOL_TIERS, maintenanceBps: 5000 }),
       balances: async () => ({ lamports: 1_000_000_000, usdcUnits: 100_000_000n }),
       spotDecimals: async () => 9,
       jupiterBuild: async ({ maxAccounts }) => {
@@ -48,7 +52,7 @@ function deps(overrides: Partial<HedgeDeps> = {}): { deps: HedgeDeps; calls: Cal
   };
 }
 
-const request = { wallet: WALLET, symbol: "SOL", mint: SOL_MINT, amountUsd: 10 };
+const request = { wallet: WALLET, symbol: "SOL", mint: SOL_MINT, amountUsd: 10, leverage: 1 };
 
 describe("buildHedge", () => {
   it("builds the hedge, simulates it and sets the compute limit 50% above the simulation", async () => {
@@ -80,6 +84,11 @@ describe("buildHedge", () => {
       computeUnitLimit: 453_552,
       bytes: expect.any(Number),
       accounts: expect.any(Number),
+      leverage: 1,
+      maxLeverage: 5,
+      // $10 of USDC behind $10 of short, maintenance 2%: 2 ÷ 1.02 × the mark.
+      liquidationPriceUsd: liquidationPriceUsd({ margin: "usdc", entryPriceUsd: phoenixJson.markPrice, leverage: 1, maintenanceFraction: 0.02 }),
+      liquidationRise: expect.closeTo(2 / 1.02 - 1, 12),
     });
     expect(result.expiresAt).toBe(NOW + QUOTE_TTL_MS);
 
@@ -90,6 +99,49 @@ describe("buildHedge", () => {
     // This RPC response didn't report loaded account data: Solana's 64 MiB maximum, still explicit.
     expect([...(message.instructions[2].data ?? [])]).toEqual([4, 0x00, 0x00, 0x00, 0x04]);
     expect(result.quote.bytes).toBeLessThanOrEqual(1_232);
+  });
+
+  it("deposits the size ÷ leverage at 3× and quotes where the short is liquidated", async () => {
+    const { deps: d, calls } = deps();
+    const result = await buildHedge({ ...request, leverage: 3 }, d);
+    if (!result.ok) throw new Error(result.message);
+    expect(calls.phoenix).toMatchObject([{ depositUnits: 3_333_333n }]);
+    expect(result.quote.usdcUnits).toBe("13333333");
+    expect(result.quote.leverage).toBe(3);
+    const price = liquidationPriceUsd({ margin: "usdc", entryPriceUsd: phoenixJson.markPrice, leverage: 3, maintenanceFraction: 0.02 });
+    expect(result.quote.liquidationPriceUsd).toBeCloseTo(price, 9);
+    // (1 + 1/3) ÷ 1.02 − 1 ≈ 30.7%
+    expect(result.quote.liquidationRise).toBeCloseTo(liquidationRise(price, phoenixJson.markPrice), 12);
+    expect(result.quote.liquidationRise).toBeCloseTo(0.30719, 5);
+  });
+
+  it("refuses leverage above the market's cap before building anything", async () => {
+    const { deps: d, calls } = deps({
+      market: async () => ({ markPriceUsd: phoenixJson.markPrice, lotDecimals: 2, leverageTiers: tiersOf("METADAO"), maintenanceBps: 5000 }),
+    });
+    expect(await buildHedge({ ...request, leverage: 5 }, d)).toEqual({ ok: false, kind: "leverage", message: "Phoenix allows up to 3× on SOL at this size." });
+    expect(calls.jupiter).toEqual([]);
+    expect(calls.phoenix).toEqual([]);
+  });
+
+  it("refuses leverage the size's risk tier doesn't allow", async () => {
+    // A tier of 10 SOL at 25×, then 2×: $10 is 0.16 SOL (fine), $1,000 is 16.5 SOL (second tier).
+    const tiers = [
+      { maxLeverage: 25, maxSizeBaseLots: 1_000 },
+      { maxLeverage: 2, maxSizeBaseLots: 1_000_000 },
+    ];
+    const d = deps({ market: async () => ({ markPriceUsd: phoenixJson.markPrice, lotDecimals: 2, leverageTiers: tiers, maintenanceBps: 5000 }) }).deps;
+    expect((await buildHedge({ ...request, leverage: 4 }, d)).ok).toBe(true);
+    expect(await buildHedge({ ...request, amountUsd: 1_000, leverage: 4 }, d)).toEqual({
+      ok: false,
+      kind: "leverage",
+      message: "Phoenix allows up to 2× on SOL at this size.",
+    });
+  });
+
+  it("refuses when Phoenix doesn't publish the market's leverage limits", async () => {
+    const d = deps({ market: async () => ({ markPriceUsd: phoenixJson.markPrice, lotDecimals: 2, leverageTiers: [], maintenanceBps: null }) }).deps;
+    expect(await buildHedge(request, d)).toEqual({ ok: false, kind: "unavailable", message: "Phoenix isn't publishing SOL's leverage limits right now." });
   });
 
   it("sets the loaded-account-data limit 20% above what the simulation loaded", async () => {
