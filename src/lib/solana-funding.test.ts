@@ -2,9 +2,10 @@ import { describe, expect, it } from "vitest";
 
 import backpack from "./__fixtures__/venues/backpack-mark-prices.json";
 import bulk from "./__fixtures__/venues/bulk-stats.json";
+import pacifica from "./__fixtures__/venues/pacifica-prices.json";
 import phoenix from "./__fixtures__/venues/phoenix-stats.json";
 import type { IntervalTicker } from "./funding-intervals";
-import { liveRateKey, parseBackpackMarkPrices, parseBulkStats, parsePhoenixMarks, parsePhoenixStats, withVenueFunding } from "./solana-funding";
+import { liveRateKey, parseBackpackMarkPrices, parseBulkStats, parsePacificaPrices, parsePhoenixMarks, parsePhoenixStats, withVenueFunding } from "./solana-funding";
 
 // Each venue's own all-markets endpoint, recorded 9 Dec 2026 and trimmed.
 describe("Solana venues' own funding rates, as a fraction per hour", () => {
@@ -25,6 +26,13 @@ describe("Solana venues' own funding rates, as a fraction per hour", () => {
     const backpackRates = parseBackpackMarkPrices(backpack);
     expect(backpackRates.KBONK_USDC_PERP).toBeCloseTo(-0.0001379611086883, 15);
     expect(Object.keys(backpackRates).every((k) => k.endsWith("_PERP"))).toBe(true);
+  });
+
+  // Recorded 11 Dec 2026: `funding` (last hour, fixed), not `next_funding` (moving estimate).
+  it("reads Pacifica's last-hour rate, keyed by CoinGecko's symbol", () => {
+    const rates = parsePacificaPrices(pacifica);
+    expect(rates["BTC-PERP_USDC"]).toBeCloseTo(0.00000532, 15);
+    expect(rates[liveRateKey("KBONK-PERP_USDC")]).toBeCloseTo(0.0000125, 15);
   });
 
   it("finds a CoinGecko symbol in its venue's rates", () => {
@@ -56,6 +64,7 @@ describe("withVenueFunding", () => {
     });
     expect(phx.fundingRatePercent).toBeCloseTo(0.00124515051998, 12);
     expect(bpk.fundingRatePercent).toBeCloseTo(-0.01379611086883, 12);
+    expect(withVenueFunding([ticker("pacifica", "KBONK-PERP_USDC", 1)], { pacifica: parsePacificaPrices(pacifica) })[0].fundingRatePercent).toBeCloseTo(0.00125, 12);
     // A 4-hour market would quote four hours' worth.
     expect(withVenueFunding([ticker("phoenix", "BTC", 4)], { phoenix: { BTC: 0.00001 } })[0].fundingRatePercent).toBeCloseTo(0.004, 12);
   });

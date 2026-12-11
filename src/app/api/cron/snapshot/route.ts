@@ -52,7 +52,7 @@ export async function GET(request: Request) {
 
   const takenAt = hour;
   const [intervals, live] = await Promise.all([refreshFundingIntervals(db, Date.now() / 1000), fetchSolanaFunding()]);
-  const markets = withVenueFunding(withFundingIntervals(tickers, intervals), live);
+  const markets = withVenueFunding(withFundingIntervals(tickers, intervals), live.rates);
   await migrate(db);
   await recordSnapshot(
     db,
@@ -65,7 +65,7 @@ export async function GET(request: Request) {
     }))
   );
   const history = await refreshHistory(db, markets, Date.now() / 1000);
-  const data = await buildMarketData(markets, Date.now());
+  const data = await buildMarketData(markets, Date.now(), live);
   let otherRecorded: number | null = null;
   try {
     otherRecorded = await recordOtherVenueHour(db, data, other.tickers, intervals, Date.now() / 1000);

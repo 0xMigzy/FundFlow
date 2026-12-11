@@ -51,7 +51,7 @@ All market data is fetched on the server (`src/lib/coingecko.ts`) and cached; th
 
 | Endpoint | What it powers | Screen |
 |---|---|---|
-| `/derivatives` | Funding rate of every perp on the non-Solana venues, and price, open interest, 24h volume and bid-ask spread of every perp; stored hourly by the cron for "Funding flipped" and the other venues' hourly rates on coins Phoenix lists | Overview, Earn, Scan, Portfolio (next funding payment) |
+| `/derivatives` | Funding rate of every perp on the non-Solana venues, and price, open interest, 24h volume and bid-ask spread of every perp; stored hourly by the cron for "Funding flipped" and the other venues' hourly rates on assets a Solana venue lists | Overview, Earn, Scan, Portfolio (next funding payment) |
 | `/derivatives/exchanges` | Venue logos | Overview, Earn, Data & methodology |
 | `/coins/markets` | Coin names and logos; the largest coins per category (Meme, DeFi, AI…) | Overview, Earn, Scan, footer (Solana logo) |
 | `/coins/list?include_platform=true` | Each coin's Solana mint, the token a hedge buys on Jupiter | Earn, Portfolio |
@@ -89,7 +89,7 @@ Perpetual futures pay funding every hour. When a perp trades above spot, shorts 
 
 - **Overview** (`/`). The best hedge right now (Earn's top row), worked through step by step with its own figures, and the next best hedges.
 - **Earn** (`/earn`). Every Phoenix market whose spot token Jupiter can trade and whose return after fees is positive, best return on capital first. Hedge buys the token on Jupiter, deposits the same amount of USDC on Phoenix and shorts it there, in one transaction. Return on capital leads each row, with funding APR, net APR and a risk grade in the details, and a recommended minimum size where fees stay under 25% of 30 days of earnings. USDC margin ties up about twice the hedge size.
-- **Scan** (`/scan`). Funding across every venue by coin, how many venues are live and how fresh the data is; "Hedgeable only" keeps the markets Earn can hedge, each linking to it.
+- **Scan** (`/scan`). Perp-to-perp funding routes across all 34 tracked venues: long the venue with the lower funding, short the one with the higher, on the same asset. Every route has at least one leg on a supported hedge venue (Phoenix, BULK, Pacifica or Backpack); routes between two other venues are never built. Each route shows both normalised rates, the spread per 8 hours, Gross APR per leg, a risk grade and why it is or isn't hedgeable. "Hedgeable only" keeps routes whose two legs are tradeable with fresh, ranked data and at least $100k open interest and 24h volume. Scan needs no Jupiter spot token. Trades open on the venues; there is no one-click execution.
 - **Portfolio** (`/portfolio`). Each open hedge led by its return on capital, with funding earned, fees, net PnL, net delta and margin health in the details; close both legs in one transaction. The totals (return on capital and funding earned) cover open hedges only; the hourly equity chart shows missing hours as gaps. History lists opens, closes and funding payments with Solscan links.
 - **Data & methodology** (`/methodology`). Every source, formula and threshold, with worked examples.
 
@@ -113,6 +113,10 @@ Every number on screen comes from one file, [`src/lib/math.ts`](src/lib/math.ts)
 | Net APR | (7 days of earnings − fees) ÷ amount × 365 ÷ 7 |
 | Return on capital | (7 days of funding − fees) ÷ capital × 365 ÷ 7; capital is the spot + the same in USDC margin |
 | Market median | median funding APR of the ranked non-Solana venues for the coin, one market per venue (its deepest) |
+| Scan spread / 8h | (short hourly rate − long hourly rate) × 8; long is the lower rate, short the higher |
+| Scan Gross APR | spread per 8h × 1,095: gross funding a year on one leg's notional. Both legs need margin, so at 1× the return on total capital is about half, before fees, slippage, borrowing and collateral |
+| Scan fees | both legs' taker fee to open and close (4 trades) on $1,000 a leg |
+| Scan basis | (short price − long price) ÷ long price, per coin with contract multipliers (1000BONK, kPEPE) removed; only when both contracts trade at $10 or more, as CoinGecko rounds prices to 2 decimals |
 | Entry basis in days | \|mark − spot\| ÷ spot ÷ (hourly rate × 24) |
 | Net PnL (Portfolio) | spot value − spot cost + short PnL + funding − fees |
 | Net delta (Portfolio) | spot tokens − short size, and its dollar value at Jupiter's spot price |
@@ -161,15 +165,15 @@ flowchart LR
 - **Turso (libSQL).** Holds:
   - funding snapshots and 7-day funding history
   - per-market funding intervals (and MEXC and Phoenix per-market fees) for 18 venues
-  - the last 168 hourly rates of every other venue's market on a coin Phoenix lists
+  - the last 168 hourly rates of every other venue's market on an asset a Solana venue lists
   - Jupiter spot quotes
   - recorded hedges, closes and hourly portfolio equity
   - per-IP rate limits
 - **Hourly cron.** cron-job.org calls `/api/cron/snapshot` every hour, and GitHub Actions ([`.github/workflows/snapshot.yml`](.github/workflows/snapshot.yml)) calls it at minute 41 as a backup (GitHub's schedule is best effort). Both authenticate with `CRON_SECRET`. The first run to finish an hour records it (`cron_runs`); later calls that hour return `{ skipped: true }`, and every write is keyed by the hour, so two runs never store an hour twice. A run that misses the other venues' hour leaves it for the backup. Each run does six things:
   - stores every Solana perp's funding rate, from the venues' own APIs
   - reads every per-market funding interval (18 venues)
-  - tops up 7 days of hourly funding from the three Solana venues
-  - records this hour's rate of every other venue's market on a coin Phoenix lists (table `funding_weeks`, written in batches)
+  - tops up 7 days of hourly funding from the four Solana venues
+  - records this hour's rate of every other venue's market on an asset a Solana venue lists (table `funding_weeks`, written in batches)
   - records the equity of wallets with open hedges
   - quotes a batch of Phoenix markets' spot tokens on Jupiter
 

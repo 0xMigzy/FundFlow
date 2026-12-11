@@ -1,0 +1,43 @@
+{
+  "success": true,
+  "data": [
+    {
+      "funding": "0.0000125",
+      "mark": "0.001871",
+      "mid": "0.00187",
+      "next_funding": "0.0000125",
+      "open_interest": "6073422",
+      "oracle": "0.001876",
+      "symbol": "kBONK",
+      "timestamp": 1796953592501,
+      "volume_24h": "6020.936134",
+      "yesterday_price": "0.001873"
+    },
+    {
+      "funding": "0.00000532",
+      "mark": "47090",
+      "mid": "47090.5",
+      "next_funding": "-0.00000079",
+      "open_interest": "405.63521",
+      "oracle": "47109.542851",
+      "symbol": "BTC",
+      "timestamp": 1796953592501,
+      "volume_24h": "321581269.64196",
+      "yesterday_price": "48977"
+    },
+    {
+      "funding": "0.000005",
+      "mark": "58.24",
+      "mid": "58.245",
+      "next_funding": "0.0000125",
+      "open_interest": "167897.5",
+      "oracle": "58.258408",
+      "symbol": "SOL",
+      "timestamp": 1796953592501,
+      "volume_24h": "20030419.8898",
+      "yesterday_price": "60.54"
+    }
+  ],
+  "error": null,
+  "code": null
+}

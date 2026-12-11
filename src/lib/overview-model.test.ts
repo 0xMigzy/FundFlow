@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { AssetInfo, RwaInfo } from "./coingecko";
-import { howItWorksFigures, overviewReturn, summarizeCategories, toMarkets } from "./overview-model";
+import { howItWorksFigures, overviewReturn, toMarkets } from "./overview-model";
 import type { IntervalTicker } from "./funding-intervals";
 import { venueById } from "./venues";
 
@@ -81,28 +81,6 @@ describe("toMarkets", () => {
   it("marks thin markets as not eligible", () => {
     expect(find("phoenix", "WIF").eligible).toBe(false);
     expect(find("phoenix", "JUP").eligible).toBe(true);
-  });
-});
-
-describe("summarizeCategories", () => {
-  const summaries = summarizeCategories(markets, [
-    { name: "Meme", coinIds: ["bonk", "wif"] },
-    { name: "DeFi", coinIds: ["jup"] },
-    { name: "Gaming", coinIds: ["nothing"] },
-    { name: "TradFi", realWorldAssets: true },
-  ]);
-
-  it("averages each coin's best eligible rate and sorts categories highest first", () => {
-    expect(summaries.map((s) => s.name)).toEqual(["Meme", "DeFi", "TradFi", "Gaming"]);
-    // BONK's best is BULK (175.2%); WIF is too thin to count.
-    expect(summaries[0].averageApr).toBeCloseTo(1.752, 12);
-    expect(summaries[0].top.map((m) => m.venue.id)).toEqual(["bulk"]);
-    // NVDA 17.52% and gold's best venue 26.28%.
-    expect(summaries[2].averageApr).toBeCloseTo((0.1752 + 0.2628) / 2, 12);
-  });
-
-  it("has no average for a category without coins", () => {
-    expect(summaries[3]).toMatchObject({ averageApr: null, top: [] });
   });
 });
 

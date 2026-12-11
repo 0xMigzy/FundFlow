@@ -1,4 +1,4 @@
-// The 33 perp venues FundFlow scans, frozen here with the venue facts
+// The 34 perp venues FundFlow scans, frozen here with the venue facts
 // CoinGecko does not report: funding interval, base taker fee, trade page.
 // Every fact was checked on 9 Dec 2026 against the cited primary source (the
 // venue's docs or its own public API); the full notes, live checks and per-market
@@ -12,6 +12,9 @@
 // (src/lib/solana-funding.ts) and 7-day history from their history APIs:
 // - Phoenix: GET https://perp-api.phoenix.trade/v1/funding/{symbol}/rates
 //   (fundingRatePercentage, percent per settlement). https://docs.phoenix.trade/api/exchange/get-funding-rate-history.md
+// - Pacifica: GET https://api.pacifica.fi/api/v1/funding_rate/history?symbol=…
+//   (funding_rate, fraction per hour, settled hourly; limit up to 4000, cursor paging).
+//   https://docs.pacifica.fi/api-documentation/api/rest-api/markets/get-historical-funding.md
 // - BULK: GET https://portfolio-api.bulk.trade/v1/markets/{symbol}/funding-rates
 //   (fundingRate, fraction per hour). https://docs.bulk.trade/api-reference/getHistoricalFundingRates.md
 // - Backpack: GET https://api.backpack.exchange/api/v1/fundingRates?symbol=…
@@ -28,6 +31,7 @@ export const VENUE_TYPE_LABEL: Record<VenueType, string> = { solana: "Solana", c
 
 export type VenueId =
   | "phoenix"
+  | "pacifica"
   | "bulk"
   | "backpack-futures"
   | "binance_futures"
@@ -92,9 +96,11 @@ export type Venue = {
 };
 
 // Kilo tokens: CoinGecko upper-cases kBONK as KBONK; venues' pages and APIs use the lower-case k.
-const KILO = /^K(BONK|PEPE|SHIB|FLOKI|LUNC|NEIRO|DOGS|SATS|CAT|MOG|X)(?=$|[-_/])/;
+export const KILO = /^K(BONK|PEPE|SHIB|FLOKI|LUNC|NEIRO|DOGS|SATS|CAT|MOG|X)(?=$|[-_/])/;
 const kilo = (symbol: string) => symbol.replace(KILO, "k$1");
 const enc = encodeURIComponent;
+/** Pacifica's own market symbol from CoinGecko's: "KBONK-PERP_USDC" → "kBONK". */
+export const pacificaSymbol = (coingeckoSymbol: string) => kilo(coingeckoSymbol.replace(/-PERP_USDC$/, ""));
 
 export const VENUES: readonly Venue[] = [
   // ---------------------------------------------------------------- Solana
@@ -111,6 +117,24 @@ export const VENUES: readonly Venue[] = [
     history: {
       endpoint: "https://perp-api.phoenix.trade/v1/funding/{symbol}/rates",
       docs: "https://docs.phoenix.trade/api/exchange/get-funding-rate-history.md",
+    },
+  },
+  {
+    // Checked 11 Dec 2026: funding settles every hour, positive = longs pay shorts
+    // (docs below); base taker 0.040% (tier 1). CoinGecko symbol "BTC-PERP_USDC",
+    // Pacifica's own symbol "BTC" (kilo tokens "kBONK"); the app route is
+    // /trade/[[...symbol]] with Pacifica's symbol.
+    id: "pacifica",
+    name: "Pacifica",
+    type: "solana",
+    interval: { kind: "fixed", hours: 1 },
+    intervalSource: "https://docs.pacifica.fi/trading-on-pacifica/funding-rates.md",
+    takerFeeBps: 4,
+    takerFeeSource: "https://docs.pacifica.fi/trading-on-pacifica/trading-fees.md",
+    tradeUrl: (s) => `https://app.pacifica.fi/trade/${enc(pacificaSymbol(s))}`,
+    history: {
+      endpoint: "https://api.pacifica.fi/api/v1/funding_rate/history",
+      docs: "https://docs.pacifica.fi/api-documentation/api/rest-api/markets/get-historical-funding.md",
     },
   },
   {
@@ -136,7 +160,8 @@ export const VENUES: readonly Venue[] = [
     intervalSource: "https://support.backpack.exchange/exchange/trading/futures/fees.md",
     takerFeeBps: 5,
     takerFeeSource: "https://support.backpack.exchange/exchange/trading-fees.md",
-    tradeUrl: (s) => `https://backpack.exchange/trade/${enc(kilo(s))}`,
+    // Backpack 308-redirects /trade/SOL_USDC_PERP to /trade/SOL_USD_PERP (checked 11 Dec 2026), so link the final page.
+    tradeUrl: (s) => `https://backpack.exchange/trade/${enc(kilo(s).replace(/_USDC_PERP$/, "_USD_PERP"))}`,
     history: {
       endpoint: "https://api.backpack.exchange/api/v1/fundingRates",
       docs: "https://docs.backpack.exchange/#tag/Markets/operation/get_funding_interval_rates",
@@ -497,6 +522,7 @@ export function venueById(id: string): Venue | undefined {
 
 /** The venue's own symbol for its funding history API. */
 export function historySymbol(venueId: VenueId, coingeckoSymbol: string): string {
+  if (venueId === "pacifica") return pacificaSymbol(coingeckoSymbol);
   if (venueId === "backpack-futures" || venueId === "phoenix") return kilo(coingeckoSymbol);
   return coingeckoSymbol;
 }

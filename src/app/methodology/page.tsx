@@ -43,10 +43,11 @@ import {
   standardCapitalUsd,
 } from "@/lib/math";
 import { FUNDING_ROUNDING_PERCENT } from "@/lib/other-venues";
+import { BASIS_MIN_CONTRACT_PRICE_USD, CONTRACT_MISMATCH_BASIS, ROUTE_SIZE_USD, SUPPORTED_VENUE_IDS } from "@/lib/scan-routes";
 import { SPOT_PRICE_MAX_DEVIATION } from "@/lib/scanner-model";
 import { SPOT_QUOTE_MAX_AGE_SECONDS } from "@/lib/spot-quotes";
 import { EXAMPLE_HOLD_DAYS } from "@/lib/earn-view";
-import { SPOT_PERP_SIZE_USD, VENUES } from "@/lib/venues";
+import { SOLANA_VENUES, SPOT_PERP_SIZE_USD, VENUES, venueById } from "@/lib/venues";
 
 export const metadata: Metadata = { title: "Data & methodology" };
 
@@ -127,20 +128,28 @@ function workedExamples() {
 }
 
 const venueCount = formatInteger(VENUES.length);
+const solanaCount = formatInteger(SOLANA_VENUES.length);
+const otherCount = formatInteger(VENUES.length - SOLANA_VENUES.length);
+const solanaNames = SOLANA_VENUES.map((v) => v.name).join(" · ");
+/** "Phoenix, BULK, Pacifica and Backpack". */
+const supportedNames = (() => {
+  const names = SUPPORTED_VENUE_IDS.map((id) => venueById(id)?.name ?? id);
+  return `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
+})();
 /** One-click hedges are on once FundFlow's Phoenix lookup table is configured. */
 const ONE_CLICK = Boolean(process.env.NEXT_PUBLIC_PHOENIX_LUT);
 const SOURCES = [
   {
     name: "CoinGecko API",
     endpoint: "/derivatives",
-    use: `Funding rates of the 30 non-Solana venues (Analyst plan, full precision for most venues), and prices, open interest, 24h volume and spread for every perp on all ${venueCount}`,
-    refresh: "Every 2 minutes (Solana venues), 10 minutes (others)",
+    use: `Funding rates of the ${otherCount} non-Solana venues (Analyst plan, full precision for most venues), and prices, open interest, 24h volume and spread for every perp on all ${venueCount}`,
+    refresh: "Every 30 seconds (Solana venues), 10 minutes (others)",
   },
   {
     name: "Solana venues' APIs",
-    endpoint: "Phoenix · BULK · Backpack",
-    use: "The current funding rate of every market on the three Solana venues (CoinGecko supplies the other 30 venues' rates)",
-    refresh: "Every 2 minutes",
+    endpoint: solanaNames,
+    use: `The current funding rate of every market on the ${solanaCount} Solana venues (CoinGecko supplies the other ${otherCount} venues' rates)`,
+    refresh: "Every 30 seconds",
   },
   {
     name: "Venue APIs",
@@ -208,7 +217,7 @@ const SOURCES = [
     : []),
   {
     name: "Venue APIs",
-    endpoint: "Phoenix · BULK · Backpack",
+    endpoint: solanaNames,
     use: `Hourly funding for the last ${formatInteger(HISTORY_HOURS / 24)} days, for risk grades (CoinGecko has no funding history)`,
     refresh: "Hourly",
   },
@@ -245,7 +254,7 @@ const SOURCES = [
   {
     name: "FundFlow snapshots",
     endpoint: "CoinGecko /derivatives, stored hourly",
-    use: "The Funding flipped flag (each market's rate 24 hours ago), and the hourly rates of every other venue's market on a coin Phoenix lists",
+    use: "The Funding flipped flag (each market's rate 24 hours ago), and the hourly rates of every other venue's market on an asset a Solana venue lists",
     refresh: "Hourly",
   },
 ];
@@ -343,8 +352,9 @@ export default function MethodologyPage() {
             risk grade and the CoinGecko checks. Hedge opens the hedge in one transaction.
           </li>
           <li>
-            <b className="font-semibold text-foreground">Scan.</b> Funding across all {venueCount} venues by coin, how
-            fresh the data is, and which markets you can hedge on Earn.
+            <b className="font-semibold text-foreground">Scan.</b> Perp-to-perp funding routes: long one venue and short
+            another on the same asset, every route touching at least one of {supportedNames}, with the funding spread,
+            Gross APR per leg, a risk grade and how fresh each venue&apos;s data is.
           </li>
           <li>
             <b className="font-semibold text-foreground">Portfolio.</b> Your open hedges with funding earned, fees, net
@@ -381,6 +391,70 @@ export default function MethodologyPage() {
         <p className="text-sm text-muted-foreground">Markets that fail a check are left out, not estimated.</p>
       </section>
 
+      <section aria-labelledby="method-scan" className={CARD}>
+        <h2 id="method-scan" className={H2}>
+          Scan routes
+        </h2>
+        <ul className="mt-2 flex list-disc flex-col gap-1.5 pl-5 text-sm">
+          <li>
+            <b className="font-semibold">Supported venues.</b> Every route has at least one leg on {supportedNames}; the
+            other leg is one of those or any other tracked venue. Routes between two other venues (Binance and Bybit, say)
+            are never built. A CEX ↔ CEX route always has Backpack as one leg.
+          </li>
+          <li>
+            <b className="font-semibold">Legs.</b> One leg per venue and asset: the venue&apos;s deepest market by open
+            interest. Legs match on CoinGecko ids, never on tickers. Contract multipliers come from the symbol (1000BONK,
+            kPEPE and KBONK hold 1,000 coins, 1000000MOG a million), and CoinGecko&apos;s own 1,000-coin entries (1000BONK,
+            1000SHIB) count as their coin only when the symbol shows that multiple. A market whose funding interval
+            isn&apos;t verified is never a leg, and neither is a CoinGecko rate of exactly 0 (no reading).
+          </li>
+          <li>
+            <b className="font-semibold">Direction and spread.</b> Each rate is divided by its market&apos;s own interval
+            (1, 4 or 8 hours) into an hourly rate, then shown per 8 hours. Long goes on the lower rate and short on the
+            higher one, so the spread (short − long) is never negative; equal rates give a spread of 0. A multiplier
+            never changes a rate, since funding is a share of notional.
+          </li>
+          <li>
+            <b className="font-semibold">Gross APR.</b> The 8-hour spread × 1,095: gross funding a year on one leg&apos;s
+            notional. Both legs need margin, so at 1× the return on total capital is about half, and that is before
+            trading fees, slippage, borrowing costs and collateral requirements.
+          </li>
+          <li>
+            <b className="font-semibold">Hedgeable.</b> Both venues&apos; rates are ranked (verified interval, not rounded,
+            data from CoinGecko or the venue), neither venue&apos;s data is stale, both markets have a trade page, and
+            both legs have at least {formatCompactUsd(LIQUIDITY_MIN_OPEN_INTEREST_USD)} open interest and{" "}
+            {formatCompactUsd(LIQUIDITY_MIN_VOLUME_24H_USD)} 24h volume. Scan needs no spot token or Jupiter quote.
+          </li>
+          <li>
+            <b className="font-semibold">Grade.</b> The same checks and letters as Earn, applied to the route: the hourly
+            spread over the hours both legs have stored (it must favour the route&apos;s direction in at least{" "}
+            {formatPercent(STEADY_MIN_POSITIVE_SHARE, { decimals: 0 })} of them), the thinner leg&apos;s open interest and
+            volume, the wider bid-ask spread, both legs&apos; taker fees to open and close against the daily spread on{" "}
+            {formatUsd(ROUTE_SIZE_USD)} a leg, and US market hours. A price basis below the long worth more than{" "}
+            {formatDecimalDays(MAX_BASIS_DAYS)} of the spread, funding that changed direction in the last day, and stale
+            data each count as a failed check. Under {formatInteger(HISTORY_MIN_HOURS)} shared hours there is no grade.
+          </li>
+          <li>
+            <b className="font-semibold">Basis.</b> The gap between the two legs&apos; prices per coin, multipliers
+            removed. CoinGecko rounds prices to two decimals, so it is only worked out when both contracts trade at{" "}
+            {formatUsd(BASIS_MIN_CONTRACT_PRICE_USD)} or more. Legs priced in different currencies (USDT, USDC, USD) still
+            make a route, and the summary says so because the basis then includes their exchange rate. Two legs{" "}
+            {formatPercent(CONTRACT_MISMATCH_BASIS, { decimals: 0 })} or more apart aren&apos;t the same contract and
+            make no route.
+          </li>
+          <li>
+            <b className="font-semibold">{formatInteger(EXAMPLE_HOLD_DAYS)}-day example.</b> Today&apos;s spread on{" "}
+            {formatUsd(ROUTE_SIZE_USD)} a leg for {formatInteger(EXAMPLE_HOLD_DAYS)} days, minus both legs&apos; taker fees,
+            shown only with verified fees and enough history. It&apos;s an example, not a forecast.
+          </li>
+          <li>
+            <b className="font-semibold">Refresh.</b> The {solanaCount} Solana venues&apos; rates every 30 seconds (their
+            own APIs, or CoinGecko when one doesn&apos;t answer), the other venues&apos; CoinGecko rates every 10 minutes,
+            stored history every 5. Each venue shows when its rates were last read.
+          </li>
+        </ul>
+      </section>
+
       <section aria-labelledby="method-venues" className={CARD}>
         <h2 id="method-venues" className={H2}>
           Venues
@@ -396,10 +470,10 @@ export default function MethodologyPage() {
             same coin id, or the same RWA id for stocks; a ticker match alone is never enough.
           </li>
           <li>
-            <b className="font-semibold">Data.</b> The three Solana venues use their own APIs for 7-day hourly history (CoinGecko
-            has no funding history) and a 2-minute refresh. The CoinGecko API (Analyst plan, full precision for most venues)
-            supplies the other 30 venues&apos; funding, plus every venue&apos;s markets, open interest, volume, logos and
-            prices, and the on-chain liquidity and peg data behind the hedge checks.
+            <b className="font-semibold">Data.</b> The {solanaCount} Solana venues use their own APIs for current funding
+            (every 30 seconds) and 7-day hourly history (CoinGecko has no funding history). The CoinGecko API (Analyst plan,
+            full precision for most venues) supplies the other {otherCount} venues&apos; funding, plus every venue&apos;s
+            markets, open interest, volume, logos and prices, and the on-chain liquidity and peg data behind the hedge checks.
           </li>
           <li>
             <b className="font-semibold">Precision.</b> Lighter, Lighter (Robinhood Chain) and Extended round their own hourly

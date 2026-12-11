@@ -2,14 +2,18 @@ import { createClient, type Client } from "@libsql/client";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import bulkJson from "./__fixtures__/bulk-funding-sol.json";
 import backpackHistory from "./__fixtures__/venues/backpack-funding-history.json";
+import pacificaJson from "./__fixtures__/pacifica-funding-btc.json";
 import phoenixJson from "./__fixtures__/phoenix-funding-jup.json";
 import {
+  HISTORY_HOURS,
   HISTORY_MIN_HOURS,
+  hourlySlots,
   latestHours,
   loadWeeks,
   migrateHistory,
   parseBackpackRates,
   parseBulkRates,
+  parsePacificaRates,
   parsePhoenixRates,
   saveHistory,
   weekFrom,
@@ -36,6 +40,14 @@ describe("venue history parsers", () => {
     expect(eightHourly[0].ratePerHour).toBeCloseTo(-0.00002888 / 8, 15);
   });
 
+  // Recorded 11 Dec 2026 (BTC, newest first).
+  it("reads Pacifica's settled hourly rate, its sign and millisecond timestamps", () => {
+    const points = parsePacificaRates(pacificaJson);
+    expect(points[0]).toEqual({ hour: 1796950800, ratePerHour: 0.00000117 });
+    expect(points[1]).toEqual({ hour: 1796947200, ratePerHour: -0.00000015 });
+    expect(points).toHaveLength(3);
+  });
+
   it("reads BULK's hourly rates and RFC 3339 timestamps", () => {
     const points = parseBulkRates(bulkJson);
     expect(points.at(-1)).toEqual({ hour: 1796763600, ratePerHour: 0.00001027 });
@@ -44,6 +56,25 @@ describe("venue history parsers", () => {
 
   it("rejects responses that don't have the expected shape", () => {
     expect(() => parsePhoenixRates({ rates: "nope" }, 1)).toThrow();
+    expect(() => parsePacificaRates({ success: false, data: null })).toThrow();
+  });
+});
+
+describe("hourlySlots", () => {
+  it("keeps each stored hour in its slot, oldest first, and null for missing hours", () => {
+    const now = 1796950800;
+    const slots = hourlySlots(
+      [
+        { hour: now, ratePerHour: 0.3 },
+        { hour: now - 2 * HOUR, ratePerHour: 0.1 },
+        { hour: now - HISTORY_HOURS * HOUR, ratePerHour: 9 },
+        { hour: now + HOUR, ratePerHour: 9 },
+      ],
+      now
+    );
+    expect(slots).toHaveLength(HISTORY_HOURS);
+    expect(slots.slice(-3)).toEqual([0.1, null, 0.3]);
+    expect(slots.filter((s) => s !== null)).toHaveLength(2);
   });
 });
 

@@ -53,7 +53,8 @@ export function VenueIcon({
       loading="lazy"
       decoding="async"
       onError={() => setFailed(true)}
-      className={cn(size, "object-cover", className)}
+      // A faint ring: some CoinGecko logos are white JPGs that would vanish on a white surface.
+      className={cn(size, "object-cover ring-1 ring-border", className)}
     />
   );
 }

@@ -10,11 +10,12 @@ import { clampLeverage, needsReview, standardMax } from "@/components/earn/figur
 import { HedgeTypeCards } from "@/components/earn/hedge-type-cards";
 import { OpportunitiesHeader } from "@/components/earn/opportunities-header";
 import { OpportunitiesTable, type EarnSort } from "@/components/earn/opportunities-table";
-import { useEarnData, useNow } from "@/components/earn/use-earn-data";
+import { useEarnData } from "@/components/earn/use-earn-data";
 import { HedgeDialog } from "@/components/hedge/hedge-dialog";
 import { usePhoenixActivation } from "@/components/hedge/use-phoenix-activation";
 import { EmptyResults, ScannerSkeleton } from "@/components/scanner/parts";
 import { useWatchlist } from "@/components/scanner/use-watchlist";
+import { useNow } from "@/components/use-polled-data";
 import {
   DEFAULT_SIZE_USD,
   EXAMPLE_HOLD_DAYS,

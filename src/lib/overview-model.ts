@@ -9,7 +9,6 @@ import {
   hedgeReturn,
   holdNetUsd,
   hourlyRateFromPercent,
-  mean,
   rowReturn,
   standardCapitalUsd,
   usdcMarginUsd,
@@ -96,46 +95,6 @@ export function toMarkets(
     });
   }
   return markets;
-}
-
-/** Highest-paying market per asset. */
-function bestPerAsset(markets: readonly Market[]): Market[] {
-  const best = new Map<string, Market>();
-  for (const m of markets) {
-    const current = best.get(m.asset.key);
-    if (!current || m.apr > current.apr) best.set(m.asset.key, m);
-  }
-  return [...best.values()];
-}
-
-const byAprDesc = (a: Market, b: Market) => b.apr - a.apr;
-
-// ---------------------------------------------------------------------------
-// Where funding is highest
-
-export type CategoryDef = { name: string; coinIds: readonly string[] } | { name: string; realWorldAssets: true };
-
-export type CategorySummary = {
-  name: string;
-  averageApr: number | null;
-  /** Top three coins: each at its best venue. */
-  top: Market[];
-};
-
-export function summarizeCategories(
-  markets: readonly Market[],
-  defs: readonly CategoryDef[]
-): CategorySummary[] {
-  const eligible = markets.filter((m) => m.eligible);
-  const summaries = defs.map((def) => {
-    const inCategory =
-      "realWorldAssets" in def
-        ? eligible.filter((m) => m.asset.kind === "rwa")
-        : eligible.filter((m) => m.asset.kind === "coin" && def.coinIds.includes(m.asset.id));
-    const best = bestPerAsset(inCategory).sort(byAprDesc);
-    return { name: def.name, averageApr: mean(best.map((m) => m.apr)), top: best.slice(0, 3) };
-  });
-  return summaries.sort((a, b) => (b.averageApr ?? -Infinity) - (a.averageApr ?? -Infinity));
 }
 
 // ---------------------------------------------------------------------------

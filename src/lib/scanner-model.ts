@@ -24,13 +24,6 @@ import { SPOT_QUOTE_MAX_AGE_SECONDS, type SpotQuote } from "@/lib/spot-quotes";
 import { EXAMPLE_HOLD_DAYS } from "@/lib/earn-view";
 import { historyKey, marketUrl, SPOT_PERP_SIZE_USD, SPOT_PERP_VENUE_ID, type VenueId } from "@/lib/venues";
 
-/** Market data older than this shows "Data delayed". */
-export const DATA_DELAYED_AFTER_MS = 5 * 60_000;
-
-export function isDataDelayed(fetchedAtMs: number, nowMs: number): boolean {
-  return nowMs - fetchedAtMs > DATA_DELAYED_AFTER_MS;
-}
-
 export type Flag = "thinBook" | "fundingFlipped" | "marketClosed";
 
 export type ScannerAsset = Pick<Asset, "key" | "kind" | "symbol" | "name" | "image">;

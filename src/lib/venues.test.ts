@@ -2,19 +2,19 @@ import { describe, expect, it } from "vitest";
 import { historySymbol, isSolanaVenue, marketUrl, SOLANA_VENUE_IDS, SOLANA_VENUES, SPOT_PERP_VENUE_ID, VENUES, venueById } from "./venues";
 
 describe("venues", () => {
-  it("has three Solana venues", () => {
-    expect(SOLANA_VENUES.map((v) => v.name)).toEqual(["Phoenix", "BULK", "Backpack"]);
-    expect(SOLANA_VENUE_IDS).toEqual(["phoenix", "bulk", "backpack-futures"]);
+  it("has four Solana venues", () => {
+    expect(SOLANA_VENUES.map((v) => v.name)).toEqual(["Phoenix", "Pacifica", "BULK", "Backpack"]);
+    expect(SOLANA_VENUE_IDS).toEqual(["phoenix", "pacifica", "bulk", "backpack-futures"]);
     expect(isSolanaVenue("backpack-futures")).toBe(true);
     expect(isSolanaVenue("binance_futures")).toBe(false);
   });
 
-  it("scans 33 venues, frozen: 3 Solana, 15 CEX, 15 perp DEX, and no GMX or Pacifica listing", () => {
-    expect(VENUES).toHaveLength(33);
-    expect(new Set(VENUES.map((v) => v.id)).size).toBe(33);
+  it("scans 34 venues, frozen: 4 Solana, 15 CEX, 15 perp DEX, and no GMX listing", () => {
+    expect(VENUES).toHaveLength(34);
+    expect(new Set(VENUES.map((v) => v.id)).size).toBe(34);
     const count = (type: string) => VENUES.filter((v) => v.type === type).length;
-    expect([count("solana"), count("cex"), count("dex")]).toEqual([3, 15, 15]);
-    expect(VENUES.some((v) => /gmx|pacifica/i.test(v.id))).toBe(false);
+    expect([count("solana"), count("cex"), count("dex")]).toEqual([4, 15, 15]);
+    expect(VENUES.some((v) => /gmx/i.test(v.id))).toBe(false);
     expect(venueById("robinhood-chain-lighter-futures")?.name).toBe("Lighter (Robinhood Chain)");
   });
 
@@ -29,6 +29,7 @@ describe("venues", () => {
   it("keeps each venue's checked funding interval", () => {
     const fixed = Object.fromEntries(VENUES.flatMap((v) => (v.interval.kind === "fixed" ? [[v.id, v.interval.hours]] : [])));
     expect(fixed).toEqual({
+      pacifica: 1,
       bulk: 1,
       kraken_futures: 1,
       crypto_com_futures: 1,
@@ -61,6 +62,8 @@ describe("venue market symbols", () => {
     expect(historySymbol("bulk", "SOL-USD")).toBe("SOL-USD");
     // CoinGecko upper-cases kilo tokens; the venues' APIs don't.
     expect(historySymbol("backpack-futures", "KBONK_USDC_PERP")).toBe("kBONK_USDC_PERP");
+    expect(historySymbol("pacifica", "JUP-PERP_USDC")).toBe("JUP");
+    expect(historySymbol("pacifica", "KBONK-PERP_USDC")).toBe("kBONK");
   });
 
   it("links each venue's market page", () => {
@@ -68,8 +71,20 @@ describe("venue market symbols", () => {
     expect(marketUrl("bulk", "SOL-USD")).toBe("https://app.bulk.trade/trade/SOL-USD");
   });
 
+  // Each checked 11 Dec 2026 against the venue's market list API (SOL, BTC and a kilo market).
+  it("links the Solana venues' exact perp pages, kilo markets included", () => {
+    expect(marketUrl("phoenix", "KBONK")).toBe("https://www.phoenix.trade/kBONK");
+    expect(marketUrl("pacifica", "SOL-PERP_USDC")).toBe("https://app.pacifica.fi/trade/SOL");
+    expect(marketUrl("pacifica", "BTC-PERP_USDC")).toBe("https://app.pacifica.fi/trade/BTC");
+    expect(marketUrl("pacifica", "KBONK-PERP_USDC")).toBe("https://app.pacifica.fi/trade/kBONK");
+    expect(marketUrl("pacifica", "KAITO-PERP_USDC")).toBe("https://app.pacifica.fi/trade/KAITO");
+    // Backpack 308-redirects its API symbol (…_USDC_PERP) to the page …_USD_PERP.
+    expect(marketUrl("backpack-futures", "SOL_USDC_PERP")).toBe("https://backpack.exchange/trade/SOL_USD_PERP");
+    expect(marketUrl("backpack-futures", "KBONK_USDC_PERP")).toBe("https://backpack.exchange/trade/kBONK_USD_PERP");
+  });
+
   it("links each new venue's market page from CoinGecko's symbol", () => {
-    expect(marketUrl("backpack-futures", "KBONK_USDC_PERP")).toBe("https://backpack.exchange/trade/kBONK_USDC_PERP");
+
     expect(marketUrl("bitget_futures", "BTCUSDT_UMCBL")).toBe("https://www.bitget.com/futures/usdt/BTCUSDT");
     expect(marketUrl("okex_swap", "BTC-USDT-SWAP")).toBe("https://www.okx.com/trade-swap/btc-usdt-swap");
     expect(marketUrl("kraken_futures", "PF_XBTUSD")).toBe("https://pro.kraken.com/app/trade/futures-btc-usd-perp");

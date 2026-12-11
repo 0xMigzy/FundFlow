@@ -1,20 +1,9 @@
 "use client";
 
-import { useSyncExternalStore } from "react";
-import { Star, TriangleAlert } from "lucide-react";
+import { Star } from "lucide-react";
 import { cn } from "cn";
 
-import { RemoteLogo } from "@/components/remote-logo";
-import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
-import { formatAge, secondsSince } from "@/lib/math";
-import { isDataDelayed, type Flag } from "@/lib/scanner-model";
-
-export const FLAG_LABEL: Record<Flag, string> = {
-  thinBook: "Thin book",
-  fundingFlipped: "Funding flipped",
-  marketClosed: "Market closed",
-};
 
 /** Bordered control height and look shared by the filter row (design: 36px, 44px on phones). */
 export const FIELD =
@@ -95,39 +84,6 @@ export function StarButton({ starred, symbol, onToggle }: { starred: boolean; sy
   );
 }
 
-export function CoinCell({
-  image,
-  symbol,
-  flags,
-  starred,
-  onStar,
-}: {
-  image: string;
-  symbol: string;
-  flags?: readonly Flag[];
-  starred: boolean;
-  onStar: () => void;
-}) {
-  return (
-    <div className="flex items-center gap-2">
-      <StarButton starred={starred} symbol={symbol} onToggle={onStar} />
-      <RemoteLogo src={image} size={24} />
-      <div>
-        <div className="font-semibold">{symbol}</div>
-        {flags?.map((f) => (
-          <div key={f} className="mt-0.5 flex items-center gap-1 text-xs whitespace-nowrap text-warning">
-            <TriangleAlert aria-hidden="true" className="size-3" strokeWidth={2.5} />
-            <span>
-              <span className="sr-only">Warning: </span>
-              {FLAG_LABEL[f]}
-            </span>
-          </div>
-        ))}
-      </div>
-    </div>
-  );
-}
-
 /** Outline link to a venue's market page, in a new tab. */
 export function TradeLink({
   href,
@@ -188,41 +144,3 @@ export function EmptyResults({ children }: { children: React.ReactNode }) {
     </p>
   );
 }
-
-// A shared clock, ticking every 15 seconds, for "Data delayed" notes.
-let now = Date.now();
-const listeners = new Set<() => void>();
-let timer: ReturnType<typeof setInterval> | undefined;
-function subscribe(listener: () => void) {
-  listeners.add(listener);
-  timer ??= setInterval(() => {
-    now = Date.now();
-    for (const l of listeners) l();
-  }, 15_000);
-  return () => {
-    listeners.delete(listener);
-    if (listeners.size === 0) {
-      clearInterval(timer);
-      timer = undefined;
-    }
-  };
-}
-
-/** "Data delayed" once rates are more than 5 minutes old; nothing otherwise. */
-export function DataDelayed({ fetchedAt }: { fetchedAt: number }) {
-  const current = useSyncExternalStore(
-    subscribe,
-    () => now,
-    () => fetchedAt
-  );
-  if (!isDataDelayed(fetchedAt, current)) return null;
-  return (
-    <Badge variant="warning" className="text-[13px]">
-      <TriangleAlert aria-hidden="true" />
-      Data delayed · updated {formatAge(secondsSince(fetchedAt, current))} ago
-    </Badge>
-  );
-}
-
-export const TH = "px-2 py-2.5 text-left font-medium whitespace-nowrap";
-export const TD = "px-2 py-3";

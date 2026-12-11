@@ -3,7 +3,7 @@
 import { CircleCheck, Clock, RefreshCw, TriangleAlert } from "lucide-react";
 import { cn } from "cn";
 
-import { useNow } from "@/components/earn/use-earn-data";
+import { useNow } from "@/components/use-polled-data";
 import { freshnessBySource, type EarnData, type Freshness, type FreshnessSource } from "@/lib/earn-view";
 import { formatAge, formatInteger, secondsSince } from "@/lib/math";
 

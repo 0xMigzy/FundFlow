@@ -18,8 +18,8 @@ export const LIQUIDITY_MAX_SPREAD_PERCENT = 0.1;
 export const BREAK_EVEN_MAX_DAYS = 5;
 
 export type Grade = "A" | "B" | "C";
-/** The four market checks, then the CoinGecko checks (src/lib/hedge-checks.ts) on Spot + perp hedges. */
-export type GradeCheck = "steady" | "liquidity" | "breakEven" | "flags" | "lasting" | "exitLiquidity" | "basis" | "peg";
+/** The four market checks, then the CoinGecko checks (src/lib/hedge-checks.ts) on Spot + perp hedges, then Scan's route checks (funding flipped, stale data). */
+export type GradeCheck = "steady" | "liquidity" | "breakEven" | "flags" | "lasting" | "exitLiquidity" | "basis" | "peg" | "flipped" | "stale";
 export type FailedCheck = { check: GradeCheck; reason: string };
 
 export const GRADE_LABEL: Record<Grade, string> = { A: "Low risk", B: "Medium risk", C: "Higher risk" };
@@ -36,46 +36,57 @@ export type GradeInput = {
   marketClosed: boolean | null;
   /** Failed CoinGecko checks, counted like the others. */
   coingeckoFailed?: readonly FailedCheck[];
+  /**
+   * What is graded: a market's funding (Earn, the default), or a Scan route,
+   * whose history is the hourly spread (short − long) and whose depth is its
+   * thinner leg's. Only the wording of the reasons changes.
+   */
+  subject?: "funding" | "route";
 };
 
 /** Grade is null while history is still building; failed lists every check that failed so far. */
 export type GradeResult = { grade: Grade | null; failed: FailedCheck[] };
 
-function steady(history: readonly number[]): FailedCheck | null {
+function steady(history: readonly number[], route: boolean): FailedCheck | null {
   const paid = positiveShare(history) ?? 0;
   const swing = standardDeviation(history.map(fundingAprFromHourlyRate)) ?? 0;
   const problems: string[] = [];
   if (paid < STEADY_MIN_POSITIVE_SHARE) {
+    const share = formatPercent(paid, { decimals: 0 });
+    const needs = formatPercent(STEADY_MIN_POSITIVE_SHARE, { decimals: 0 });
     problems.push(
-      `Shorts were paid in ${formatPercent(paid, { decimals: 0 })} of the last 7 days (needs ${formatPercent(STEADY_MIN_POSITIVE_SHARE, { decimals: 0 })}).`
+      route
+        ? `The spread favoured this direction in ${share} of the last 7 days' hours (needs ${needs}).`
+        : `Shorts were paid in ${share} of the last 7 days (needs ${needs}).`
     );
   }
   if (swing > STEADY_MAX_APR_STDDEV) {
     problems.push(
-      `Funding swings by ${formatPercent(swing, { decimals: 0 })} APR (limit ${formatPercent(STEADY_MAX_APR_STDDEV, { decimals: 0 })}).`
+      `${route ? "The spread" : "Funding"} swings by ${formatPercent(swing, { decimals: 0 })} APR (limit ${formatPercent(STEADY_MAX_APR_STDDEV, { decimals: 0 })}).`
     );
   }
   return problems.length ? { check: "steady", reason: problems.join(" ") } : null;
 }
 
-function liquidity(input: GradeInput): FailedCheck | null {
+function liquidity(input: GradeInput, route: boolean): FailedCheck | null {
   const problems: string[] = [];
+  const leg = route ? " on the thinner leg" : "";
   if (input.openInterestUsd < LIQUIDITY_MIN_OPEN_INTEREST_USD) {
-    problems.push(`Open interest ${formatCompactUsd(input.openInterestUsd)} (needs ${formatCompactUsd(LIQUIDITY_MIN_OPEN_INTEREST_USD)}).`);
+    problems.push(`Open interest ${formatCompactUsd(input.openInterestUsd)}${leg} (needs ${formatCompactUsd(LIQUIDITY_MIN_OPEN_INTEREST_USD)}).`);
   }
   if (input.volume24hUsd < LIQUIDITY_MIN_VOLUME_24H_USD) {
-    problems.push(`24h volume ${formatCompactUsd(input.volume24hUsd)} (needs ${formatCompactUsd(LIQUIDITY_MIN_VOLUME_24H_USD)}).`);
+    problems.push(`24h volume ${formatCompactUsd(input.volume24hUsd)}${leg} (needs ${formatCompactUsd(LIQUIDITY_MIN_VOLUME_24H_USD)}).`);
   }
   if (input.spreadPercent !== null && input.spreadPercent > LIQUIDITY_MAX_SPREAD_PERCENT) {
     problems.push(
-      `Spread ${formatPercent(input.spreadPercent / 100, { decimals: 2 })} (limit ${formatPercent(LIQUIDITY_MAX_SPREAD_PERCENT / 100, { decimals: 2 })}).`
+      `${route ? "Bid-ask spread" : "Spread"} ${formatPercent(input.spreadPercent / 100, { decimals: 2 })}${route ? " on the wider leg" : ""} (limit ${formatPercent(LIQUIDITY_MAX_SPREAD_PERCENT / 100, { decimals: 2 })}).`
     );
   }
   return problems.length ? { check: "liquidity", reason: problems.join(" ") } : null;
 }
 
-function breakEven(days: number | null): FailedCheck | null {
-  if (days === null) return { check: "breakEven", reason: "Funding doesn't pay the fees back." };
+function breakEven(days: number | null, route: boolean): FailedCheck | null {
+  if (days === null) return { check: "breakEven", reason: `${route ? "The spread" : "Funding"} doesn't pay the fees back.` };
   if (days <= BREAK_EVEN_MAX_DAYS) return null;
   return {
     check: "breakEven",
@@ -89,10 +100,11 @@ function flags(input: GradeInput): FailedCheck | null {
 }
 
 export function gradeMarket(input: GradeInput): GradeResult {
+  const route = input.subject === "route";
   const failed = [
-    input.history ? steady(input.history) : null,
-    liquidity(input),
-    breakEven(input.breakEvenDays),
+    input.history ? steady(input.history, route) : null,
+    liquidity(input, route),
+    breakEven(input.breakEvenDays, route),
     flags(input),
     ...(input.coingeckoFailed ?? []),
   ].filter((f): f is FailedCheck => f !== null);

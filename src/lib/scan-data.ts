@@ -3,12 +3,17 @@ import "server-only";
 import { cacheLife } from "next/cache";
 
 import type { Benchmark } from "@/lib/benchmark";
-import { getExitLiquidityUsd } from "@/lib/coingecko";
-import { getMarketData, getMarketMedians, getSpotRows, getStored } from "@/lib/market-data";
-import { buildScanRows, type ScanRow } from "@/lib/scan";
+import { getExchangeLogos, getOtherPerpTickers, type PerpTicker } from "@/lib/coingecko";
+import { getDb } from "@/lib/db";
+import { loadFundingIntervals, NO_INTERVALS } from "@/lib/funding-intervals";
+import { loadFundingWeeks } from "@/lib/funding-weeks";
+import { HISTORY_HOURS, latestHours, loadHourlyWeeks } from "@/lib/history";
+import { getMarketData, getMarketMedians, getSpotRows } from "@/lib/market-data";
+import { otherVenueMarkets } from "@/lib/other-venues";
+import { buildScanData, encodeScanData, type ScanData, type ScanWire } from "@/lib/scan-routes";
 import { SPOT_PERP_VENUE_ID } from "@/lib/venues";
 
-export type ScanData = { fetchedAt: number; rows: ScanRow[] };
+const HOUR = 3600;
 
 function unavailable<T>(what: string, empty: T) {
   return (error: unknown): T => {
@@ -17,37 +22,82 @@ function unavailable<T>(what: string, empty: T) {
   };
 }
 
+/** Tables only exist once the cron has run. */
+function missingTable<T>(empty: T) {
+  return (error: unknown): T => {
+    if (error instanceof Error && error.message.includes("no such table")) return empty;
+    throw error;
+  };
+}
+
+type StoredWeeks = { weeks: Record<string, (number | null)[]>; historyAt: number | null };
+
 /**
- * Every Phoenix perp with its spot token, exit liquidity, market median, grade
- * and whether Earn hedges it. Refreshed every 2 minutes; throws when CoinGecko
- * fails. A missing median or exit liquidity shows as a dash.
+ * Every stored market's last 168 hours, hour-aligned: the Solana venues' own
+ * history (funding_history) and the other venues' hourly record
+ * (funding_weeks), and the newest stored hour (ms). The hourly cron writes
+ * both, so 5 minutes is plenty; empty without Turso.
+ */
+async function getStoredWeeks(): Promise<StoredWeeks> {
+  "use cache";
+  cacheLife({ stale: 60, revalidate: 300, expire: 3600 });
+  const db = getDb();
+  if (!db) return { weeks: {}, historyAt: null };
+  const currentHour = Math.floor(Date.now() / 1000 / HOUR) * HOUR;
+  const [solana, other, latest] = await Promise.all([
+    loadHourlyWeeks(db, currentHour).catch(missingTable({})),
+    loadFundingWeeks(db, currentHour).catch(missingTable({})),
+    latestHours(db).catch(missingTable({} as Record<string, number>)),
+  ]);
+  // The other venues' newest hour: the latest slot any of their rows fills (slot 167 is the current hour).
+  let newestSlot = -1;
+  for (const week of Object.values(other)) {
+    for (let i = week.length - 1; i > newestSlot; i--) {
+      if (week[i] !== null) {
+        newestSlot = i;
+        break;
+      }
+    }
+  }
+  const hours = [...Object.values(latest), ...(newestSlot < 0 ? [] : [currentHour - (HISTORY_HOURS - 1 - newestSlot) * HOUR])];
+  return { weeks: { ...other, ...solana }, historyAt: hours.length ? Math.max(...hours) * 1000 : null };
+}
+
+/**
+ * Scan's data: every tracked venue, and every asset a supported venue lists
+ * with one leg per venue and every route (src/lib/scan-routes.ts). Not cached
+ * itself (getScanWire caches the packed form every 30 seconds); each source
+ * keeps its own cache (Solana venues 30 s, other venues' CoinGecko tickers 10
+ * minutes, medians 2, stored history 5). Throws when the Solana venues'
+ * market data fails; any other source that fails leaves its part out (other
+ * venues show no data, routes no history).
  */
 export async function getScanData(): Promise<ScanData> {
-  "use cache";
-  cacheLife({ stale: 60, revalidate: 120, expire: 3600 });
-  const [data, stored, medians, spot] = await Promise.all([
+  const db = getDb();
+  const [data, other, intervals, stored, medians, spot, logos] = await Promise.all([
     getMarketData(),
-    getStored(),
+    getOtherPerpTickers().catch(unavailable("Other venues' CoinGecko tickers", { tickers: [] as PerpTicker[], fetchedAt: null })),
+    db ? loadFundingIntervals(db).catch(missingTable(NO_INTERVALS)) : NO_INTERVALS,
+    getStoredWeeks().catch(unavailable("Stored funding history", { weeks: {}, historyAt: null } as StoredWeeks)),
     getMarketMedians().catch(unavailable("Market median", {} as Record<string, Benchmark>)),
-    getSpotRows(),
+    getSpotRows().catch(unavailable("Earn's rows", null)),
+    getExchangeLogos().catch(unavailable("CoinGecko exchange logos", {} as Record<string, string>)),
   ]);
-  // One CoinGecko onchain lookup per spot token (each cached 10 minutes, shared with Earn's checks).
-  const withMint = [
-    ...new Set(data.markets.filter((m) => m.venue.id === SPOT_PERP_VENUE_ID && data.spotMints[m.asset.key]).map((m) => m.asset.key)),
-  ];
-  const liquidity = await Promise.all(
-    withMint.map((key) => getExitLiquidityUsd(data.spotMints[key]).catch(unavailable(`Exit liquidity for ${key}`, null)))
-  );
-  return {
-    fetchedAt: data.fetchedAt,
-    rows: buildScanRows({
-      markets: data.markets,
-      spotMints: data.spotMints,
-      earnRows: spot.rows,
-      medians,
-      liquidity: Object.fromEntries(withMint.flatMap((key, i) => (liquidity[i] === null ? [] : [[key, liquidity[i]]]))),
-      ...stored,
-      now: new Date(),
-    }),
-  };
+  const { venues, markets } = buildScanData({
+    solana: { markets: data.markets, fetchedAt: data.fetchedAt, venueFetchedAt: data.venueFetchedAt, venueRated: data.venueRated },
+    other: { ...otherVenueMarkets({ solanaMarkets: data.markets, tickers: other.tickers, intervals }), fetchedAt: other.fetchedAt },
+    logos,
+    medians,
+    weeks: stored.weeks,
+    earnKeys: new Set(spot?.rows.filter((r) => r.venue.id === SPOT_PERP_VENUE_ID).map((r) => r.key) ?? []),
+    now: new Date(),
+  });
+  return { fetchedAt: data.fetchedAt, venues, markets, historyAt: stored.historyAt };
+}
+
+/** getScanData packed for sending (src/lib/scan-routes.ts encodeScanData): GET /api/scan's body and the Scan page's first data. */
+export async function getScanWire(): Promise<ScanWire> {
+  "use cache";
+  cacheLife({ stale: 30, revalidate: 30, expire: 3600 });
+  return encodeScanData(await getScanData());
 }

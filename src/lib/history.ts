@@ -1,5 +1,5 @@
 // Hourly funding history per market, cached in Turso (table funding_history).
-// Phoenix, BULK and Backpack publish it; the hourly cron tops it up from their
+// Phoenix, Pacifica, BULK and Backpack publish it; the hourly cron tops it up from their
 // APIs. Sources: src/lib/venues.ts.
 import type { Client } from "@libsql/client";
 import { z } from "zod";
@@ -30,6 +30,22 @@ export function parsePhoenixRates(json: unknown, intervalHours: number): History
   return phoenixSchema.parse(json).rates.map((r) => ({
     hour: toHour(typeof r.timestamp === "number" ? r.timestamp : Date.parse(r.timestamp) / 1000),
     ratePerHour: hourlyRateFromPercent(Number(r.fundingRatePercentage), intervalHours),
+  }));
+}
+
+const pacificaSchema = z.object({
+  success: z.literal(true),
+  data: z.array(z.object({ funding_rate: z.string(), created_at: z.number() })),
+});
+
+/**
+ * Pacifica: funding_rate is the rate settled at created_at (ms), a fraction per
+ * hour; positive = longs pay shorts. One request covers the week (limit ≤ 4000).
+ */
+export function parsePacificaRates(json: unknown): HistoryPoint[] {
+  return pacificaSchema.parse(json).data.map((r) => ({
+    hour: toHour(r.created_at / 1000),
+    ratePerHour: Number(r.funding_rate),
   }));
 }
 
@@ -94,6 +110,10 @@ export async function fetchVenueHistory(
         await get(`https://perp-api.phoenix.trade/v1/funding/${encodeURIComponent(symbol)}/rates?startTime=${sinceHour * 1000}`),
         intervalHours
       );
+    case "pacifica":
+      return parsePacificaRates(
+        await get(`https://api.pacifica.fi/api/v1/funding_rate/history?symbol=${encodeURIComponent(symbol)}&limit=${Math.min(4000, hoursWanted)}`)
+      );
     case "bulk":
       return parseBulkRates(
         await get(
@@ -124,6 +144,17 @@ export function weekFrom(points: readonly HistoryPoint[], currentHour: number): 
   for (const p of points) if (p.hour >= start && p.hour <= currentHour) inWindow.set(p.hour, p.ratePerHour);
   if (inWindow.size < HISTORY_MIN_HOURS || !inWindow.has(start)) return null;
   return [...inWindow.entries()].sort((a, b) => a[0] - b[0]).map(([, rate]) => rate);
+}
+
+/** The 168 hours up to and including `currentHour`, oldest first, null for each hour with no stored point. */
+export function hourlySlots(points: readonly HistoryPoint[], currentHour: number): (number | null)[] {
+  const start = currentHour - (HISTORY_HOURS - 1) * HOUR;
+  const slots: (number | null)[] = Array.from({ length: HISTORY_HOURS }, () => null);
+  for (const p of points) {
+    const i = (p.hour - start) / HOUR;
+    if (Number.isInteger(i) && i >= 0 && i < HISTORY_HOURS) slots[i] = p.ratePerHour;
+  }
+  return slots;
 }
 
 // ---------------------------------------------------------------------------
@@ -179,6 +210,12 @@ async function loadPoints(db: Client, currentHour: number): Promise<Map<string, 
 export async function loadWeeks(db: Client, currentHour: number): Promise<Record<string, number[] | null>> {
   const points = await loadPoints(db, currentHour);
   return Object.fromEntries([...points].map(([key, list]) => [key, weekFrom(list, currentHour)]));
+}
+
+/** Every stored market's 168 hours ending at `currentHour`, hour-aligned (see hourlySlots), keyed by historyKey. */
+export async function loadHourlyWeeks(db: Client, currentHour: number): Promise<Record<string, (number | null)[]>> {
+  const points = await loadPoints(db, currentHour);
+  return Object.fromEntries([...points].map(([key, list]) => [key, hourlySlots(list, currentHour)]));
 }
 
 /** Each stored market's point nearest `hour` (unix seconds) within ± `toleranceSeconds`, keyed by historyKey. */
