@@ -1,7 +1,6 @@
 import type { Metadata, Viewport } from "next";
-import { Inter, JetBrains_Mono } from "next/font/google";
+import { Inter } from "next/font/google";
 
-import { HideOnOwnFooter } from "@/components/hide-on-own-footer";
 import { SiteFooter } from "@/components/site-footer";
 import { SiteHeader } from "@/components/site-header";
 import { ThemeProvider } from "@/components/theme-provider";
@@ -10,19 +9,13 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { WalletProviders } from "@/components/wallet/wallet-providers";
 import "./globals.css";
 
-// Same stacks as the design (Inter, system-ui, sans-serif / 'JetBrains Mono', monospace),
-// so glyphs Inter's subset lacks, such as →, fall back to the same font.
+// Same stack as the design (Inter, system-ui, sans-serif), so glyphs Inter's
+// subset lacks, such as →, fall back to the same font. Numbers use Inter's
+// tabular figures; nothing user-facing is set in a monospace font.
 const inter = Inter({
   variable: "--font-sans",
   subsets: ["latin"],
   fallback: ["system-ui", "sans-serif"],
-  adjustFontFallback: false,
-});
-
-const jetbrainsMono = JetBrains_Mono({
-  variable: "--font-jetbrains-mono",
-  subsets: ["latin"],
-  fallback: ["monospace"],
   adjustFontFallback: false,
 });
 
@@ -32,14 +25,14 @@ export const metadata: Metadata = {
     template: "%s · FundFlow",
   },
   description:
-    "Passive income on Solana, without betting on price. Buy a coin on Jupiter and short it on Phoenix in one transaction, and collect the funding. CoinGecko checks every opportunity.",
+    "Earn funding on Solana with a price-neutral hedge: buy a coin on Jupiter and short it on Phoenix in one transaction, and collect the funding.",
 };
 
 export const viewport: Viewport = {
   viewportFit: "cover",
   themeColor: [
     { media: "(prefers-color-scheme: light)", color: "#ffffff" },
-    { media: "(prefers-color-scheme: dark)", color: "#141922" },
+    { media: "(prefers-color-scheme: dark)", color: "#0b0d11" },
   ],
 };
 
@@ -50,9 +43,9 @@ export default function RootLayout({
     <html
       lang="en"
       suppressHydrationWarning
-      className={`${inter.variable} ${jetbrainsMono.variable} antialiased`}
+      className={`${inter.variable} antialiased`}
     >
-      <body className="min-h-dvh">
+      <body className="flex min-h-dvh flex-col max-sm:pb-[calc(64px+env(safe-area-inset-bottom))]">
         <ThemeProvider attribute="class" defaultTheme="system" enableSystem disableTransitionOnChange>
           <TooltipProvider>
             <WalletProviders>
@@ -66,13 +59,11 @@ export default function RootLayout({
               <main
                 id="main"
                 tabIndex={-1}
-                className="mx-auto flex max-w-[1328px] flex-col gap-6 px-6 pt-7 pb-10 outline-none max-sm:gap-5 max-sm:px-4 max-sm:pt-5 max-sm:pb-[calc(100px+env(safe-area-inset-bottom))]"
+                className="mx-auto flex w-full max-w-[1248px] flex-1 flex-col gap-6 px-6 pt-7 pb-10 outline-none max-sm:gap-5 max-sm:px-4 max-sm:pt-5 max-sm:pb-8"
               >
                 {children}
-                <HideOnOwnFooter>
-                  <SiteFooter />
-                </HideOnOwnFooter>
               </main>
+              <SiteFooter />
               <Toaster />
             </WalletProviders>
           </TooltipProvider>

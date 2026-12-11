@@ -24,6 +24,7 @@ export function HedgeButton({
   disabled,
   onHedge,
   label = "Hedge",
+  variant = "primary",
 }: {
   symbol: string;
   activation: Activation;
@@ -31,6 +32,8 @@ export function HedgeButton({
   onHedge: () => void;
   /** The visible words; screen readers also hear the coin and "in one click". */
   label?: string;
+  /** "primary" (purple) only for a page's single main button; table rows use "outline". */
+  variant?: "primary" | "outline";
 }) {
   const { setVisible } = useWalletModal();
   if (activation === "inactive") {
@@ -53,7 +56,11 @@ export function HedgeButton({
       disabled={disabled || activation === "checking"}
       aria-busy={activation === "checking"}
       onClick={activation === "disconnected" ? () => setVisible(true) : onHedge}
-      className={cn(ACTION, "bg-primary text-primary-foreground hover:bg-primary/90 disabled:opacity-50")}
+      className={cn(
+        ACTION,
+        variant === "primary" ? "bg-primary text-primary-foreground hover:bg-primary/90" : "border border-input hover:bg-muted",
+        "disabled:opacity-50"
+      )}
     >
       <span>
         {label}

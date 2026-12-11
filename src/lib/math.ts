@@ -145,11 +145,6 @@ export function netApr(input: {
   return ((earned - input.feesUsd) / input.amountUsd) * (DAYS_PER_YEAR / input.holdDays);
 }
 
-/** Price exposure of a hedge: long value − short value. */
-export function netExposureUsd(longUsd: number, shortUsd: number): number {
-  return longUsd - shortUsd;
-}
-
 /** Hedge costs in basis points: perp taker fee to open and close, perp spread, spot round trip. */
 export function spotPerpFeesBps(input: { perpTakerFeeBps: number; perpSpreadPercent: number; spotCostBps: number }): number {
   return 2 * input.perpTakerFeeBps + input.perpSpreadPercent * 100 + input.spotCostBps;
@@ -272,12 +267,6 @@ export function roundTripCostBps(spentUsd: number, returnedUsd: number): number 
 export function returnOnCapital(input: { fundingUsd: number; stakingUsd: number; feesUsd: number; capitalUsd: number; holdDays: number }): number | null {
   if (input.capitalUsd <= 0 || input.holdDays <= 0) return null;
   return ((input.fundingUsd + input.stakingUsd - input.feesUsd) / input.capitalUsd) * (DAYS_PER_YEAR / input.holdDays);
-}
-
-/** Share of the largest value, clamped to 0…1 (for bar widths). Negative values get 0. */
-export function shareOfMax(value: number, max: number): number {
-  if (max <= 0 || value <= 0) return 0;
-  return Math.min(1, value / max);
 }
 
 /** Whole seconds between two timestamps in milliseconds, never negative. */
@@ -804,4 +793,23 @@ export function positionLeverage(input: {
   const tokenMarginUsd = input.token ? input.token.valueUsd * (1 - input.token.discountBps / BPS) : 0;
   const marginUsd = input.usdcMarginUsd + tokenMarginUsd;
   return marginUsd > 0 ? input.notionalUsd / marginUsd : null;
+}
+
+/**
+ * Net dollars a day for every $1,000 of total capital a hedge ties up (both
+ * legs plus margin): its yearly net return on capital (rowReturn's
+ * returnOnCapital, fees included) spread over 365 days, so the daily figure and
+ * "Earns/yr" always agree.
+ */
+export function perThousandPerDayUsd(returnOnCapital: number): number {
+  return (returnOnCapital * 1_000) / 365;
+}
+
+/**
+ * Fees in dollars to open and close a hedge funded with $1,000 of total
+ * capital: its size per leg is $1,000 ÷ capital per $1 hedged, and the fees are
+ * the row's real fee rate (feesBps) on that size.
+ */
+export function feesPerThousandDepositedUsd(feesBps: number, capitalPerDollar: number): number {
+  return bpsOfUsd(1_000 / capitalPerDollar, feesBps);
 }

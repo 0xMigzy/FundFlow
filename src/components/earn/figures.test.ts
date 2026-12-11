@@ -1,30 +1,16 @@
 import { describe, expect, it } from "vitest";
 
-import { capitalRange, efficientLeverageRange } from "@/components/earn/figures";
-import type { SpotRow } from "@/lib/scanner-model";
+import { checksPassed } from "@/components/earn/figures";
+import type { CheckLine, CheckState } from "@/components/scanner/check-list";
 
-// Only the margin token's haircut matters to these figures.
-const efficient = (discountBps: number) => ({ marginOption: { discountBps } }) as unknown as SpotRow;
+const line = (key: CheckLine["key"], state: CheckState): CheckLine => ({ key, label: key, short: key, state, detail: "" });
 
-describe("capitalRange", () => {
-  it("is size × 2 for the standard hedge at 1×", () => {
-    expect(capitalRange("standard", [], 500)).toEqual({ min: 1000, max: 1000 });
+describe("checksPassed", () => {
+  it("counts every passed check out of all of them", () => {
+    expect(checksPassed([line("lasting", "pass"), line("exit", "pass"), line("basis", "pass"), line("peg", "pass")])).toBe("4/4 passed");
   });
 
-  it("spans the efficient margin tokens' haircuts at the size", () => {
-    const rows = [efficient(2000), efficient(3500), efficient(2000)];
-    expect(capitalRange("efficient", rows, 1000)).toEqual({ min: 1200, max: 1350 });
-  });
-
-  it("is null with no efficient rows", () => {
-    expect(capitalRange("efficient", [], 1000)).toBeNull();
-  });
-});
-
-describe("efficientLeverageRange", () => {
-  it("is 1 ÷ (1 − haircut) across tokens", () => {
-    const r = efficientLeverageRange([efficient(2000), efficient(3500)]);
-    expect(r?.min).toBeCloseTo(1.25);
-    expect(r?.max).toBeCloseTo(1.538, 3);
+  it("doesn't count a warning or missing data as passed", () => {
+    expect(checksPassed([line("lasting", "warn"), line("exit", "pass"), line("basis", "none")])).toBe("1/3 passed");
   });
 });

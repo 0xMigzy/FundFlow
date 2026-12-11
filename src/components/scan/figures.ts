@@ -4,15 +4,18 @@ import type { Benchmark } from "@/lib/benchmark";
 import { freshnessOf, type Freshness } from "@/lib/earn-view";
 import { LASTING_BAND, PHOENIX_ONLY_RATIO } from "@/lib/hedge-checks";
 import { formatAge, formatInteger, fundingAprFromHourlyRate, secondsSince } from "@/lib/math";
-import type { RateSource, RouteType, RouteWarning, ScanSortKey, ScanVenue } from "@/lib/scan-routes";
+import type { RouteType, RouteWarning, ScanSortKey, ScanVenue } from "@/lib/scan-routes";
 
-/** The critical warnings a collapsed row shows. */
-export const WARNING_LABEL: Record<RouteWarning, string> = {
+export type CriticalWarning = Exclude<RouteWarning, "limitedHistory">;
+
+/** The warnings a row shows, as plain text; limited history shows in the Risk column instead (Limited data). */
+export const CRITICAL_WARNINGS: readonly CriticalWarning[] = ["marketClosed", "fundingFlipped", "lowLiquidity", "staleData"];
+
+export const WARNING_LABEL: Record<CriticalWarning, string> = {
   marketClosed: "Market closed",
   fundingFlipped: "Funding flipped",
   lowLiquidity: "Low liquidity",
   staleData: "Stale data",
-  limitedHistory: "Limited history",
 };
 
 export const SORT_OPTIONS: readonly { key: ScanSortKey; label: string }[] = [
@@ -34,9 +37,9 @@ export const ROUTE_TYPE_LABEL: Record<RouteType, string> = {
   "cex-cex": "CEX ↔ CEX",
 };
 
-/** "via CoinGecko" or "via Phoenix API". */
-export function sourceLabel(source: RateSource, venueName: string): string {
-  return source === "coingecko" ? "via CoinGecko" : `via ${venueName} API`;
+/** "Phoenix", "Phoenix and BULK", "Phoenix, BULK and Pacifica". */
+export function nameList(names: readonly string[]): string {
+  return names.length <= 1 ? (names[0] ?? "") : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
 }
 
 /** A settlement interval in words: 1 → "1 hour", 8 → "8 hours", 0.5 → "30 minutes". */

@@ -111,7 +111,9 @@ export async function buildMarketData(tickers: readonly IntervalTicker[], fetche
  * (~173,000 a month if refreshed nonstop) against the plan's 500 a minute and
  * 500,000 a month; the other venues' 10-minute refresh adds ~225,000.
  */
-const MARKET_CACHE = { stale: 30, revalidate: 30, expire: 3600 };
+// expire 600: the shared cache (cache-handlers/turso.mjs) serves an entry until it expires while a fresh one builds,
+// so a first visit after a quiet spell never shows prices more than 10 minutes old.
+const MARKET_CACHE = { stale: 30, revalidate: 30, expire: 600 };
 
 /**
  * Markets on the Solana venues, refreshed every 30 seconds, with each venue's
@@ -137,7 +139,7 @@ export async function getMarketData(): Promise<MarketData> {
  */
 export async function getMarketMedians(): Promise<Record<string, Benchmark>> {
   "use cache";
-  cacheLife({ stale: 60, revalidate: 120, expire: 3600 });
+  cacheLife({ stale: 60, revalidate: 120, expire: 900 });
   const db = getDb();
   const [solana, other, intervals] = await Promise.all([
     getMarketData(),

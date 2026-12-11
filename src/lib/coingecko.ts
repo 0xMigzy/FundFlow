@@ -132,7 +132,7 @@ export async function getOtherPerpTickers(): Promise<{ tickers: PerpTicker[]; fe
  */
 export async function getSolanaPerpTickers(): Promise<{ tickers: PerpTicker[]; fetchedAt: number }> {
   "use cache";
-  cacheLife({ stale: 30, revalidate: 30, expire: 3600 });
+  cacheLife({ stale: 30, revalidate: 30, expire: 600 });
   return { tickers: await fetchSolanaPerpTickers(), fetchedAt: Date.now() };
 }
 

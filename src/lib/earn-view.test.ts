@@ -2,19 +2,18 @@ import { describe, expect, it } from "vitest";
 
 import {
   breakEvenLabel,
-  DEFAULT_SIZE_USD,
   EXAMPLE_HOLD_DAYS,
   freshnessBySource,
   freshnessOf,
   holdExample,
-  parseSizeUsd,
+  openNow,
   riskLabel,
   riskRank,
   rowEstimates,
-  SIZE_PRESETS,
   sortRows,
   SOURCE_EXPECTED_MS,
   stableOrder,
+  staleSince,
   worstFreshness,
   type EarnSortKey,
 } from "./earn-view";
@@ -44,31 +43,6 @@ function row(fields: Partial<RowFields> & { key: string }): SpotRow {
     asset: { key: `coin:${fields.symbol ?? "sol"}`, kind: "coin", symbol: fields.symbol ?? "SOL", name: "", image: "" },
   } as unknown as SpotRow;
 }
-
-describe("parseSizeUsd", () => {
-  it("reads plain and formatted dollars", () => {
-    expect(parseSizeUsd("1000")).toEqual({ ok: true, value: 1000 });
-    expect(parseSizeUsd(" $2,500.50 ")).toEqual({ ok: true, value: 2500.5 });
-    expect(parseSizeUsd(".5")).toEqual({ ok: true, value: 0.5 });
-    expect(parseSizeUsd("10,000,000")).toEqual({ ok: true, value: 10_000_000 });
-  });
-
-  it("explains empty, non-numeric, zero, negative and too-large sizes", () => {
-    expect(parseSizeUsd("")).toEqual({ ok: false, message: "Enter a size in dollars." });
-    expect(parseSizeUsd("   ")).toEqual({ ok: false, message: "Enter a size in dollars." });
-    for (const text of ["abc", "1e3", "1.2.3", "12$", "Infinity"]) {
-      expect(parseSizeUsd(text)).toEqual({ ok: false, message: "Enter a size in dollars, like 1,000." });
-    }
-    expect(parseSizeUsd("0")).toEqual({ ok: false, message: "Enter a size above $0." });
-    expect(parseSizeUsd("0.00")).toEqual({ ok: false, message: "Enter a size above $0." });
-    expect(parseSizeUsd("-5")).toEqual({ ok: false, message: "Enter a size above $0." });
-    expect(parseSizeUsd("10000000.01")).toEqual({ ok: false, message: "The largest size per leg is $10,000,000." });
-  });
-
-  it("accepts every preset and the default", () => {
-    for (const size of [...SIZE_PRESETS, DEFAULT_SIZE_USD]) expect(parseSizeUsd(String(size))).toEqual({ ok: true, value: size });
-  });
-});
 
 describe("freshnessOf", () => {
   it("is live up to 60 s, delayed up to 5 min, then stale, for fast sources", () => {
@@ -100,6 +74,13 @@ describe("freshnessOf", () => {
     expect(worstFreshness(["live", null, "delayed"])).toBe("delayed");
     expect(worstFreshness(["delayed", "stale", "live"])).toBe("stale");
     expect(worstFreshness([null])).toBe("live");
+  });
+
+  it("dates a delay from the oldest stale source, and has none while nothing is stale", () => {
+    const now = 1_800_000_000_000;
+    const quotesAt = now - 5 * 3_600_000 - 1;
+    expect(staleSince({ market: now - 301_000, quotes: quotesAt, history: null, staking: now - 60_000 }, now)).toBe(quotesAt);
+    expect(staleSince({ market: now - 90_000, quotes: now - 3_600_000, history: null, staking: null }, now)).toBeNull();
   });
 });
 
@@ -150,11 +131,6 @@ describe("sortRows", () => {
     expect(order("roc", "asc")).toEqual(["k-b", "k-c", "k-d", "k-a"]);
   });
 
-  it("sorts by funding, ties by row key either way", () => {
-    expect(order("funding", "desc")).toEqual(["k-a", "k-b", "k-c", "k-d"]);
-    expect(order("funding", "asc")).toEqual(["k-c", "k-d", "k-a", "k-b"]);
-  });
-
   it("sorts by break-even with no figure last either way", () => {
     expect(order("breakEven", "asc")).toEqual(["k-a", "k-d", "k-b", "k-c"]);
     expect(order("breakEven", "desc")).toEqual(["k-b", "k-a", "k-d", "k-c"]);
@@ -181,6 +157,21 @@ describe("sortRows", () => {
   it("leaves its input alone", () => {
     sortRows(rows, "roc", "desc", EXAMPLE_HOLD_DAYS);
     expect(rows.map((r) => r.key)).toEqual(["k-d", "k-c", "k-b", "k-a"]);
+  });
+});
+
+describe("openNow", () => {
+  it("keeps rows that pay after fees and counts each market without one once", () => {
+    const paying = row({ key: "k-sol", symbol: "SOL", hourlyRate: 0.0001 });
+    // SOL's other margin doesn't pay, but SOL is listed already: not counted.
+    const solJito = row({ key: "k-sol-jito", symbol: "SOL", hourlyRate: 0.0001, feesBps: 1000 });
+    const btc = row({ key: "k-btc", symbol: "BTC", hourlyRate: 0.0001, feesBps: 1000 });
+    const btcCb = row({ key: "k-btc-cb", symbol: "BTC", hourlyRate: 0.00005, feesBps: 1000 });
+    const eth = row({ key: "k-eth", symbol: "ETH", hourlyRate: -0.00001 });
+    const flat = row({ key: "k-jup", symbol: "JUP", hourlyRate: 0 });
+    const r = openNow([paying, solJito, btc, btcCb, eth, flat], EXAMPLE_HOLD_DAYS);
+    expect(r.open.map((x) => x.key)).toEqual(["k-sol"]);
+    expect(r.notPaying).toBe(3);
   });
 });
 

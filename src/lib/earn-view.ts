@@ -1,5 +1,5 @@
-// Pure helpers behind Earn's view: the example hold, the size input, data
-// freshness, risk labels, sorting and each row's dollar figures.
+// Pure helpers behind Earn's view: the example hold, data freshness, risk
+// labels, the rows that pay now, sorting and each row's dollar figures.
 // Every number comes from src/lib/math.ts.
 import type { Grade } from "@/lib/grades";
 import {
@@ -31,23 +31,8 @@ export const EXAMPLE_HOLD_DAYS = 7;
 // ---------------------------------------------------------------------------
 // Size per leg
 
-export const SIZE_PRESETS = [100, 500, 1_000, 5_000, 10_000] as const;
+/** The size per leg the checks are run at and the hedge dialog opens with; every figure on Earn is per $1,000 deposited. */
 export const DEFAULT_SIZE_USD = 1_000;
-/** The largest size per leg FundFlow builds (the hedge route's limit). */
-export const MAX_SIZE_USD = 10_000_000;
-
-export type SizeParse = { ok: true; value: number } | { ok: false; message: string };
-
-/** "$1,000", "1000", "2500.50" → dollars; anything else, zero, or over $10,000,000 → a plain message. */
-export function parseSizeUsd(text: string): SizeParse {
-  const cleaned = text.trim().replace(/^\$/, "").replace(/[,\s]/g, "");
-  if (cleaned === "") return { ok: false, message: "Enter a size in dollars." };
-  if (!/^-?(\d+(\.\d*)?|\.\d+)$/.test(cleaned)) return { ok: false, message: "Enter a size in dollars, like 1,000." };
-  const value = Number(cleaned);
-  if (value <= 0) return { ok: false, message: "Enter a size above $0." };
-  if (value > MAX_SIZE_USD) return { ok: false, message: "The largest size per leg is $10,000,000." };
-  return { ok: true, value };
-}
 
 // ---------------------------------------------------------------------------
 // Freshness
@@ -98,6 +83,13 @@ export function worstFreshness(values: readonly (Freshness | null)[]): Freshness
   return values.reduce<Freshness>((worst, f) => (f !== null && FRESHNESS_ORDER.indexOf(f) > FRESHNESS_ORDER.indexOf(worst) ? f : worst), "live");
 }
 
+/** When the oldest out-of-date source last updated: what "Data delayed since" shows; null while no source is stale. */
+export function staleSince(freshness: SourceFreshness, nowMs: number): number | null {
+  const fresh = freshnessBySource(freshness, nowMs);
+  const times = (Object.keys(fresh) as FreshnessSource[]).flatMap((s) => (fresh[s] === "stale" ? [freshness[s] as number] : []));
+  return times.length === 0 ? null : Math.min(...times);
+}
+
 // ---------------------------------------------------------------------------
 // Risk
 
@@ -125,9 +117,23 @@ export function breakEvenLabel(row: Pick<SpotRow, "breakEvenDays" | "hourlyRate"
 }
 
 // ---------------------------------------------------------------------------
+// Open now
+
+/**
+ * The rows that pay after fees at the example hold (Net ROC above zero), and how
+ * many markets have no such row: Earn lists the first and points to Scan for the rest.
+ */
+export function openNow(rows: readonly SpotRow[], holdDays: number): { open: SpotRow[]; notPaying: number } {
+  const open = rows.filter((r) => (rowReturn(r, holdDays).returnOnCapital ?? 0) > 0);
+  const paying = new Set(open.map((r) => r.symbol));
+  const notPaying = new Set(rows.filter((r) => !paying.has(r.symbol)).map((r) => r.symbol)).size;
+  return { open, notPaying };
+}
+
+// ---------------------------------------------------------------------------
 // Sorting
 
-export type EarnSortKey = "asset" | "roc" | "funding" | "breakEven" | "risk";
+export type EarnSortKey = "asset" | "roc" | "breakEven" | "risk";
 export type SortDir = "asc" | "desc";
 
 /** A row's figure for `key`; null sorts last either way. */
@@ -135,8 +141,6 @@ function sortValue(row: SpotRow, key: Exclude<EarnSortKey, "asset">, holdDays: n
   switch (key) {
     case "roc":
       return rowReturn(row, holdDays).returnOnCapital;
-    case "funding":
-      return row.apr;
     case "breakEven":
       return row.breakEvenDays !== null && Number.isFinite(row.breakEvenDays) ? row.breakEvenDays : null;
     case "risk":

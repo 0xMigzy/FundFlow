@@ -7,7 +7,6 @@ import { Copy, LogOut } from "lucide-react";
 import { toast } from "sonner";
 import { cn } from "cn";
 
-import { CoinGeckoCredit } from "@/components/coingecko-credit";
 import { Button, buttonVariants } from "@/components/ui/button";
 import {
   Dialog,
@@ -117,30 +116,30 @@ function ConnectedWallet({ address, walletName, prices }: { address: string; wal
         )}
       >
         <span className="sr-only">Wallet </span>
-        <span className="font-mono text-[13px] font-medium">{short}</span>
+        <span className="text-[13px] font-medium">{short}</span>
         <span className="max-w-52 truncate text-[11px] font-normal text-muted-foreground max-sm:hidden">{line}</span>
       </PopoverTrigger>
       <PopoverContent align="end" aria-label="Your wallet" className="w-72 max-w-[calc(100vw-2rem)] gap-3 p-4">
         <div>
           <p className="text-xs text-muted-foreground">Connected with {walletName}</p>
-          <p className="font-mono text-[13px] break-all">{address}</p>
+          <p className="text-[13px] break-all">{address}</p>
         </div>
         {balances.status === "ready" ? (
           <dl className="grid grid-cols-[auto_minmax(0,1fr)] items-baseline gap-x-3 gap-y-1.5 text-sm">
             <dt className="text-muted-foreground">SOL</dt>
-            <dd className="text-right font-mono break-all">
+            <dd className="text-right tabular-nums break-all">
               {formatTokenAmount(balances.sol, SOL_DECIMALS_SHOWN)}
               {solUsd !== null && <span className="block text-xs text-muted-foreground">≈ {formatUsd(solUsd)}</span>}
             </dd>
             <dt className="text-muted-foreground">USDC</dt>
-            <dd className="text-right font-mono break-all">
+            <dd className="text-right tabular-nums break-all">
               {formatTokenAmount(balances.usdc, USDC_DECIMALS_SHOWN)}
               {usdcUsd !== null && <span className="block text-xs text-muted-foreground">≈ {formatUsd(usdcUsd)}</span>}
             </dd>
             {solUsd !== null && usdcUsd !== null && (
               <>
                 <dt className="border-t pt-1.5 font-medium">Total</dt>
-                <dd className="border-t pt-1.5 text-right font-mono font-semibold break-all">≈ {formatUsd(solUsd + usdcUsd)}</dd>
+                <dd className="border-t pt-1.5 text-right font-semibold tabular-nums break-all">≈ {formatUsd(solUsd + usdcUsd)}</dd>
               </>
             )}
           </dl>
@@ -149,7 +148,6 @@ function ConnectedWallet({ address, walletName, prices }: { address: string; wal
             {line}
           </p>
         )}
-        {balances.status === "ready" && (solUsd !== null || usdcUsd !== null) && <CoinGeckoCredit>Dollar values via</CoinGeckoCredit>}
         <div className="flex flex-col gap-2">
           <Button variant="outline" className="max-sm:h-11" onClick={copy}>
             <Copy aria-hidden="true" />
@@ -198,7 +196,7 @@ export function WalletButton({ prices }: { prices: WalletPrices }) {
 
   return (
     <>
-      <Button ref={buttonRef} className="max-sm:flex-none" onClick={open} disabled={connecting}>
+      <Button ref={buttonRef} variant="outline" className="max-sm:flex-none" onClick={open} disabled={connecting}>
         {connecting ? (
           "Connecting…"
         ) : (

@@ -1,22 +1,14 @@
 "use client";
 
-import { ArrowDown, ArrowDownUp, ArrowUp, ArrowUpDown, ChevronDown, Clock, Droplets, History, Moon, type LucideIcon } from "lucide-react";
+import { ArrowDown, ArrowUp, ArrowUpDown, ChevronDown } from "lucide-react";
 import { cn } from "cn";
 
-import { WARNING_LABEL, sourceLabel } from "@/components/scan/figures";
+import { CRITICAL_WARNINGS, WARNING_LABEL } from "@/components/scan/figures";
 import { RemoteLogo } from "@/components/remote-logo";
 import { StarButton } from "@/components/scanner/parts";
 import { VenueIcon } from "@/components/venue-icon";
 import { formatPercent } from "@/lib/math";
 import { per8hRate, type RouteWarning, type ScanLeg, type ScanMarket, type ScanVenue } from "@/lib/scan-routes";
-
-const WARNING_ICON: Record<RouteWarning, LucideIcon> = {
-  marketClosed: Moon,
-  fundingFlipped: ArrowDownUp,
-  lowLiquidity: Droplets,
-  staleData: Clock,
-  limitedHistory: History,
-};
 
 /** Venue lookup by id; the leg's own id when the venue list lacks it. */
 export type VenueLookup = ReadonlyMap<string, ScanVenue>;
@@ -28,48 +20,29 @@ export function venueOf(venues: VenueLookup, id: string): { name: string; logo: 
 /** The id the details region gets, unique per layout (desktop table "d", phone cards "m"). */
 export const detailsId = (prefix: string, key: string) => `${prefix}-routes-${key.replace(/[^a-zA-Z0-9_-]/g, "_")}`;
 
-/** Critical warnings, each with its own icon so colour isn't the only signal. */
+/** The critical warnings (market closed, funding flipped, low liquidity, stale data) as short plain text. */
 export function Warnings({ warnings, className }: { warnings: readonly RouteWarning[]; className?: string }) {
-  if (warnings.length === 0) return null;
+  const shown = CRITICAL_WARNINGS.filter((w) => warnings.includes(w));
+  if (shown.length === 0) return null;
   return (
-    <ul className={cn("flex flex-wrap gap-x-2.5 gap-y-0.5", className)}>
-      {warnings.map((w) => {
-        const Icon = WARNING_ICON[w];
-        return (
-          <li key={w} className="flex items-center gap-1 text-xs whitespace-nowrap text-warning">
-            <Icon aria-hidden="true" className="size-3" strokeWidth={2.5} />
-            <span>
-              <span className="sr-only">Warning: </span>
-              {WARNING_LABEL[w]}
-            </span>
-          </li>
-        );
-      })}
-    </ul>
+    <span className={cn("text-xs text-muted-foreground", className)}>
+      <span className="sr-only">Warning: </span>
+      {shown.map((w) => WARNING_LABEL[w]).join(" · ")}
+    </span>
   );
 }
 
-/** Star, logo, symbol and name. */
-export function MarketCell({
-  market,
-  starred,
-  onStar,
-  children,
-}: {
-  market: ScanMarket;
-  starred: boolean;
-  onStar: () => void;
-  children?: React.ReactNode;
-}) {
+/** Star, logo and symbol on one line (the name for screen readers and on hover), then any warnings. */
+export function MarketCell({ market, starred, onStar, children }: { market: ScanMarket; starred: boolean; onStar: () => void; children?: React.ReactNode }) {
   return (
     <div className="flex min-w-0 items-center gap-2">
       <StarButton starred={starred} symbol={market.asset.symbol} onToggle={onStar} />
-      <RemoteLogo src={market.asset.image} size={24} />
-      <div className="min-w-0">
-        <div className="font-semibold">{market.asset.symbol}</div>
-        <div className="truncate text-xs text-muted-foreground">{market.asset.name}</div>
-        {children}
-      </div>
+      <RemoteLogo src={market.asset.image} size={20} />
+      <span className="font-semibold whitespace-nowrap" title={market.asset.name}>
+        {market.asset.symbol}
+        <span className="sr-only"> ({market.asset.name})</span>
+      </span>
+      {children}
     </div>
   );
 }
@@ -77,7 +50,7 @@ export function MarketCell({
 /** A signed percentage, green above zero and red below; the sign carries it without colour. */
 export function SignedRate({ value, decimals = 1, neutral = false, className }: { value: number; decimals?: number; neutral?: boolean; className?: string }) {
   return (
-    <span className={cn("font-mono tabular-nums", !neutral && (value > 0 ? "text-positive" : value < 0 ? "text-destructive" : undefined), className)}>
+    <span className={cn("tabular-nums", !neutral && (value > 0 ? "text-positive" : value < 0 ? "text-destructive" : undefined), className)}>
       {formatPercent(value, { signed: true, decimals })}
     </span>
   );
@@ -86,27 +59,19 @@ export function SignedRate({ value, decimals = 1, neutral = false, className }: 
 /** Funding rates per 8 hours are small: four decimals (0.0100%). */
 export const RATE_DECIMALS = 4;
 
-/** A leg's venue (logo and name) with its normalised rate per 8h and the rate's source beneath. */
-export function LegVenue({ leg, venues, compact = false }: { leg: ScanLeg; venues: VenueLookup; compact?: boolean }) {
+/** A leg's venue (logo and name) and its rate normalised to 8 hours, on one line. */
+export function LegVenue({ leg, venues }: { leg: ScanLeg; venues: VenueLookup }) {
   const venue = venueOf(venues, leg.venueId);
   return (
-    <div className="flex min-w-0 items-start gap-2">
-      <VenueIcon name={venue.name} logo={venue.logo} className="mt-0.5 sm:mt-[3px]" />
-      <div className="min-w-0">
-        <div className="truncate font-medium">{venue.name}</div>
-        <div className={cn("flex flex-wrap items-baseline gap-x-1.5 text-[13px] text-muted-foreground", compact && "flex-col gap-0")}>
-          <span>
-            <SignedRate value={per8hRate(leg.hourlyRate)} decimals={RATE_DECIMALS} neutral className="text-foreground" />
-            <span className="text-xs"> / 8h</span>
-          </span>
-          <span className="text-xs whitespace-nowrap">{sourceLabel(leg.source, venue.name)}</span>
-        </div>
-      </div>
-    </div>
+    <span className="flex min-w-0 items-center gap-2 whitespace-nowrap">
+      <VenueIcon name={venue.name} logo={venue.logo} />
+      <span className="truncate">{venue.name}</span>
+      <SignedRate value={per8hRate(leg.hourlyRate)} decimals={RATE_DECIMALS} neutral className="text-muted-foreground" />
+    </span>
   );
 }
 
-/** The primary purple button that opens a market's routes. */
+/** The neutral button that opens a market's routes. */
 export function ViewRoutesButton({
   symbol,
   expanded,
@@ -127,7 +92,8 @@ export function ViewRoutesButton({
       aria-controls={controls}
       onClick={onToggle}
       className={cn(
-        "inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-lg bg-primary px-3 text-sm font-medium whitespace-nowrap text-primary-foreground hover:bg-primary/90 focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none max-md:min-h-11",
+        "inline-flex min-h-9 items-center justify-center gap-1.5 rounded-md border border-input px-3 text-sm font-medium whitespace-nowrap hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none max-md:min-h-11",
+        expanded && "bg-muted",
         className
       )}
     >

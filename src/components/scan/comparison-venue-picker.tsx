@@ -17,14 +17,14 @@ const FOCUS = "focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:out
 
 const ariaChecked = (state: GroupState): boolean | "mixed" => (state === "all" ? true : state === "none" ? false : "mixed");
 
-/** The 16px box of a checkbox drawn by a button: ticked (purple), empty, or mixed (a dash). */
+/** The 16px box of a checkbox drawn by a button: ticked (dark fill), empty, or mixed (a dash). */
 export function CheckBox({ checked, className }: { checked: boolean | "mixed"; className?: string }) {
   return (
     <span
       aria-hidden="true"
       className={cn(
         "inline-flex size-4 shrink-0 items-center justify-center rounded-[4px] border",
-        checked ? "border-primary bg-primary text-primary-foreground" : "border-input bg-card",
+        checked ? "border-foreground bg-foreground text-background" : "border-input bg-card",
         className
       )}
     >
@@ -158,7 +158,7 @@ function PickerPanel({
 }
 
 const TRIGGER = cn(
-  "inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-input bg-card px-3 text-sm font-medium whitespace-nowrap shadow-xs hover:bg-muted data-popup-open:bg-muted max-sm:min-h-11",
+  "inline-flex min-h-9 items-center gap-1.5 rounded-md border border-input px-3 text-sm font-medium whitespace-nowrap hover:bg-muted data-popup-open:bg-muted max-sm:min-h-11",
   FOCUS
 );
 
@@ -211,7 +211,7 @@ export function ComparisonVenuePicker({
             <DialogDescription>Venues a route can pair with a supported hedge venue.</DialogDescription>
           </DialogHeader>
           {panel("flex-1")}
-          <DialogClose render={<Button className="min-h-11 w-full" />}>Done</DialogClose>
+          <DialogClose render={<Button variant="outline" className="min-h-11 w-full" />}>Done</DialogClose>
         </DialogContent>
       </Dialog>
     </>

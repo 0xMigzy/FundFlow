@@ -23,13 +23,9 @@ async function WalletWithPrices() {
 
 export function SiteHeader() {
   return (
-    <header className="border-b bg-card">
-      <div className="mx-auto flex max-w-[1328px] flex-wrap items-center gap-x-4 gap-y-3 px-6 py-3 max-sm:flex-nowrap max-sm:gap-2 max-sm:px-4 max-sm:py-2.5">
-        <Link
-          href="/"
-          aria-label="FundFlow · Earn on SOL without betting on price"
-          className="flex min-w-0 items-center max-sm:min-h-11 max-sm:flex-[0_1_auto]"
-        >
+    <header className="border-b">
+      <div className="mx-auto box-content flex max-w-[960px] items-center gap-4 px-6 py-3 max-sm:gap-2 max-sm:px-4 max-sm:py-2.5">
+        <Link href="/" aria-label="FundFlow home" className="flex min-h-11 min-w-0 shrink items-center">
           <Image
             src="/fundflow-logo-light.png"
             alt="FundFlow"

@@ -3,10 +3,9 @@
 import Link from "next/link";
 import { cn } from "cn";
 
-import { CoinGeckoCredit } from "@/components/coingecko-credit";
 import { InfoTip } from "@/components/earn/opportunity-parts";
 import { GradeBadge } from "@/components/grade-badge";
-import { ROUTE_TYPE_LABEL, intervalLabel, MEDIAN_LABEL, medianVerdict, sourceLabel, sumKnown } from "@/components/scan/figures";
+import { ROUTE_TYPE_LABEL, intervalLabel, MEDIAN_LABEL, medianVerdict, sumKnown } from "@/components/scan/figures";
 import { RATE_DECIMALS, SignedRate, venueOf, type VenueLookup } from "@/components/scan/route-parts";
 import { TradeLink } from "@/components/scanner/parts";
 import { VenueIcon } from "@/components/venue-icon";
@@ -40,16 +39,16 @@ function Figure({ label, hint, children }: { label: string; hint?: string; child
         {label}
         {hint && <span className="block text-xs">{hint}</span>}
       </dt>
-      <dd className="text-right font-mono tabular-nums">{children}</dd>
+      <dd className="text-right tabular-nums">{children}</dd>
     </div>
   );
 }
 
 function Stat({ label, scope, children }: { label: string; scope: string; children: React.ReactNode }) {
   return (
-    <div className="flex min-w-0 flex-col gap-0.5 rounded-lg border bg-card px-3 py-2">
+    <div className="flex min-w-0 flex-col gap-0.5">
       <dt className="text-xs text-muted-foreground">{label}</dt>
-      <dd className="font-mono text-base font-semibold tabular-nums">{children}</dd>
+      <dd className="font-semibold tabular-nums">{children}</dd>
       <dd className="text-xs text-muted-foreground">{scope}</dd>
     </div>
   );
@@ -64,17 +63,17 @@ function RouteSummary({ row }: { row: ScanRowView }) {
   const oi = sumKnown(legs.map((l) => l.openInterestUsd));
   const volume = sumKnown(legs.map((l) => l.volume24hUsd));
   return (
-    <dl aria-label={`Route summary for ${market.asset.symbol}`} className="grid grid-cols-2 gap-2 md:grid-cols-4">
+    <dl aria-label={`Route summary for ${market.asset.symbol}`} className="grid grid-cols-2 gap-3 md:grid-cols-4">
       <Stat label="Best Gross APR" scope="Best route, per leg">
         <SignedRate value={best.grossApr} />
       </Stat>
       <Stat label="Eligible routes" scope="This market, current venues and filters">
         {formatInteger(routes.length)}
       </Stat>
-      <Stat label="Open interest" scope={oi ? `Aggregate, ${venueCount(oi.count)} · via CoinGecko` : "Aggregate · not reported"}>
+      <Stat label="Open interest" scope={oi ? `Aggregate, ${venueCount(oi.count)}` : "Aggregate · not reported"}>
         {oi ? formatCompactUsd(oi.total) : DASH}
       </Stat>
-      <Stat label="24h volume" scope={volume ? `Aggregate, ${venueCount(volume.count)} · via CoinGecko` : "Aggregate · not reported"}>
+      <Stat label="24h volume" scope={volume ? `Aggregate, ${venueCount(volume.count)}` : "Aggregate · not reported"}>
         {volume ? formatCompactUsd(volume.total) : DASH}
       </Stat>
     </dl>
@@ -99,14 +98,15 @@ function RouteChoices({
   return (
     <fieldset className="flex min-w-0 flex-col gap-1.5">
       <legend className="mb-1.5 text-xs font-medium tracking-wide text-muted-foreground uppercase">Compare routes</legend>
-      <div aria-hidden="true" className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_5.5rem_6.5rem_5rem] gap-2 px-3 text-xs text-muted-foreground max-md:hidden">
+      <div aria-hidden="true" className="grid grid-cols-[1rem_minmax(0,1fr)_minmax(0,1fr)_5.5rem_6.5rem_5rem] gap-2 px-2 text-xs text-muted-foreground max-md:hidden">
+        <span />
         <span>Long</span>
         <span>Short</span>
         <span>Route type</span>
         <span className="text-right">Funding spread</span>
         <span className="text-right">Gross APR</span>
       </div>
-      <div className="flex max-h-[360px] flex-col gap-1 overflow-y-auto p-0.5">
+      <div className="flex max-h-[360px] flex-col overflow-y-auto p-0.5">
         {routes.map((route) => {
           const long = venueOf(venues, market.legs[route.long].venueId);
           const short = venueOf(venues, market.legs[route.short].venueId);
@@ -115,12 +115,15 @@ function RouteChoices({
             <label
               key={route.key}
               className={cn(
-                "relative grid min-h-11 cursor-pointer items-center gap-2 rounded-lg border px-3 py-1.5 text-sm has-[:focus-visible]:ring-3 has-[:focus-visible]:ring-ring/50 max-md:grid-cols-2 max-md:gap-y-1",
-                "md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_5.5rem_6.5rem_5rem]",
-                checked ? "border-primary bg-accent/60" : "bg-card hover:bg-muted"
+                "relative grid min-h-11 cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-sm has-[:focus-visible]:ring-3 has-[:focus-visible]:ring-ring/50 max-md:grid-cols-[1rem_minmax(0,1fr)_minmax(0,1fr)] max-md:gap-y-1",
+                "md:grid-cols-[1rem_minmax(0,1fr)_minmax(0,1fr)_5.5rem_6.5rem_5rem]",
+                checked ? "bg-muted" : "hover:bg-muted/60"
               )}
             >
               <input type="radio" name={name} value={route.key} checked={checked} onChange={() => onSelect(route.key)} className="sr-only" />
+              <span aria-hidden="true" className="inline-flex size-3.5 items-center justify-center rounded-full border border-foreground max-md:row-span-3">
+                {checked && <span className="size-1.5 rounded-full bg-foreground" />}
+              </span>
               <span className="flex min-w-0 items-center gap-1.5">
                 <span className="text-xs text-muted-foreground md:sr-only">Long</span>
                 <VenueIcon name={long.name} logo={long.logo} />
@@ -134,7 +137,7 @@ function RouteChoices({
               <span className="text-xs text-muted-foreground">
                 <span className="sr-only">Route type </span>
                 <span className="whitespace-nowrap">{ROUTE_TYPE_LABEL[route.type]}</span>
-                {route.key === best.key && <span className="ml-1.5 font-medium whitespace-nowrap text-accent-foreground">Best</span>}
+                {route.key === best.key && <span className="ml-1.5 font-medium whitespace-nowrap text-foreground">Best</span>}
               </span>
               <span className="text-right max-md:text-left">
                 <span className="sr-only">Funding spread </span>
@@ -157,9 +160,8 @@ function RouteChoices({
 function LegFacts({ side, leg, assetSymbol, venues }: { side: "Long" | "Short"; leg: ScanLeg; assetSymbol: string; venues: VenueLookup }) {
   const venue = venueOf(venues, leg.venueId);
   const interval = intervalLabel(leg.intervalHours);
-  const rateSource = sourceLabel(leg.source, venue.name);
   return (
-    <section aria-label={`${side} leg on ${venue.name}`} className="flex min-w-0 flex-col rounded-lg border bg-card px-3 py-2">
+    <section aria-label={`${side} leg on ${venue.name}`} className="flex min-w-0 flex-col">
       <h4 className="flex items-center gap-1.5 font-medium">
         <span className="text-xs font-normal text-muted-foreground uppercase">{side}</span>
         <VenueIcon name={venue.name} logo={venue.logo} />
@@ -170,10 +172,10 @@ function LegFacts({ side, leg, assetSymbol, venues }: { side: "Long" | "Short"; 
         {leg.multiplier !== 1 && ` · priced per ${formatInteger(leg.multiplier)} ${assetSymbol}`}
       </p>
       <dl className="mt-1 divide-y text-[13px]">
-        <Figure label={`Funding per ${interval}`} hint={rateSource}>
+        <Figure label={`Funding per ${interval}`}>
           <SignedRate value={leg.ratePerInterval} decimals={RATE_DECIMALS} neutral />
         </Figure>
-        <Figure label="Settlement interval" hint={rateSource}>
+        <Figure label="Settlement interval">
           {leg.intervalHours === 1 ? "Hourly" : `Every ${interval}`}
         </Figure>
         <Figure label="Normalised to 8h" hint="Rate ÷ interval hours × 8">
@@ -184,13 +186,13 @@ function LegFacts({ side, leg, assetSymbol, venues }: { side: "Long" | "Short"; 
             <SignedRate value={per8hRate(leg.dayAgoHourlyRate)} decimals={RATE_DECIMALS} neutral />
           </Figure>
         )}
-        <Figure label="Open interest" hint="via CoinGecko">
+        <Figure label="Open interest">
           {leg.openInterestUsd === null ? DASH : formatCompactUsd(leg.openInterestUsd)}
         </Figure>
-        <Figure label="24h volume" hint="via CoinGecko">
+        <Figure label="24h volume">
           {leg.volume24hUsd === null ? DASH : formatCompactUsd(leg.volume24hUsd)}
         </Figure>
-        <Figure label="Entry and exit liquidity" hint="Bid-ask spread · via CoinGecko">
+        <Figure label="Entry and exit liquidity" hint="Bid-ask spread">
           {leg.spreadPercent === null ? DASH : `${leg.spreadPercent.toFixed(3)}%`}
         </Figure>
         <Figure label="Taker fee" hint={leg.takerFeeBps === null ? "Not verified by FundFlow" : `${venue.name} fee schedule`}>
@@ -237,12 +239,11 @@ function MedianComparison({ market, route, venues }: { market: ScanMarket; route
           </ul>
         </>
       )}
-      <CoinGeckoCredit>Market median, open interest, volume, spreads and prices via</CoinGeckoCredit>
     </section>
   );
 }
 
-const LIMITED = <span className="font-sans text-muted-foreground">Limited funding history</span>;
+const LIMITED = <span className="text-muted-foreground">Limited funding history</span>;
 
 /** The route's spread, history, basis, fees, example and risk, then links to both legs. */
 function SelectedRoute({ market, route, venues, titleId }: { market: ScanMarket; route: Route; venues: VenueLookup; titleId: string }) {
@@ -286,7 +287,7 @@ function SelectedRoute({ market, route, venues, titleId }: { market: ScanMarket;
         <Figure label="Funding volatility" hint={route.volatilityApr !== null ? "Std. deviation of the hourly spread, as APR" : undefined}>
           {route.volatilityApr === null ? LIMITED : `±${formatPercent(route.volatilityApr)}`}
         </Figure>
-        <Figure label="Price basis" hint="Short price vs long price · via CoinGecko">
+        <Figure label="Price basis" hint="Short price vs long price">
           {route.basis === null ? DASH : formatPercent(route.basis, { signed: true, decimals: 2 })}
         </Figure>
         {route.feesBps !== null && (
@@ -297,22 +298,22 @@ function SelectedRoute({ market, route, venues, titleId }: { market: ScanMarket;
       </dl>
 
       {example7d && (
-        <section aria-label="Example" className="rounded-lg border border-dashed px-3 py-2 text-[13px]">
+        <section aria-label="Example" className="text-[13px]">
           <h4 className="font-medium">Example: 7 days on $1,000 per leg at today&apos;s spread</h4>
           <dl className="mt-1 grid grid-cols-3 gap-2">
             <div>
               <dt className="text-xs text-muted-foreground">Funding</dt>
-              <dd className="font-mono tabular-nums">{formatUsdFine(example7d.fundingUsd, { signed: true })}</dd>
+              <dd className="tabular-nums">{formatUsdFine(example7d.fundingUsd, { signed: true })}</dd>
             </div>
             <div>
               <dt className="text-xs text-muted-foreground">Fees</dt>
-              <dd className="font-mono tabular-nums">{formatUsdFine(-example7d.feesUsd, { signed: true })}</dd>
+              <dd className="tabular-nums">{formatUsdFine(-example7d.feesUsd, { signed: true })}</dd>
             </div>
             <div>
               <dt className="text-xs text-muted-foreground">Net</dt>
               <dd
                 className={cn(
-                  "font-mono font-semibold tabular-nums",
+                  "font-semibold tabular-nums",
                   example7d.netUsd > 0 ? "text-positive" : example7d.netUsd < 0 ? "text-destructive" : undefined
                 )}
               >
@@ -351,7 +352,7 @@ function SelectedRoute({ market, route, venues, titleId }: { market: ScanMarket;
         {short.venueId === "phoenix" && market.earnHedgeable && (
           <Link
             href={earnHref(market.asset.symbol)}
-            className="inline-flex min-h-11 items-center px-1 text-sm font-medium text-accent-foreground underline-offset-2 hover:underline focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none max-sm:basis-full"
+            className="inline-flex min-h-11 items-center px-1 text-sm font-medium underline underline-offset-2 hover:text-muted-foreground focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none max-sm:basis-full"
           >
             Spot hedge on Earn →
           </Link>

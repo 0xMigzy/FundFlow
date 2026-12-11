@@ -8,7 +8,9 @@ export const EARN_POLL_MS = 30_000;
 
 export type EarnDataState = PolledState<EarnData>;
 
+const earnFetchedAt = (data: EarnData) => data.fetchedAt;
+
 /** Earn's data from /api/earn, polled every 30 seconds while the tab is visible (src/components/use-polled-data.ts). */
 export function useEarnData(initial: EarnData | null): EarnDataState & { refresh: () => void } {
-  return usePolledData("/api/earn", initial, EARN_POLL_MS);
+  return usePolledData("/api/earn", initial, EARN_POLL_MS, earnFetchedAt);
 }

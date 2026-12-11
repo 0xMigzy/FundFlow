@@ -1,6 +1,16 @@
 import { describe, expect, it } from "vitest";
 import type { AssetInfo, RwaInfo } from "./coingecko";
-import { howItWorksFigures, overviewReturn, toMarkets } from "./overview-model";
+import {
+  bestHedge,
+  homeTable,
+  HOME_TABLE_ROWS,
+  marketsTracked,
+  overviewReturn,
+  payingHedges,
+  perThousandFigures,
+  toMarkets,
+} from "./overview-model";
+import type { Grade } from "./grades";
 import type { IntervalTicker } from "./funding-intervals";
 import { venueById } from "./venues";
 
@@ -84,39 +94,89 @@ describe("toMarkets", () => {
   });
 });
 
-describe("howItWorksFigures", () => {
-  const jup = find("phoenix", "JUP");
-  const row = { asset: jup.asset, venue: { id: "phoenix" as const, name: "Phoenix" }, apr: jup.apr, hourlyRate: jup.hourlyRate, feesBps: 25.5 };
+// A standard hedge per $1 (USDC margin: $2 of capital per $1 hedged), at
+// `pctPerHour` funding and 25.5 bps of fees.
+function hedge(key: string, grade: Grade | null, pctPerHour: number) {
+  return {
+    key,
+    grade,
+    hourlyRate: pctPerHour / 100,
+    feesBps: 25.5,
+    stakingYield: null,
+    capitalPerDollar: 2,
+    marginOption: null,
+    breakEvenDays: null,
+  };
+}
 
-  it("fills the steps from Earn's best hedge on $1,000", () => {
-    const figures = howItWorksFigures(row, markets);
-    expect(figures.rates.map((r) => r.venue.id)).toEqual(["phoenix", "backpack-futures", "bulk"]);
-    expect(figures.rates[1].share).toBeCloseTo(0.004 / 0.006, 12);
-    // Spot and short of $1,000 each plus $1,000 of USDC margin.
-    expect(figures.hedge).toMatchObject({ spotUsd: 1000, perpUsd: 1000, marginUsd: 1000, capitalUsd: 2000, exposureUsd: 0 });
-    expect(figures.hedge.feesUsd).toBeCloseTo(2.55, 9);
-    // The 7-day example hold at 0.006%/h: $1.44 a day, charted in 7 even steps.
-    expect(figures.hold.days).toBe(7);
-    expect(figures.hold.cumulativeUsd).toHaveLength(7);
-    expect(figures.hold.cumulativeUsd[0]).toBeCloseTo(1.44, 9);
-    expect(figures.hold.cumulativeUsd[6]).toBeCloseTo(10.08, 9);
-    expect(figures.hold.earnedUsd).toBeCloseTo(10.08, 9);
-    expect(figures.hold.netUsd).toBeCloseTo(10.08 - 2.55, 9);
-    // ($10.08 − $2.55) ÷ $2,000 × 365 ÷ 7
-    expect(figures.hold.returnOnCapital).toBeCloseTo(((10.08 - 2.55) / 2000) * (365 / 7), 9);
-  });
-
-  it("still shows the hedge's Phoenix rate when no market data matches the coin", () => {
-    const figures = howItWorksFigures(row, []);
-    expect(figures.rates).toEqual([{ venue: row.venue, apr: jup.apr, share: 1 }]);
+describe("overviewReturn", () => {
+  it("is Earn's return over the 7-day example hold at 1×", () => {
+    // Per $1 at 0.006%/h: $0.01008 of funding over 7 days, $0.00255 of fees, on $2 of capital.
+    expect(overviewReturn(hedge("jup", "A", 0.006)).returnOnCapital).toBeCloseTo(((0.01008 - 0.00255) / 2) * (365 / 7), 12);
   });
 });
 
-describe("overviewReturn", () => {
-  it("is Earn's return over the 7-day example hold and 1×, matching How it works", () => {
-    const jup = find("phoenix", "JUP");
-    const row = { hourlyRate: jup.hourlyRate, feesBps: 25.5, stakingYield: null, capitalPerDollar: 2, marginOption: null };
-    const figures = howItWorksFigures({ asset: jup.asset, venue: { id: "phoenix", name: "Phoenix" }, apr: jup.apr, hourlyRate: jup.hourlyRate, feesBps: 25.5 }, markets);
-    expect(overviewReturn(row).returnOnCapital).toBeCloseTo(figures.hold.returnOnCapital!, 12);
+describe("payingHedges", () => {
+  it("keeps hedges whose net return is positive, best first", () => {
+    const rows = [hedge("low", "A", 0.002), hedge("fees-win", "A", 0.001), hedge("flipped", "A", -0.002), hedge("high", "B", 0.006)];
+    // 0.001%/h earns $0.00168 per $1 in 7 days, under the $0.00255 of fees.
+    const paying = payingHedges(rows);
+    expect(paying.map((p) => p.row.key)).toEqual(["high", "low"]);
+    expect(paying[0].returnOnCapital).toBe(overviewReturn(rows[3]).returnOnCapital);
+  });
+});
+
+describe("bestHedge", () => {
+  it("leads with the best hedge graded A or B, over riskier ones that pay more", () => {
+    const paying = payingHedges([hedge("c", "C", 0.02), hedge("new", null, 0.01), hedge("b", "B", 0.004), hedge("a", "A", 0.003)]);
+    expect(bestHedge(paying)).toMatchObject({ row: { key: "b" }, unproven: false });
+  });
+
+  it("falls back to the best ungraded hedge, flagged unproven", () => {
+    const paying = payingHedges([hedge("c", "C", 0.02), hedge("new", null, 0.004), hedge("newer", null, 0.006)]);
+    expect(bestHedge(paying)).toMatchObject({ row: { key: "newer" }, unproven: true });
+  });
+
+  it("has none when only grade C pays, or nothing does", () => {
+    expect(bestHedge(payingHedges([hedge("c", "C", 0.02)]))).toBeNull();
+    expect(bestHedge(payingHedges([hedge("flipped", "A", -0.002)]))).toBeNull();
+  });
+});
+
+describe("homeTable", () => {
+  it("orders by risk grade (A, B, C, then ungraded), then return, up to five rows", () => {
+    const paying = payingHedges([
+      hedge("new", null, 0.03),
+      hedge("c", "C", 0.02),
+      hedge("b-low", "B", 0.003),
+      hedge("a", "A", 0.004),
+      hedge("b-high", "B", 0.01),
+      hedge("a-low", "A", 0.002),
+    ]);
+    expect(HOME_TABLE_ROWS).toBe(5);
+    expect(homeTable(paying).map((p) => p.row.key)).toEqual(["a", "a-low", "b-high", "b-low", "c"]);
+  });
+});
+
+describe("perThousandFigures", () => {
+  it("splits $1,000 deposited into the legs and margin and prices a day, the fees and the payback", () => {
+    const row = { ...hedge("jup", "A", 0.006), breakEvenDays: 1.77 };
+    const roc = overviewReturn(row).returnOnCapital!;
+    const f = perThousandFigures(row, roc);
+    // $500 bought, $500 shorted, $500 of USDC margin.
+    expect(f.legUsd).toBe(500);
+    expect(f.marginUsd).toBe(500);
+    // $500 × 0.006%/h × 24 h.
+    expect(f.dayEarnedUsd).toBeCloseTo(0.72, 12);
+    // 25.5 bps of $500.
+    expect(f.feesUsd).toBeCloseTo(1.275, 12);
+    expect(f.perDayUsd).toBeCloseTo((roc * 1000) / 365, 12);
+    expect(f.breakEvenDays).toBe(1.77);
+  });
+});
+
+describe("marketsTracked", () => {
+  it("sums every venue's markets", () => {
+    expect(marketsTracked([{ markets: 12 }, { markets: 0 }, { markets: 30 }])).toBe(42);
   });
 });

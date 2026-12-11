@@ -5,7 +5,7 @@ import { cn } from "cn";
 
 import { InfoTip } from "@/components/earn/opportunity-parts";
 import { GradeBadge } from "@/components/grade-badge";
-import { sortLabel } from "@/components/scan/figures";
+import { nameList, sortLabel } from "@/components/scan/figures";
 import { GROSS_APR_NOTE, RouteDetails } from "@/components/scan/route-details";
 import {
   detailsId,
@@ -38,7 +38,15 @@ export type RouteTableProps = {
 const SPREAD_TIP =
   "Short leg's funding minus long leg's, each normalised to 8 hours from its venue's own settlement interval (rate per interval ÷ interval hours × 8). Positive: the short is paid more than the long pays.";
 const RISK_TIP =
-  "From FundFlow's checks on both legs: funding persistence and volatility, open interest, liquidity, price basis, market hours, data freshness and history. Lower risk means fewer warning signs, never no risk.";
+  "From FundFlow's checks on both legs: funding persistence and volatility, open interest, liquidity, price basis, market hours, data freshness and history. Open interest, volume, bid-ask spreads and prices via CoinGecko. Lower risk means fewer warning signs, never no risk.";
+
+/** Where the venue columns' funding rates come from right now: the venues answering from their own APIs, the rest via CoinGecko. */
+function fundingSourceTip(venues: VenueLookup): string {
+  const own = [...venues.values()].filter((v) => v.source === "venue").map((v) => v.name);
+  const basis = "Each rate normalised to 8 hours from its venue's settlement interval.";
+  if (own.length === 0) return `Funding via CoinGecko. ${basis}`;
+  return `Funding: ${nameList(own)} from ${own.length === 1 ? "its" : "their"} own API${own.length === 1 ? "" : "s"}; other venues via CoinGecko. ${basis}`;
+}
 
 type Sortable = { label: string; dir: "asc" | "desc"; active: boolean; next: ScanSortKey };
 
@@ -46,7 +54,7 @@ type Sortable = { label: string; dir: "asc" | "desc"; active: boolean; next: Sca
 function sortables(sort: ScanSortKey): Record<"market" | "spread" | "apr" | "risk", Sortable> {
   return {
     market: { label: "Market", dir: "asc", active: sort === "asset", next: "asset" },
-    spread: { label: "Funding spread / 8h", dir: "desc", active: sort === "spread", next: "spread" },
+    spread: { label: "Spread / 8h", dir: "desc", active: sort === "spread", next: "spread" },
     apr: {
       label: "Gross APR",
       dir: sort === "aprAsc" ? "asc" : "desc",
@@ -55,6 +63,17 @@ function sortables(sort: ScanSortKey): Record<"market" | "spread" | "apr" | "ris
     },
     risk: { label: "Risk", dir: "asc", active: sort === "risk", next: "risk" },
   };
+}
+
+function PlainHeader({ label, tip }: { label: string; tip: string }) {
+  return (
+    <th scope="col" className="px-3 py-2 text-left font-medium whitespace-nowrap text-muted-foreground">
+      <span className="inline-flex items-center gap-1">
+        {label}
+        <InfoTip label={`Sources for ${label}`}>{tip}</InfoTip>
+      </span>
+    </th>
+  );
 }
 
 function SortHeader({ col, onSort, tip, align = "left" }: { col: Sortable; onSort: (key: ScanSortKey) => void; tip?: string; align?: "left" | "right" }) {
@@ -84,24 +103,21 @@ export function RouteTable(props: RouteTableProps) {
 
 function DesktopTable({ rows, venues, sort, onSort, expanded, onToggle, selected, onSelect, watched, onStar }: RouteTableProps) {
   const cols = sortables(sort);
+  const sourceTip = fundingSourceTip(venues);
   return (
-    <div className="overflow-x-auto rounded-xl border bg-card max-md:hidden">
-      <table className="w-full border-collapse text-[15px]">
+    <div className="relative overflow-x-auto rounded-md border max-md:hidden">
+      <table className="w-full border-collapse text-sm">
         <caption className="sr-only">Hedge opportunities, one row per market with its best route, sorted by {sortLabel(sort)}.</caption>
         <thead>
-          <tr className="border-b bg-muted/40 text-sm">
+          <tr className="border-b">
             <SortHeader col={cols.market} onSort={onSort} />
-            <th scope="col" className="px-3 py-2 text-left font-medium text-muted-foreground">
-              Long venue
-            </th>
-            <th scope="col" className="px-3 py-2 text-left font-medium text-muted-foreground">
-              Short venue
-            </th>
+            <PlainHeader label="Long venue" tip={sourceTip} />
+            <PlainHeader label="Short venue" tip={sourceTip} />
             <SortHeader col={cols.spread} onSort={onSort} tip={SPREAD_TIP} align="right" />
             <SortHeader col={cols.apr} onSort={onSort} tip={GROSS_APR_NOTE} align="right" />
             <SortHeader col={cols.risk} onSort={onSort} tip={RISK_TIP} />
             <th scope="col" className="px-4 py-2 text-right font-medium text-muted-foreground">
-              Action
+              <span className="sr-only">Action</span>
             </th>
           </tr>
         </thead>
@@ -112,35 +128,34 @@ function DesktopTable({ rows, venues, sort, onSort, expanded, onToggle, selected
             const id = detailsId("d", market.key);
             return (
               <Fragment key={market.key}>
-                <tr className={cn("border-t align-top first:border-t-0 hover:bg-muted/20", open && "bg-muted/30 hover:bg-muted/30")}>
-                  <td className="min-w-[180px] py-3 pr-3 pl-4">
+                <tr className={cn("border-t align-middle first:border-t-0", open && "bg-muted")}>
+                  <td className="max-w-[240px] py-1.5 pr-3 pl-3">
                     <MarketCell market={market} starred={watched.includes(market.asset.key)} onStar={() => onStar(market.asset.key)}>
-                      <Warnings warnings={best.warnings} className="mt-1" />
+                      <Warnings warnings={best.warnings} />
                     </MarketCell>
                   </td>
-                  <td className="px-3 py-3">
-                    <LegVenue leg={market.legs[best.long]} venues={venues} compact />
+                  <td className="max-w-[220px] px-3 py-1.5">
+                    <LegVenue leg={market.legs[best.long]} venues={venues} />
                   </td>
-                  <td className="px-3 py-3">
-                    <LegVenue leg={market.legs[best.short]} venues={venues} compact />
+                  <td className="max-w-[220px] px-3 py-1.5">
+                    <LegVenue leg={market.legs[best.short]} venues={venues} />
                   </td>
-                  <td className="px-3 py-3 text-right">
+                  <td className="px-3 py-1.5 text-right whitespace-nowrap">
                     <SignedRate value={best.spread8h} decimals={RATE_DECIMALS} />
                   </td>
-                  <td className="px-3 py-3 text-right">
-                    <SignedRate value={best.grossApr} className="text-base font-semibold" />
-                    <span className="block text-xs text-muted-foreground">per leg</span>
+                  <td className="px-3 py-1.5 text-right whitespace-nowrap">
+                    <SignedRate value={best.grossApr} className="font-semibold" />
                   </td>
-                  <td className="px-3 py-3">
+                  <td className="px-3 py-1.5 whitespace-nowrap">
                     <GradeBadge state={best} labels="risk" />
                   </td>
-                  <td className="py-3 pr-4 pl-3 text-right whitespace-nowrap">
+                  <td className="py-1.5 pr-3 pl-3 text-right whitespace-nowrap">
                     <ViewRoutesButton symbol={market.asset.symbol} expanded={open} controls={id} onToggle={() => onToggle(market.key)} />
                   </td>
                 </tr>
                 {open && (
-                  <tr id={id} className="bg-muted/30">
-                    <td colSpan={7} className="border-t border-dashed px-4 py-4">
+                  <tr id={id}>
+                    <td colSpan={7} className="border-t px-4 py-4">
                       <RouteDetails
                         row={row}
                         venues={venues}
@@ -162,39 +177,39 @@ function DesktopTable({ rows, venues, sort, onSort, expanded, onToggle, selected
 
 function MobileCards({ rows, venues, expanded, onToggle, selected, onSelect, watched, onStar }: RouteTableProps) {
   return (
-    <ul aria-label="Hedge opportunities" className="flex flex-col gap-2 md:hidden">
+    <ul aria-label="Hedge opportunities" className="flex flex-col divide-y rounded-md border md:hidden">
       {rows.map((row) => {
         const { market, best } = row;
         const open = expanded.has(market.key);
         const id = detailsId("m", market.key);
         return (
-          <li key={market.key} className="flex min-w-0 flex-col gap-3 rounded-xl border bg-card p-3">
-            <div className="flex items-start justify-between gap-2">
+          <li key={market.key} className="flex min-w-0 flex-col gap-2 p-3 text-sm">
+            <div className="flex items-center justify-between gap-2">
               <MarketCell market={market} starred={watched.includes(market.asset.key)} onStar={() => onStar(market.asset.key)} />
-              <div className="flex-none text-right">
-                <SignedRate value={best.grossApr} className="text-lg font-semibold" />
-                <span className="block text-xs text-muted-foreground">Gross APR, per leg</span>
-              </div>
-            </div>
-            <div className="grid grid-cols-2 gap-2 text-sm">
-              <div className="min-w-0 rounded-lg border bg-muted/30 p-2">
-                <p className="mb-1 text-xs text-muted-foreground">Long</p>
-                <LegVenue leg={market.legs[best.long]} venues={venues} compact />
-              </div>
-              <div className="min-w-0 rounded-lg border bg-muted/30 p-2">
-                <p className="mb-1 text-xs text-muted-foreground">Short</p>
-                <LegVenue leg={market.legs[best.short]} venues={venues} compact />
-              </div>
-            </div>
-            <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
-              <span>
-                <span className="text-xs text-muted-foreground">Spread </span>
-                <SignedRate value={best.spread8h} decimals={RATE_DECIMALS} />
-                <span className="text-xs text-muted-foreground"> / 8h</span>
+              <span className="flex-none whitespace-nowrap">
+                <SignedRate value={best.grossApr} className="font-semibold" />
+                <span className="text-xs text-muted-foreground"> Gross APR</span>
               </span>
-              <GradeBadge state={best} labels="risk" />
             </div>
-            <Warnings warnings={best.warnings} />
+            <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1">
+              <dt className="text-muted-foreground">Long</dt>
+              <dd className="min-w-0">
+                <LegVenue leg={market.legs[best.long]} venues={venues} />
+              </dd>
+              <dt className="text-muted-foreground">Short</dt>
+              <dd className="min-w-0">
+                <LegVenue leg={market.legs[best.short]} venues={venues} />
+              </dd>
+              <dt className="text-muted-foreground">Spread / 8h</dt>
+              <dd>
+                <SignedRate value={best.spread8h} decimals={RATE_DECIMALS} />
+              </dd>
+              <dt className="text-muted-foreground">Risk</dt>
+              <dd>
+                <GradeBadge state={best} labels="risk" />
+              </dd>
+            </dl>
+            <Warnings warnings={best.warnings} className="whitespace-normal" />
             <ViewRoutesButton symbol={market.asset.symbol} expanded={open} controls={id} onToggle={() => onToggle(market.key)} className="w-full" />
             {open && (
               <div id={id} className="min-w-0 border-t pt-3">

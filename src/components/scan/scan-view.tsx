@@ -1,21 +1,20 @@
 "use client";
 
+import Link from "next/link";
 import { useMemo, useState } from "react";
-import { TriangleAlert } from "lucide-react";
 
-import { venueState } from "@/components/scan/figures";
+import { nameList, venueState } from "@/components/scan/figures";
 import { RouteTable } from "@/components/scan/route-table";
 import { ScanFiltersBar } from "@/components/scan/scan-filters-bar";
-import { ScanFooter } from "@/components/scan/scan-footer";
 import { ScanHeader } from "@/components/scan/scan-header";
 import { ScanOpportunitiesHeader } from "@/components/scan/scan-opportunities-header";
+import { ScanStatus } from "@/components/scan/scan-status";
 import { SupportedVenueCards } from "@/components/scan/supported-venue-cards";
 import { SCAN_POLL_MS, useScanData } from "@/components/scan/use-scan-data";
-import { EmptyResults, ScannerSkeleton } from "@/components/scanner/parts";
+import { ScannerSkeleton } from "@/components/scanner/parts";
 import { useWatchlist } from "@/components/scanner/use-watchlist";
 import { useNow } from "@/components/use-polled-data";
 import { freshnessOf } from "@/lib/earn-view";
-import { formatAge, secondsSince } from "@/lib/math";
 import {
   DEFAULT_SCAN_FILTERS,
   DEFAULT_SCAN_SORT,
@@ -32,13 +31,8 @@ import {
 
 const NO_VENUES: readonly ScanVenue[] = [];
 
-/** "Phoenix", "Phoenix and BULK", "Phoenix, BULK and Pacifica". */
-function nameList(names: readonly string[]): string {
-  return names.length <= 1 ? (names[0] ?? "") : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
-}
-
 /** Scan: pick supported and comparison venues, filter, and compare each market's perp-to-perp funding routes, refreshed in the background. */
-export function ScanView({ initial, solanaLogo }: { initial: ScanWire | null; solanaLogo: React.ReactNode }) {
+export function ScanView({ initial }: { initial: ScanWire | null }) {
   const scan = useScanData(initial);
   const data = scan.data;
   const venues = data?.venues ?? NO_VENUES;
@@ -105,10 +99,29 @@ export function ScanView({ initial, solanaLogo }: { initial: ScanWire | null; so
             : "No markets match these filters.";
 
   return (
-    <div className="flex flex-col gap-6 max-sm:gap-5">
-      <ScanHeader />
+    <div className="mx-auto flex w-full max-w-[1200px] flex-col gap-6 max-sm:gap-5">
+      <div className="flex flex-col gap-3">
+        <ScanHeader />
+        {data && (
+          <ScanStatus
+            venues={venues}
+            fetchedAt={data.fetchedAt}
+            now={now}
+            delayed={payloadStale}
+            failed={scan.error !== null}
+            refreshing={scan.refreshing}
+            onRefresh={scan.refresh}
+          />
+        )}
+        {data && staleSupported.length > 0 && (
+          <p role="status" className="text-sm text-pretty">
+            {nameList(staleSupported)} {staleSupported.length === 1 ? "has" : "have"} no current rates, so {staleSupported.length === 1 ? "its" : "their"} routes
+            may be missing or out of date. Check the venue before trading.
+          </p>
+        )}
+      </div>
       {data && (
-        <>
+        <div className="flex flex-col gap-3">
           <SupportedVenueCards venues={venues} selected={selection.supported} onChange={(supported) => setChosen({ ...selection, supported })} />
           <ScanFiltersBar
             venues={venues}
@@ -119,45 +132,14 @@ export function ScanView({ initial, solanaLogo }: { initial: ScanWire | null; so
             watchCount={watchlist.keys.length}
             onReset={reset}
           />
-        </>
+        </div>
       )}
       <section aria-labelledby="opportunities-title" className="flex flex-col gap-3">
         {data ? (
           <>
-            <ScanOpportunitiesHeader
-              markets={shown.length}
-              routes={routeCount}
-              venues={venues}
-              fetchedAt={data.fetchedAt}
-              now={now}
-              refreshing={scan.refreshing}
-              onRefresh={scan.refresh}
-              sort={sort}
-              onSort={setSort}
-            />
-            {scan.error && (
-              <p role="alert" className="flex items-center gap-2 text-sm text-warning">
-                <TriangleAlert aria-hidden="true" className="size-4" />
-                {scan.error}
-              </p>
-            )}
-            {(payloadStale || staleSupported.length > 0) && (
-              <p role="status" className="flex items-start gap-2 rounded-lg border border-destructive/40 px-3 py-2 text-sm">
-                <TriangleAlert aria-hidden="true" className="mt-0.5 size-4 flex-none text-destructive" />
-                <span>
-                  {payloadStale && <>Rates are out of date: the last successful update was {formatAge(secondsSince(data.fetchedAt, now))} ago. </>}
-                  {staleSupported.length > 0 && (
-                    <>
-                      {nameList(staleSupported)} {staleSupported.length === 1 ? "has" : "have"} no current rates, so {staleSupported.length === 1 ? "its" : "their"}{" "}
-                      routes may be missing or out of date.{" "}
-                    </>
-                  )}
-                  Check the venue before trading.
-                </span>
-              </p>
-            )}
+            <ScanOpportunitiesHeader markets={shown.length} routes={routeCount} sort={sort} onSort={setSort} />
             {shown.length === 0 ? (
-              <EmptyResults>{empty}</EmptyResults>
+              <p className="rounded-md border p-5 text-center text-muted-foreground">{empty}</p>
             ) : (
               <RouteTable
                 rows={shown}
@@ -172,19 +154,25 @@ export function ScanView({ initial, solanaLogo }: { initial: ScanWire | null; so
                 onStar={watchlist.toggle}
               />
             )}
+            <p className="text-[13px] text-muted-foreground">
+              Funding rates normalised to 8 hours · Gross APR is per leg, annualised, before fees.{" "}
+              <Link href="/methodology" className="inline-flex items-center text-foreground underline underline-offset-2 max-sm:min-h-11">
+                Data &amp; methodology
+              </Link>
+            </p>
           </>
         ) : scan.error ? (
           <>
             <h2 id="opportunities-title" className="text-lg font-semibold">
               Hedge opportunities
             </h2>
-            <div role="alert" className="flex flex-col items-center gap-3 rounded-xl border border-dashed bg-card p-6 text-center">
+            <div role="alert" className="flex flex-col items-center gap-3 rounded-md border p-6 text-center">
               <p className="text-muted-foreground">{scan.error}</p>
               <button
                 type="button"
                 onClick={scan.refresh}
                 disabled={scan.refreshing}
-                className="inline-flex min-h-11 items-center rounded-lg border border-input px-4 font-medium hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none"
+                className="inline-flex min-h-11 items-center rounded-md border border-input px-4 font-medium hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none"
               >
                 Try again
               </button>
@@ -199,7 +187,6 @@ export function ScanView({ initial, solanaLogo }: { initial: ScanWire | null; so
           </>
         )}
       </section>
-      <ScanFooter solanaLogo={solanaLogo} />
     </div>
   );
 }
