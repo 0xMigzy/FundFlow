@@ -1,16 +1,13 @@
-// Pure functions behind Earn's hedge rows: standard (USDC margin) and
-// efficient (a margin token from Phoenix's registry backs the short).
+// Pure functions behind Earn's hedge rows: spot bought on Jupiter, the same
+// size shorted on Phoenix with USDC margin.
 import type { Asset, Market } from "@/lib/overview-model";
-import { MAX_MARGIN_PEG_GAP, marginOptionsFor } from "@/lib/efficient-option";
 import { gradeMarket, LIQUIDITY_MIN_OPEN_INTEREST_USD, LIQUIDITY_MIN_VOLUME_24H_USD, type FailedCheck, type Grade } from "@/lib/grades";
-import { checkFacts, failedChecks, hedgeChecks, NO_CHECK_INPUTS, type CheckInputs, type HedgeChecks, type MarginPeg } from "@/lib/hedge-checks";
-import type { HedgeRowFigures, MarginOption } from "@/lib/hedge-row";
+import { checkFacts, failedChecks, hedgeChecks, NO_CHECK_INPUTS, type CheckInputs, type HedgeChecks } from "@/lib/hedge-checks";
 import { isUsStockMarketOpen } from "@/lib/market-hours";
 import {
   bpsOfUsd,
   breakEvenDays,
   dailyEarnedUsd,
-  efficientCapitalUsd,
   fundingFlipped,
   leverageLimitsFrom,
   paidDays,
@@ -30,13 +27,13 @@ export type ScannerAsset = Pick<Asset, "key" | "kind" | "symbol" | "name" | "ima
 export type ScannerVenue = { id: VenueId; name: string };
 
 /**
- * One hedge on a Phoenix market. `hourlyRate`, `feesBps`, `stakingYield` and
+ * One hedge on a Phoenix market. `hourlyRate`, `feesBps` and
  * `capitalPerDollar` are what any hold's return is recomputed from (math.ts
  * rowReturn); `netApr` and `returnOnCapital` are that over the example hold
  * (earn-view.ts EXAMPLE_HOLD_DAYS), negative when the fees take longer.
  */
-export type SpotRow = HedgeRowFigures & {
-  /** The market's history key; an efficient row's adds ":<token>". */
+export type SpotRow = {
+  /** The market's history key. */
   key: string;
   asset: ScannerAsset;
   venue: ScannerVenue;
@@ -47,11 +44,15 @@ export type SpotRow = HedgeRowFigures & {
   openInterestUsd: number;
   volume24hUsd: number;
   spreadPercent: number | null;
-  /** All hedge costs in bps of the amount: Phoenix taker fee twice, its spread, the Jupiter round trip (of the margin token, for an efficient row). */
+  /** All hedge costs in bps of the amount: Phoenix taker fee twice, its spread, the Jupiter round trip. */
   feesBps: number;
-  /** Days of funding (and staking) that pay back the fees, whatever the hold; null when the hedge doesn't earn. */
+  /** No staking: what math.ts rowReturn reads as none. */
+  stakingYield: null;
+  /** Capital per $1 hedged at 1×: the spot plus the same in USDC margin (2). */
+  capitalPerDollar: number;
+  /** Days of funding that pay back the fees, whatever the hold; null when the hedge doesn't earn. */
   breakEvenDays: number | null;
-  /** Funding after fees plus staking, yearly, on the hedge size, at the row's hold. */
+  /** Funding after fees, yearly, on the hedge size, at the row's hold. */
   netApr: number;
   /** Net yearly return on everything the hedge ties up (capitalPerDollar per $1), at the row's hold. */
   returnOnCapital: number;
@@ -63,7 +64,7 @@ export type SpotRow = HedgeRowFigures & {
   status: "graded" | "building";
   grade: Grade | null;
   failed: FailedCheck[];
-  /** The grade in plain words: "B: funding paid 6 of 7 days, exit liquidity $2.1M, peg gap 0.3%". */
+  /** The grade in plain words: "B: funding paid 6 of 7 days, exit liquidity $2.1M, peg gap 0.3%" (the peg of a tokenised stock). */
   summary: string;
   flags: Flag[];
   /** Phoenix's live leverage limits for this market (tiers in dollars at the mark); null when Phoenix doesn't publish them. */
@@ -72,8 +73,6 @@ export type SpotRow = HedgeRowFigures & {
   markPriceUsd: number | null;
   /** Phoenix's part of the fees in bps: taker fee twice and the spread (no spot cost). */
   perpFeesBps: number;
-  /** The market coin's verified Jupiter round trip with USDC (the standard hedge's spot cost), bps; null without a verified quote. */
-  usdcSpotCostBps: number | null;
 };
 
 /** Phoenix's leverage tiers per upper-case market symbol, as phoenix-sdk.ts phoenixLeverageTiers reads them. */
@@ -115,20 +114,8 @@ function rowLeverageLimits(m: Market, tiers: PhoenixLeverageTiers | undefined): 
   return leverageLimitsFrom({ tiers: t.leverageTiers, maintenanceBps: t.maintenanceBps, lotDecimals: t.lotDecimals, markPriceUsd: m.priceUsd });
 }
 
-/** One row on a Phoenix market: fees, break-even, returns at `holdDays` (staking included), checks and grade. */
-function hedgeRow(
-  m: Market,
-  ctx: RowContext,
-  row: {
-    key: string;
-    spotCostBps: number;
-    usdcSpotCostBps: number | null;
-    checkInputs: CheckInputs | null;
-    marginPeg: MarginPeg | null;
-    figures: HedgeRowFigures;
-    holdDays: number;
-  }
-): SpotRow {
+/** One row on a Phoenix market: fees, break-even, returns at `holdDays`, checks and grade. */
+function hedgeRow(m: Market, ctx: RowContext, row: { spotCostBps: number; checkInputs: CheckInputs | null; holdDays: number }): SpotRow {
   const marketKey = historyKey(m.venue.id, m.symbol);
   const equity = m.asset.assetType === "stock" || m.asset.assetType === "etf";
   const dayAgo = ctx.dayAgoRates?.[marketKey];
@@ -139,16 +126,15 @@ function hedgeRow(
 
   const perpFeesBps = spotPerpFeesBps({ perpTakerFeeBps: m.venue.takerFeeBps, perpSpreadPercent: m.spreadPercent ?? 0, spotCostBps: 0 });
   const feesBps = perpFeesBps + row.spotCostBps;
-  const { stakingYield, capitalPerDollar } = row.figures;
-  const projected = rowReturn({ hourlyRate: m.hourlyRate, feesBps, stakingYield, capitalPerDollar }, row.holdDays);
-  const days = breakEvenDays(bpsOfUsd(SPOT_PERP_SIZE_USD, feesBps), dailyEarnedUsd(SPOT_PERP_SIZE_USD, m.hourlyRate, stakingYield));
+  const capitalPerDollar = standardCapitalUsd(1);
+  const projected = rowReturn({ hourlyRate: m.hourlyRate, feesBps, stakingYield: null, capitalPerDollar }, row.holdDays);
+  const days = breakEvenDays(bpsOfUsd(SPOT_PERP_SIZE_USD, feesBps), dailyEarnedUsd(SPOT_PERP_SIZE_USD, m.hourlyRate, null));
   const checks = hedgeChecks({
     ...(row.checkInputs ?? NO_CHECK_INPUTS),
     apr: m.apr,
     hourlyRate: m.hourlyRate,
     amountUsd: SPOT_PERP_SIZE_USD,
-    tokenised: m.asset.kind === "rwa" && row.figures.kind === "standard",
-    marginPeg: row.marginPeg,
+    tokenised: m.asset.kind === "rwa",
   });
   const history = ctx.weeks[marketKey] ?? null;
   const graded = gradeMarket({
@@ -161,7 +147,7 @@ function hedgeRow(
     marketClosed: equity ? !ctx.usOpen : null,
   });
   return {
-    key: row.key,
+    key: marketKey,
     asset: pickAsset(m.asset),
     venue: { id: m.venue.id, name: m.venue.name },
     symbol: m.symbol,
@@ -172,6 +158,8 @@ function hedgeRow(
     volume24hUsd: m.volume24hUsd,
     spreadPercent: m.spreadPercent,
     feesBps,
+    stakingYield: null,
+    capitalPerDollar,
     breakEvenDays: days,
     netApr: projected.netApr,
     // Capital per $1 is above 0 and the hold is fixed, so there is always a figure.
@@ -186,18 +174,14 @@ function hedgeRow(
     leverageLimits: rowLeverageLimits(m, ctx.leverageTiers),
     markPriceUsd: m.priceUsd,
     perpFeesBps,
-    usdcSpotCostBps: row.usdcSpotCostBps,
-    ...row.figures,
   };
 }
 
 /**
- * Standard hedges (USDC margin): one row per Phoenix market whose funding pays
- * shorts and whose spot token passes the Jupiter checks, however long its fees
- * take to pay back, best return on capital over EXAMPLE_HOLD_DAYS first. Fees,
- * break-even and returns don't depend on the amount: every cost and the
- * funding scale with it. Each row carries the margin tokens its perp takes,
- * for the dialog's margin choice.
+ * One row per Phoenix market whose funding pays shorts and whose spot token
+ * passes the Jupiter checks, however long its fees take to pay back, best
+ * return on capital over EXAMPLE_HOLD_DAYS first. Fees, break-even and returns
+ * don't depend on the amount: every cost and the funding scale with it.
  */
 export function buildSpotRows(input: {
   markets: readonly Market[];
@@ -210,8 +194,6 @@ export function buildSpotRows(input: {
   dayAgoRates?: Record<string, number>;
   /** CoinGecko check inputs per asset key (see src/lib/hedge-checks.ts). */
   checkInputs?: Record<string, CheckInputs>;
-  /** Every margin token Phoenix's registry maps to a perp (src/lib/efficient-option.ts marginOption). */
-  marginOptions?: readonly MarginOption[];
   /** Phoenix's leverage tiers per market (phoenix-sdk.ts phoenixLeverageTiers). */
   leverageTiers?: PhoenixLeverageTiers;
 }): SpotRow[] {
@@ -222,76 +204,9 @@ export function buildSpotRows(input: {
     if (m.venue.id !== SPOT_PERP_VENUE_ID || m.apr <= 0) continue;
     const quote = input.quotes[m.asset.key];
     if (!quote || !isSpotLegVerified(quote, input.spotMints[m.asset.key], nowSeconds)) continue;
-    const row = hedgeRow(m, ctx, {
-      key: historyKey(m.venue.id, m.symbol),
-      spotCostBps: quote.costBps,
-      usdcSpotCostBps: quote.costBps,
-      checkInputs: input.checkInputs?.[m.asset.key] ?? null,
-      marginPeg: null,
-      holdDays: EXAMPLE_HOLD_DAYS,
-      figures: {
-        margin: "USDC",
-        kind: "standard",
-        stakingYield: null,
-        capitalPerDollar: standardCapitalUsd(1),
-        marginOption: null,
-        marginOptions: marginOptionsFor(input.marginOptions ?? [], m.symbol),
-      },
-    });
-    rows.push(row);
+    rows.push(hedgeRow(m, ctx, { spotCostBps: quote.costBps, checkInputs: input.checkInputs?.[m.asset.key] ?? null, holdDays: EXAMPLE_HOLD_DAYS }));
   }
   return rows.sort((a, b) => b.returnOnCapital - a.returnOnCapital || b.apr - a.apr);
-}
-
-/**
- * Efficient hedges: for each margin option with a Jupiter quote whose market's
- * funding pays shorts, one row on the Phoenix market it backs. Fees are
- * Phoenix's (taker twice, spread) plus a $1,000 Jupiter round trip of the
- * margin token. The checks read the market's coin (will it last, entry basis
- * against its CoinGecko price) and the margin token (exit liquidity, peg).
- * Best return on capital over EXAMPLE_HOLD_DAYS first.
- */
-export function buildEfficientRows(input: {
-  markets: readonly Market[];
-  weeks: Record<string, number[] | null>;
-  now: Date;
-  dayAgoRates?: Record<string, number>;
-  marginOptions: readonly MarginOption[];
-  /** CoinGecko check inputs per asset key: the market median, Phoenix's mark and the coin's price. */
-  checkInputs?: Record<string, CheckInputs>;
-  /** The market coins' Jupiter quotes and mints, for each row's standard spot cost (usdcSpotCostBps). */
-  quotes?: Record<string, SpotQuote>;
-  spotMints?: Record<string, string>;
-  leverageTiers?: PhoenixLeverageTiers;
-}): SpotRow[] {
-  const ctx: RowContext = { weeks: input.weeks, dayAgoRates: input.dayAgoRates, usOpen: isUsStockMarketOpen(input.now), leverageTiers: input.leverageTiers };
-  const nowSeconds = input.now.getTime() / 1000;
-  const rows: SpotRow[] = [];
-  for (const option of input.marginOptions) {
-    if (option.spotCostBps === null) continue;
-    const m = input.markets.find((x) => x.venue.id === SPOT_PERP_VENUE_ID && x.symbol.toUpperCase() === option.perpSymbol);
-    if (!m || m.apr <= 0) continue;
-    const quote = input.quotes?.[m.asset.key];
-    rows.push(
-      hedgeRow(m, ctx, {
-        key: `${historyKey(m.venue.id, m.symbol)}:${option.token}`,
-        spotCostBps: option.spotCostBps,
-        usdcSpotCostBps: quote && isSpotLegVerified(quote, input.spotMints?.[m.asset.key], nowSeconds) ? quote.costBps : null,
-        checkInputs: { ...(input.checkInputs?.[m.asset.key] ?? NO_CHECK_INPUTS), liquidityUsd: option.exitLiquidityUsd, rwaUsd: null },
-        marginPeg: option.peg && { symbol: option.token, limit: MAX_MARGIN_PEG_GAP, ...option.peg },
-        holdDays: EXAMPLE_HOLD_DAYS,
-        figures: {
-          margin: option.token,
-          kind: option.kind,
-          stakingYield: option.kind === "staked" ? option.stakingYield : null,
-          capitalPerDollar: efficientCapitalUsd(1, option.discountBps),
-          marginOption: option,
-          marginOptions: marginOptionsFor(input.marginOptions, option.perpSymbol),
-        },
-      })
-    );
-  }
-  return rows.sort((a, b) => b.returnOnCapital - a.returnOnCapital || b.netApr - a.netApr);
 }
 
 /** "B: funding paid 6 of 7 days, exit liquidity $2.1M" or "Building history: exit liquidity $2.1M". */

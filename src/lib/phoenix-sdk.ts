@@ -1,24 +1,12 @@
 import "server-only";
 
-import {
-  createPhoenixClient,
-  decodeTrader,
-  getPhoenixTraderSubaccountAddress,
-  getPhoenixTraderWalletAddress,
-  NATIVE_SOL_ASSET_INDEX,
-  OrderFlags,
-  Side,
-  symbol as phoenixSymbol,
-  type Authority,
-  type MintAddress,
-} from "@ellipsis-labs/rise";
+import { createPhoenixClient, OrderFlags, Side, symbol as phoenixSymbol, type Authority } from "@ellipsis-labs/rise";
 import { getBase58Decoder, address, type Address, type Instruction } from "@solana/kit";
 import { z } from "zod";
 
 import { isTraderActivated, PHOENIX_API_URL } from "@/lib/phoenix";
 import { findClosedPositionFunding } from "@/lib/hedge-records";
-import { fetchCollateralAssets } from "@/lib/phoenix-collateral";
-import { PlainError, rpcCall } from "@/lib/solana-rpc";
+import { PlainError } from "@/lib/solana-rpc";
 
 // Phoenix through its Rise SDK (npm @ellipsis-labs/rise 0.14.1, @solana/kit 8):
 // https://docs.phoenix.trade/sdk/orders.md, https://docs.phoenix.trade/sdk/collateral.md
@@ -150,93 +138,14 @@ export async function fetchTraderActivated(wallet: Address): Promise<boolean> {
   return isTraderActivated(await getJson(`/v1/trader/state/${wallet}`));
 }
 
-const spotCollateralsSchema = z.object({
-  snapshot: z.object({
-    subaccounts: z
-      .array(
-        z.object({
-          subaccountIndex: z.number(),
-          spotCollaterals: z.array(z.object({ symbol: z.string(), balance: z.string(), maxBalance: z.string().optional() })).default([]),
-        })
-      )
-      .default([]),
-  }),
-});
-
-/**
- * The wallet's balance of a spot margin token on Phoenix (cross margin, raw
- * units), its effective per-trader cap (null when Phoenix doesn't report one)
- * and whether its trader account has an entry for the token yet.
- */
-export function traderSpotCollateral(traderState: unknown, symbol: string): { units: bigint; maxUnits: bigint | null; hasEntry: boolean } {
-  const cross = spotCollateralsSchema.parse(traderState).snapshot.subaccounts.find((s) => s.subaccountIndex === 0);
-  const entry = cross?.spotCollaterals.find((c) => c.symbol === symbol);
-  return {
-    units: entry ? BigInt(entry.balance) : BigInt(0),
-    maxUnits: entry?.maxBalance ? BigInt(entry.maxBalance) : null,
-    hasEntry: entry !== undefined,
-  };
-}
-
-/** The wallet's Phoenix margin-token balance (see traderSpotCollateral). */
-export async function fetchTraderSpotCollateral(wallet: Address, symbol: string): Promise<{ units: bigint; maxUnits: bigint | null; hasEntry: boolean }> {
-  const state = traderSpotCollateral(await fetchTraderState(wallet), symbol);
-  if (symbol !== "SOL") return state;
-  // Phoenix's API always lists SOL; whether the trader account has an entry for it, only the account says.
-  const { value } = await rpcCall(
-    "getAccountInfo",
-    [await phoenixTraderAccount(wallet), { encoding: "base64", commitment: "confirmed" }],
-    z.object({ value: z.object({ data: z.tuple([z.string(), z.literal("base64")]) }).nullable() })
-  );
-  const entries = value ? decodeTrader(Buffer.from(value.data[0], "base64")).spotCollaterals : [];
-  return { ...state, hasEntry: entries.some((c) => c.assetIndex === NATIVE_SOL_ASSET_INDEX) };
-}
-
-/** The wallet's cross-margin Phoenix trader account (native SOL margin lives on it as lamports). */
-export function phoenixTraderAccount(wallet: Address) {
-  return getPhoenixTraderSubaccountAddress({ authority: asAuthority(wallet), traderPdaIndex: 0, subaccountIndex: 0 });
-}
-
-/** The owner of the wallet's Phoenix custody token accounts: its cross-margin trader account's wallet PDA. */
-export async function phoenixCustodyOwner(wallet: Address): Promise<Address> {
-  return getPhoenixTraderWalletAddress(await phoenixTraderAccount(wallet));
-}
-
-/** The SDK's spot collateral asset: native SOL, or an SPL token by mint. */
-const spotAsset = (mint: string | null) => (mint === null ? ("SOL" as const) : { mint: address(mint) as MintAddress });
-
-/**
- * Phoenix's deposit sink for a spot margin token (SDK buildSpotDepositSink),
- * with ReallocTrader first in `before` when the trader account has no entry
- * for the token yet. An SPL token (`mint`): `before` also creates the custody
- * token account of the trader's wallet PDA (`destination`), and `after`
- * (SyncSpot) credits whatever landed there. Native SOL (`mint` null):
- * `destination` is the trader account itself and `after` is SyncNative. Both
- * credit within Phoenix's caps.
- */
-export async function phoenixSpotDepositSink(input: {
-  authority: Address;
-  mint: string | null;
-  realloc: boolean;
-}): Promise<{ destination: Address; before: Instruction[]; after: Instruction[] }> {
-  const sink = await phoenix().ixs.buildSpotDepositSink({
-    authority: asAuthority(input.authority),
-    asset: spotAsset(input.mint),
-    traderPdaIndex: 0,
-    subaccountIndex: 0,
-    traderCapacityPrepared: !input.realloc,
-  });
-  return { destination: sink.destination, before: sink.beforeInstructions, after: sink.afterInstructions };
-}
-
 /**
  * Deposit `depositUnits` USDC into the trader's cross-margin account (none at
- * 0: an efficient hedge at its maximum leverage tops up nothing), then a
- * market short of `baseUnits`. The SDK's market order requires a full fill
- * (minBaseLotsToFill = size), and `priceLimitUsd` is the lowest fill price, so
- * a short that can't fill completely within the limit fails the transaction.
+ * 0: idle USDC on Phoenix already covers the margin), then a market short of
+ * `baseUnits`. The SDK's market order requires a full fill (minBaseLotsToFill
+ * = size), and `priceLimitUsd` is the lowest fill price, so a short that
+ * can't fill completely within the limit fails the transaction.
  */
-export async function phoenixHedgeInstructions(input: {
+export async function phoenixShortInstructions(input: {
   authority: Address;
   symbol: string;
   baseUnits: string;
@@ -274,11 +183,13 @@ async function buyBackOrder(authority: Authority, symbol: string, baseUnits: str
   return sdk.ixs.buildPlaceMarketOrder({ authority, symbol: market, orderPacket, traderPdaIndex: 0, traderSubaccountIndex: 0 });
 }
 
-// USDC and spot withdrawals use Phoenix's WithdrawFunds and WithdrawSpot, not
-// their *WithFee variants: only those charge Phoenix's 0.50 USDC withdrawal
-// fee (simulated side by side on 10 Dec 2026; the Phoenix app uses them).
-const withdrawUsdc = (authority: Authority, amount: bigint) =>
-  amount > BigInt(0) ? phoenix().ixs.buildWithdrawIxs({ authority, amount, traderPdaIndex: 0, traderSubaccountIndex: 0 }) : null;
+// USDC withdrawals use Phoenix's WithdrawFunds, not its *WithFee variant: only
+// that one charges Phoenix's 0.50 USDC withdrawal fee (simulated side by side
+// on 10 Dec 2026; the Phoenix app uses WithdrawFunds).
+async function withdrawUsdc(authority: Authority, amount: bigint): Promise<Instruction[]> {
+  if (amount <= BigInt(0)) return [];
+  return (await phoenix().ixs.buildWithdrawIxs({ authority, amount, traderPdaIndex: 0, traderSubaccountIndex: 0 })).instructions;
+}
 
 /**
  * Buy back `baseUnits` of the short (reduce-only, must fill completely at
@@ -296,57 +207,26 @@ export async function phoenixCloseInstructions(input: {
     buyBackOrder(authority, input.symbol, input.baseUnits, input.priceLimitUsd),
     withdrawUsdc(authority, input.withdrawUnits),
   ]);
-  return [order, ...(withdraw?.instructions ?? [])];
+  return [order, ...withdraw];
 }
 
-/**
- * An efficient hedge's Phoenix side of closing. `before`: buy back the short
- * as above, then withdraw `marginUnits` of the margin token to the wallet
- * (its own token account, created if needed; native SOL as lamports), for
- * Jupiter to sell or for the wallet to keep. `after`: withdraw
- * `withdrawUnits` USDC (the top-up and the short's result).
- */
-export async function phoenixEfficientCloseInstructions(input: {
-  authority: Address;
-  symbol: string;
-  baseUnits: string;
-  priceLimitUsd: number;
-  /** null: native SOL. */
-  mint: string | null;
-  marginUnits: bigint;
-  withdrawUnits: bigint;
-}): Promise<{ before: Instruction[]; after: Instruction[] }> {
-  const authority = asAuthority(input.authority);
-  const [order, spot, withdraw] = await Promise.all([
-    buyBackOrder(authority, input.symbol, input.baseUnits, input.priceLimitUsd),
-    phoenix().ixs.buildWithdrawSpotCollateral({
-      authority,
-      asset: spotAsset(input.mint),
-      action: { kind: "withExcess", amount: input.marginUnits },
-      traderPdaIndex: 0,
-      subaccountIndex: 0,
-    }),
-    withdrawUsdc(authority, input.withdrawUnits),
-  ]);
-  return { before: [order, ...spot.instructions], after: withdraw?.instructions ?? [] };
+/** Withdraw `withdrawUnits` USDC from the trader's cross-margin account to the wallet, fee-free. */
+export async function phoenixWithdrawInstructions(input: { authority: Address; withdrawUnits: bigint }): Promise<Instruction[]> {
+  return withdrawUsdc(asAuthority(input.authority), input.withdrawUnits);
 }
 
 // Two stand-in traders: accounts both of their hedges use are the same for
-// everyone (programs' config, vaults, each market's book and spline, each
-// margin token's vault), so they can live in FundFlow's lookup table. Trader
-// PDAs and token accounts differ.
+// everyone (programs' config, vaults, each market's book and spline), so they
+// can live in FundFlow's lookup table. Trader PDAs and token accounts differ.
 const SAMPLE_AUTHORITIES = [1, 2].map((n) => address(getBase58Decoder().decode(new Uint8Array(32).fill(n))));
 
 /**
  * Every account FundFlow's Phoenix instructions use that doesn't depend on the
- * trader, across all markets and every active margin token: opening (deposit +
- * short), closing (buy-back + withdrawal), and an efficient hedge's deposit
- * sink and close (margin token withdrawal).
+ * trader, across all markets: opening (deposit + short) and closing (buy-back
+ * + withdrawal, which also covers a withdrawal alone).
  */
 export async function phoenixStaticAccounts(): Promise<Address[]> {
-  const [markets, assets] = await Promise.all([getJson("/exchange/markets"), fetchCollateralAssets()]);
-  const list = marketsSchema.parse(markets);
-  const active = assets.filter((a) => a.isActive);
+  const list = marketsSchema.parse(await getJson("/exchange/markets"));
   const sets: Set<Address>[] = [];
   const programs = new Set<Address>();
   for (const authority of SAMPLE_AUTHORITIES) {
@@ -358,23 +238,8 @@ export async function phoenixStaticAccounts(): Promise<Address[]> {
       }
     };
     for (const m of list) {
-      add(await phoenixHedgeInstructions({ authority, symbol: m.symbol, baseUnits: "1", priceLimitUsd: 1, depositUnits: 1n }));
+      add(await phoenixShortInstructions({ authority, symbol: m.symbol, baseUnits: "1", priceLimitUsd: 1, depositUnits: 1n }));
       add(await phoenixCloseInstructions({ authority, symbol: m.symbol, baseUnits: "1", priceLimitUsd: 1, withdrawUnits: 1n }));
-    }
-    for (const asset of active) {
-      const sink = await phoenixSpotDepositSink({ authority, mint: asset.mint, realloc: true });
-      add([...sink.before, ...sink.after]);
-      // The buy-back's accounts are every market's, covered above: any listed market will do.
-      const close = await phoenixEfficientCloseInstructions({
-        authority,
-        symbol: list[0].symbol,
-        baseUnits: "1",
-        priceLimitUsd: 1,
-        mint: asset.mint,
-        marginUnits: 1n,
-        withdrawUnits: 1n,
-      });
-      add([...close.before, ...close.after]);
     }
     sets.push(keys);
   }

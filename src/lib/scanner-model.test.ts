@@ -2,10 +2,8 @@ import { describe, expect, it } from "vitest";
 import type { AssetInfo, RwaInfo } from "./coingecko";
 import type { IntervalTicker } from "./funding-intervals";
 import { toMarkets } from "./overview-model";
-import type { MarginOption } from "./hedge-row";
 import { rowReturn } from "./math";
 import {
-  buildEfficientRows,
   buildSpotRows,
   filterRows,
   isSpotLegVerified,
@@ -101,7 +99,9 @@ describe("buildSpotRows", () => {
     expect(row("JUP").netApr).toBeCloseTo(((10.08 - 2.55) / 1000) * (365 / 7), 9);
     // Return on capital: the same over the $2,000 the hedge ties up (spot + USDC margin).
     expect(row("JUP").returnOnCapital).toBeCloseTo(((10.08 - 2.55) / 2000) * (365 / 7), 9);
-    expect(row("JUP")).toMatchObject({ margin: "USDC", kind: "standard", stakingYield: null, capitalPerDollar: 2, marginOption: null, marginOptions: [] });
+    expect(row("JUP")).toMatchObject({ stakingYield: null, capitalPerDollar: 2 });
+    const r = rowReturn(row("JUP"), EXAMPLE_HOLD_DAYS);
+    expect(row("JUP").returnOnCapital).toBeCloseTo(r.returnOnCapital!, 12);
   });
 
   it("lists a market whose fees outrun 7 days of funding, with its negative return, last", () => {
@@ -167,75 +167,6 @@ describe("buildSpotRows", () => {
 
   it("links Phoenix's market page", () => {
     expect(row("JUP").marketUrl).toBe("https://www.phoenix.trade/JUP");
-  });
-});
-
-describe("buildEfficientRows", () => {
-  const option = (o: Partial<MarginOption> & Pick<MarginOption, "token" | "perpSymbol" | "kind">): MarginOption => ({
-    mint: `${o.token}mint`,
-    decimals: 9,
-    discountBps: 2_000,
-    globalHeadroomUnits: "1000000000000",
-    exchangeRate: null,
-    stakingYield: null,
-    peg: null,
-    exitLiquidityUsd: 50_000_000,
-    native: false,
-    buildable: false,
-    spotCostBps: 10,
-    ...o,
-  });
-  const JITOSOL = option({ token: "JitoSOL", perpSymbol: "SOL", kind: "staked", exchangeRate: 1.3, stakingYield: 0.06, peg: { gap: -0.001, flagged: false }, buildable: true });
-  const SOL = option({ token: "SOL", perpSymbol: "SOL", kind: "efficient", native: true });
-  // Phoenix ETH pays shorts 0.0001%/h: $0.17 over 7 days against $1.70 of fees, so its row shows a negative return.
-  const WETH = option({ token: "wETH", perpSymbol: "ETH", kind: "efficient", discountBps: 2_500, peg: { gap: 0.008, flagged: true } });
-  const NO_QUOTE = option({ token: "hSOL", perpSymbol: "SOL", kind: "staked", spotCostBps: null });
-  const NO_MARKET = option({ token: "cbBTC", perpSymbol: "BTC", kind: "efficient" });
-  const eth = (pctPerHour: number) => toMarkets([ticker("phoenix", "ETH", { coinId: "eth" }, pctPerHour)], { eth: { symbol: "ETH", name: "Ethereum", image: "https://img/eth.png" } }, {});
-  const withEth = [...markets, ...eth(0.0001)];
-  const efficient = buildEfficientRows({
-    markets: withEth,
-    weeks: WEEKS,
-    now: TUESDAY_NOON_ET,
-    marginOptions: [JITOSOL, SOL, WETH, NO_QUOTE, NO_MARKET],
-  });
-  const byToken = (token: string) => efficient.find((r) => r.margin === token)!;
-
-  it("lists every market × margin token with a Jupiter quote whose funding pays shorts, best return on capital first", () => {
-    expect(efficient.map((r) => r.key)).toEqual(["phoenix|SOL:JitoSOL", "phoenix|SOL:SOL", "phoenix|ETH:wETH"]);
-    expect(byToken("wETH").returnOnCapital).toBeLessThan(0);
-  });
-
-  it("leaves out a margin token whose market pays longs", () => {
-    const paysLongs = buildEfficientRows({ markets: [...markets, ...eth(-0.001)], weeks: WEEKS, now: TUESDAY_NOON_ET, marginOptions: [JITOSOL, WETH] });
-    expect(paysLongs.map((r) => r.margin)).toEqual(["JitoSOL"]);
-  });
-
-  it("carries what any hold's return is recomputed from, and its returns over the 7-day example hold", () => {
-    const jito = byToken("JitoSOL");
-    // Phoenix 7 bps + 10 bps JitoSOL round trip; 1.2 per $1 hedged (20% haircut); staking counts.
-    expect(jito).toMatchObject({ kind: "staked", feesBps: 17, stakingYield: 0.06, capitalPerDollar: 1.2, marginOption: JITOSOL });
-    const r = rowReturn(jito, EXAMPLE_HOLD_DAYS);
-    expect(jito.netApr).toBeCloseTo(r.netApr, 12);
-    expect(jito.returnOnCapital).toBeCloseTo(r.returnOnCapital!, 12);
-    // 0.004%/h is 35.04% a year; fees 0.17% over 7 days; staking 6%.
-    expect(jito.netApr).toBeCloseTo(0.3504 - 0.0017 * (365 / 7) + 0.06, 9);
-    expect(byToken("SOL")).toMatchObject({ kind: "efficient", stakingYield: null, capitalPerDollar: 1.2 });
-    expect(byToken("wETH").capitalPerDollar).toBe(1.25);
-  });
-
-  it("offers every margin token of the market's perp, the higher staking yield first", () => {
-    expect(byToken("SOL").marginOptions.map((o) => o.token)).toEqual(["JitoSOL", "SOL", "hSOL"]);
-    const standard = buildSpotRows({ ...input, spotMints: { ...MINTS, "coin:sol": "OLDmint" }, marginOptions: [JITOSOL, SOL, WETH] });
-    expect(standard.find((r) => r.symbol === "SOL")?.marginOptions.map((o) => o.token)).toEqual(["JitoSOL", "SOL"]);
-  });
-
-  it("counts the margin token's peg and exit liquidity in its checks and grade", () => {
-    const eth = byToken("wETH");
-    expect(eth.checks.peg).toEqual({ gap: 0.008, flagged: true, margin: { symbol: "wETH", limit: 0.005 } });
-    expect(eth.checks.exitLiquidity).toMatchObject({ liquidityUsd: 50_000_000 });
-    expect(eth.failed.map((f) => f.check)).toContain("peg");
-    expect(byToken("JitoSOL").failed.map((f) => f.check)).not.toContain("peg");
   });
 });
 

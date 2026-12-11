@@ -3,17 +3,18 @@ import { z } from "zod";
 import { HEDGE_RATE_LIMIT } from "@/lib/rate-limit";
 import { routeRateLimiter } from "@/lib/route-rate-limit";
 
-// POST /api/hedge/log { flow, event, quoteAgeMs?, signature?, error?, bytes?, accounts? }
-// → 204. What happened to a hedge transaction after the check before signing
-// (the wallet opening, signing, sending, landing or failing), written as one
-// `hedge.attempt` line in the server's console. No wallet address is accepted,
-// and any address-like text in `error` is shortened to first4…last4.
+// POST /api/hedge/log { flow, step?, event, quoteAgeMs?, signature?, error?, bytes?, accounts? }
+// → 204. What happened to a hedge step's transaction after the check before
+// signing (the wallet opening, signing, sending, landing or failing), written
+// as one `hedge.attempt` line in the server's console. No wallet address is
+// accepted, and any address-like text in `error` is shortened to first4…last4.
 
 const rateLimit = routeRateLimiter(HEDGE_RATE_LIMIT, "hedge-log");
 
 const bodySchema = z
   .object({
-    flow: z.enum(["standard-open", "efficient-open", "standard-close", "efficient-close"]),
+    flow: z.enum(["open", "close", "withdraw"]),
+    step: z.enum(["openSpot", "openShort", "closeShort", "closeSpot", "withdraw"]).optional(),
     event: z.enum(["walletOpened", "signed", "sent", "landed", "reverted", "rejected", "signedTooLate", "sendFailed", "sendExpired"]),
     quoteAgeMs: z.number().int().nonnegative().max(86_400_000).optional(),
     // A transaction signature: 64 bytes in base58.
@@ -42,7 +43,7 @@ export async function POST(request: Request) {
   const parsed = bodySchema.safeParse(await request.json().catch(() => null));
   if (!parsed.success) {
     return Response.json(
-      { error: "Expected { flow, event, quoteAgeMs?, signature?, error?, bytes?, accounts? }" },
+      { error: "Expected { flow, step?, event, quoteAgeMs?, signature?, error?, bytes?, accounts? }" },
       { status: 400, headers: { "cache-control": "no-store" } }
     );
   }

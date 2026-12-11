@@ -3,7 +3,7 @@ import { cn } from "cn";
 
 import { buttonVariants } from "@/components/ui/button";
 import { formatDecimalDays, formatUsdFine } from "@/lib/math";
-import { earnHref, perThousandFigures, type Paying } from "@/lib/overview-model";
+import { earnHref, perThousandFigures, type WithReturn } from "@/lib/overview-model";
 import type { SpotRow } from "@/lib/scanner-model";
 
 const BOX = "flex flex-col items-start gap-4 rounded-md border p-5 max-sm:p-4";
@@ -13,7 +13,7 @@ function Figure({ children }: { children: React.ReactNode }) {
 }
 
 /** The trade in one sentence, with Earn's figures for $1,000 deposited, and the page's one main button. */
-export function BestHedge({ best }: { best: Paying<SpotRow> & { unproven: boolean } }) {
+export function BestHedge({ best }: { best: WithReturn<SpotRow> & { unproven: boolean } }) {
   const { row } = best;
   const symbol = row.asset.symbol;
   const f = perThousandFigures(row, best.returnOnCapital);
@@ -33,7 +33,7 @@ export function BestHedge({ best }: { best: Paying<SpotRow> & { unproven: boolea
         {best.unproven && " This one is new and unproven: funding may not last."}
       </p>
       <Link href={earnHref(symbol)} className={cn(buttonVariants({ size: "lg" }), "max-sm:min-h-11")}>
-        Earn on {symbol}
+        Earn
       </Link>
     </div>
   );

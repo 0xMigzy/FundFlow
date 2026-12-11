@@ -1,7 +1,7 @@
-// One-click Phoenix hedge, the transaction itself: Jupiter's swap instructions
-// plus the Phoenix SDK's deposit and short, compiled as one v0 transaction with
-// lookup tables. Pure: no network, so it runs the same in tests and the route.
-// Research and limits: docs/research/atomic-hedges.md.
+// A hedge step's transaction: Jupiter's swap instructions or the Phoenix SDK's
+// instructions (never both), compiled as one v0 transaction with lookup tables
+// and an explicit compute budget. Pure: no network, so it runs the same in
+// tests and the routes. Research and limits: docs/research/atomic-hedges.md.
 import {
   AccountRole,
   address,
@@ -79,6 +79,10 @@ const buildSchema = z.object({
   otherInstructions: z.array(apiInstructionSchema),
   addressesByLookupTableAddress: z.record(z.string(), z.array(z.string())).nullable(),
   blockhashWithMetadata: z.object({ blockhash: z.array(z.number()), lastValidBlockHeight: z.number() }),
+  /** The pools the route goes through, in order; each step's swapInfo names its mints. */
+  routePlan: z
+    .array(z.object({ swapInfo: z.object({ inputMint: z.string(), outputMint: z.string() }) }))
+    .nullish(),
 });
 
 export type JupiterBuild = {
@@ -106,6 +110,17 @@ export function parseJupiterBuild(json: unknown): JupiterBuild {
   };
 }
 
+/**
+ * Whether Jupiter's route swaps `inputMint` straight into `outputMint`: every
+ * step of its routePlan (one pool, or the size split across pools) goes from
+ * the one to the other, with no token in between. A response without a
+ * routePlan can't be checked, so it isn't direct.
+ */
+export function isDirectRoute({ raw }: JupiterBuild, inputMint: string, outputMint: string): boolean {
+  const plan = raw.routePlan ?? [];
+  return plan.length > 0 && plan.every((step) => step.swapInfo.inputMint === inputMint && step.swapInfo.outputMint === outputMint);
+}
+
 function fromApi(ix: ApiInstruction): Instruction {
   return {
     programAddress: address(ix.programId),
@@ -123,7 +138,7 @@ function fromApi(ix: ApiInstruction): Instruction {
   };
 }
 
-/** Setup, swap, cleanup and other instructions; the compute budget is set once for the whole hedge. */
+/** Setup, swap, cleanup and other instructions; the compute budget is set once for the whole step. */
 export function jupiterSwapInstructions({ raw }: JupiterBuild): Instruction[] {
   return [
     ...raw.setupInstructions,
@@ -182,7 +197,7 @@ function computeBudget(limit: number, microLamports: number, loadedAccountsDataL
   ];
 }
 
-/** Which part of the hedge each instruction belongs to, in transaction order. */
+/** Which part of the hedge each instruction belongs to, in transaction order: a step has compute plus spot (Jupiter) or short (Phoenix). */
 export type Leg = "compute" | "spot" | "short";
 
 export type AssembledHedge =
@@ -190,10 +205,10 @@ export type AssembledHedge =
   | { ok: false; message: string; accounts: number; bytes: number | null };
 
 /**
- * Compiles compute budget + Jupiter swap + Phoenix deposit and short into one
- * unsigned v0 transaction (base64, with an empty signature for the wallet), or
- * says why it can't go to the wallet: over 64 locked accounts, over 1,232
- * bytes, or a signer besides the wallet.
+ * Compiles the compute budget + Jupiter swap instructions (`swap`) and/or
+ * Phoenix instructions (`phoenix`) into one unsigned v0 transaction (base64,
+ * with an empty signature for the wallet), or says why it can't go to the
+ * wallet: over 64 locked accounts, over 1,232 bytes, or a signer besides the wallet.
  */
 export function assembleHedge(input: {
   payer: Address;
@@ -294,7 +309,7 @@ export function inspectTransaction(transactionBase64: string): InspectedTransact
 /** Why Solana would refuse the transaction before running it, or null. */
 export function sizeProblem({ bytes, accounts }: { bytes: number; accounts: number }): string | null {
   if (accounts > MAX_TRANSACTION_ACCOUNTS) {
-    return `The swap route needs too many accounts for one transaction (${formatInteger(accounts)} of ${formatInteger(MAX_TRANSACTION_ACCOUNTS)}).`;
+    return `The swap route needs too many accounts for a Solana transaction (${formatInteger(accounts)} of ${formatInteger(MAX_TRANSACTION_ACCOUNTS)}).`;
   }
   if (bytes > MAX_TRANSACTION_BYTES) {
     return `The transaction is too large for Solana (${formatInteger(bytes)} of ${formatInteger(MAX_TRANSACTION_BYTES)} bytes).`;
@@ -355,7 +370,7 @@ export const SIMULATION_HEADLINES = {
 // within its 1% price limit; OrderPriceOutsideAllowedBand (0x6006) and
 // OrderOutsideExecutionPriceBand (0x600d) are the mark moving past the band.
 const PHOENIX_PRICE_MOVED: Record<number, string> = {
-  0x6002: "Phoenix can't fill the whole order within 1% of the mark price right now, so neither leg would happen.",
+  0x6002: "Phoenix can't fill the whole order within 1% of the mark price right now.",
   0x6006: "The price moved outside Phoenix's allowed band.",
   0x600d: "The price moved outside Phoenix's allowed band.",
 };

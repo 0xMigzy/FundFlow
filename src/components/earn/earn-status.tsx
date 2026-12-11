@@ -42,7 +42,7 @@ export function EarnStatus({
           <time dateTime={new Date(since).toISOString()} suppressHydrationWarning className="tabular-nums">
             {new Date(since).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
           </time>
-          .{stale && " Refresh before hedging."}
+          .{stale && " Refresh before you earn."}
         </p>
       )}
     </div>

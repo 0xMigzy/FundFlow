@@ -6,7 +6,7 @@ import { cn } from "cn";
 import type { Activation } from "@/components/hedge/use-phoenix-activation";
 import { PHOENIX_ACTIVATE_URL } from "@/lib/phoenix";
 
-/** One-click hedges need FundFlow's Phoenix lookup table (set up on /dev/lut). */
+/** Earn builds its Phoenix steps with FundFlow's Phoenix lookup table (set up on /dev/lut). */
 export const ONE_CLICK_READY = Boolean(process.env.NEXT_PUBLIC_PHOENIX_LUT);
 
 const ACTION = cn(
@@ -15,23 +15,18 @@ const ACTION = cn(
 );
 
 /**
- * The row's one-click action: Hedge for a wallet Phoenix has activated; a link
- * to Phoenix for one it hasn't; Hedge opens the wallet picker when none is connected.
+ * A row's action: Earn for a wallet Phoenix has activated; a link to Phoenix
+ * for one it hasn't; Earn opens the wallet picker when none is connected.
  */
-export function HedgeButton({
+export function EarnButton({
   symbol,
   activation,
-  disabled,
-  onHedge,
-  label = "Hedge",
+  onEarn,
   variant = "primary",
 }: {
   symbol: string;
   activation: Activation;
-  disabled: boolean;
-  onHedge: () => void;
-  /** The visible words; screen readers also hear the coin and "in one click". */
-  label?: string;
+  onEarn: () => void;
   /** "primary" (purple) only for a page's single main button; table rows use "outline". */
   variant?: "primary" | "outline";
 }) {
@@ -45,7 +40,7 @@ export function HedgeButton({
         className={cn(ACTION, "border border-input text-[13px] hover:bg-muted")}
       >
         Activate on Phoenix first
-        <span className="sr-only"> to hedge {symbol} in one click (opens in a new tab)</span>
+        <span className="sr-only"> to earn on {symbol} (opens in a new tab)</span>
         <span aria-hidden="true">↗</span>
       </a>
     );
@@ -53,9 +48,9 @@ export function HedgeButton({
   return (
     <button
       type="button"
-      disabled={disabled || activation === "checking"}
+      disabled={activation === "checking"}
       aria-busy={activation === "checking"}
-      onClick={activation === "disconnected" ? () => setVisible(true) : onHedge}
+      onClick={activation === "disconnected" ? () => setVisible(true) : onEarn}
       className={cn(
         ACTION,
         variant === "primary" ? "bg-primary text-primary-foreground hover:bg-primary/90" : "border border-input hover:bg-muted",
@@ -63,8 +58,12 @@ export function HedgeButton({
       )}
     >
       <span>
-        {label}
-        <span className="sr-only"> {symbol} in one click{activation === "disconnected" ? ", connect a wallet first" : ""}</span>
+        Earn
+        <span className="sr-only">
+          {" "}
+          with {symbol}
+          {activation === "disconnected" ? ", connect a wallet first" : ""}
+        </span>
       </span>
     </button>
   );

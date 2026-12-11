@@ -35,7 +35,7 @@ export async function OverviewMarket() {
   }
   return (
     <>
-      {data.best ? <BestHedge best={data.best} /> : <NoHedge highRiskOnly={data.table.length > 0} />}
+      {data.best ? <BestHedge best={data.best} /> : <NoHedge highRiskOnly={data.table.some((r) => r.returnOnCapital > 0)} />}
       <HomeStats data={data} nowMs={nowMs} />
       {data.table.length > 0 && <HomeTable rows={data.table} />}
       <HowItWorks best={data.best} />

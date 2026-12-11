@@ -3,7 +3,7 @@
 import { Info } from "lucide-react";
 
 import { checksPassed } from "@/components/earn/figures";
-import { HedgeButton, ONE_CLICK_READY } from "@/components/hedge/hedge-button";
+import { EarnButton, ONE_CLICK_READY } from "@/components/hedge/earn-button";
 import type { Activation } from "@/components/hedge/use-phoenix-activation";
 import { RemoteLogo } from "@/components/remote-logo";
 import { CHECK_STATE_WORD, type CheckLine } from "@/components/scanner/check-list";
@@ -18,11 +18,9 @@ const FLAG_WORD: Record<Flag, string> = {
   marketClosed: "Market closed",
 };
 
-/** Warnings shown on the row itself: flags and a margin token off its peg. */
-export function criticalWarnings(row: SpotRow, lines: readonly CheckLine[]): string[] {
-  const out = row.flags.map((f) => FLAG_WORD[f]);
-  if (row.marginOption && lines.some((l) => l.key === "peg" && l.state === "warn")) out.push(`${row.margin} off peg`);
-  return out;
+/** Warnings shown on the row itself: its flags. */
+export function criticalWarnings(row: SpotRow): string[] {
+  return row.flags.map((f) => FLAG_WORD[f]);
 }
 
 /** Star, logo and symbol, with any critical warnings as one plain line under it. */
@@ -90,14 +88,14 @@ export function ChecksCell({ lines }: { lines: readonly CheckLine[] }) {
             </li>
           ))}
         </ul>
-        <p>They re-run live when you open the hedge.</p>
+        <p>They re-run live when you open Earn.</p>
       </TooltipContent>
     </Tooltip>
   );
 }
 
-/** The row's action: Hedge (outline), plain text for a margin not yet buildable, or Phoenix's market without one-click hedges. */
-export function RowAction({ row, activation, onHedge }: { row: SpotRow; activation: Activation; onHedge: () => void }) {
+/** The row's action: Earn (outline), or Phoenix's market while Earn can't build its Phoenix step. */
+export function RowAction({ row, activation, onEarn }: { row: SpotRow; activation: Activation; onEarn: () => void }) {
   if (!ONE_CLICK_READY) {
     return (
       <TradeLink href={row.marketUrl} srText={`short ${row.asset.symbol} on Phoenix`}>
@@ -105,8 +103,5 @@ export function RowAction({ row, activation, onHedge }: { row: SpotRow; activati
       </TradeLink>
     );
   }
-  if (row.marginOption && !row.marginOption.buildable) {
-    return <span className="text-xs leading-snug text-muted-foreground">Opens after mainnet test</span>;
-  }
-  return <HedgeButton symbol={row.asset.symbol} activation={activation} disabled={false} label="Hedge" variant="outline" onHedge={onHedge} />;
+  return <EarnButton symbol={row.asset.symbol} activation={activation} variant="outline" onEarn={onEarn} />;
 }

@@ -8,7 +8,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { breakEvenLabel, EXAMPLE_HOLD_DAYS } from "@/lib/earn-view";
 import { formatInteger, formatPercent, formatUsdFine, perThousandPerDayUsd } from "@/lib/math";
-import { earnHref, type Paying } from "@/lib/overview-model";
+import { earnHref, type WithReturn } from "@/lib/overview-model";
 import type { SpotRow } from "@/lib/scanner-model";
 
 /** A column header whose meaning and source show on hover or focus. */
@@ -25,11 +25,11 @@ function HeaderTip({ label, children }: { label: string; children: React.ReactNo
 
 const hold = `${formatInteger(EXAMPLE_HOLD_DAYS)}-day hold`;
 
-/** Paying hedges, already ordered (overview-model homeTable). Phones drop Earns/yr and show risk under the token. */
-export function HomeTable({ rows }: { rows: Paying<SpotRow>[] }) {
+/** Every Earn market, already ordered (overview-model homeTable). Phones drop Earns/yr and show risk under the token. */
+export function HomeTable({ rows }: { rows: WithReturn<SpotRow>[] }) {
   return (
     <Table className="tabular-nums">
-      <caption className="sr-only">Hedges that pay right now, lowest risk first</caption>
+      <caption className="sr-only">Markets to earn on, lowest risk first</caption>
       <TableHeader>
         <TableRow className="hover:bg-transparent">
           <TableHead scope="col">Token</TableHead>
@@ -71,15 +71,17 @@ export function HomeTable({ rows }: { rows: Paying<SpotRow>[] }) {
                 </span>
               </span>
             </TableCell>
-            <TableCell className="text-right text-positive max-sm:hidden">{formatPercent(returnOnCapital)}</TableCell>
-            <TableCell className="text-right text-positive">{formatUsdFine(perThousandPerDayUsd(returnOnCapital))}</TableCell>
+            <TableCell className={cn("text-right max-sm:hidden", returnOnCapital < 0 ? "text-destructive" : "text-positive")}>{formatPercent(returnOnCapital)}</TableCell>
+            <TableCell className={cn("text-right", returnOnCapital < 0 ? "text-destructive" : "text-positive")}>
+              {formatUsdFine(perThousandPerDayUsd(returnOnCapital))}
+            </TableCell>
             <TableCell className="text-right">{breakEvenLabel(row)}</TableCell>
             <TableCell className="max-sm:hidden">
               <GradeBadge state={row} labels="risk" />
             </TableCell>
             <TableCell className="text-right">
               <Link href={earnHref(row.asset.symbol)} className={cn(buttonVariants({ variant: "outline" }), "max-sm:min-h-11")}>
-                Earn<span className="sr-only"> on {row.asset.symbol}</span>
+                Earn<span className="sr-only"> with {row.asset.symbol}</span>
               </Link>
             </TableCell>
           </TableRow>

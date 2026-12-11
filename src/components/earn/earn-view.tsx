@@ -1,12 +1,11 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import Link from "next/link";
 
 import { EarnFilters, type EarnFilterState } from "@/components/earn/earn-filters";
 import { EarnHeader } from "@/components/earn/earn-header";
 import { EarnStatus } from "@/components/earn/earn-status";
-import { clampLeverage, needsReview, standardMax } from "@/components/earn/figures";
+import { needsReview } from "@/components/earn/figures";
 import { HedgeTable, type EarnSort } from "@/components/earn/hedge-table";
 import { useEarnData } from "@/components/earn/use-earn-data";
 import { HedgeDialog } from "@/components/hedge/hedge-dialog";
@@ -18,18 +17,16 @@ import {
   DEFAULT_SIZE_USD,
   EXAMPLE_HOLD_DAYS,
   freshnessBySource,
-  openNow,
   sortRows,
   stableOrder,
   type EarnData,
   type EarnSortKey,
-  type HedgeType,
 } from "@/lib/earn-view";
 import { formatInteger } from "@/lib/math";
 import { filterRows, type SpotRow } from "@/lib/scanner-model";
 import { DEFAULT_LEVERAGE } from "@/lib/venues";
 
-type Hedge = { row: SpotRow; type: HedgeType; margin: string; leverage: number; review: boolean; session: number; open: boolean };
+type Earning = { row: SpotRow; review: boolean; session: number; open: boolean };
 
 const DEFAULT_SORT: EarnSort = { key: "roc", dir: "desc" };
 /** Sorting by name or risk starts low to high; by figures, high to low. */
@@ -47,7 +44,7 @@ function useStableSort(rows: readonly SpotRow[], sort: EarnSort, signature: stri
   return shown;
 }
 
-/** Earn: the hedges that pay after fees right now, Efficient then Standard, refreshed in the background. */
+/** Earn: every market the server lists, in one table, refreshed in the background. */
 export function EarnView({ initial, initialQuery }: { initial: EarnData | null; initialQuery: string }) {
   const earn = useEarnData(initial);
   const [filters, setFilters] = useState<EarnFilterState>({
@@ -56,56 +53,27 @@ export function EarnView({ initial, initialQuery }: { initial: EarnData | null; 
     watchOnly: false,
   });
   const [sort, setSort] = useState<EarnSort>(DEFAULT_SORT);
-  const [hedge, setHedge] = useState<Hedge | null>(null);
+  const [earning, setEarning] = useState<Earning | null>(null);
   const watchlist = useWatchlist();
   const activation = usePhoenixActivation();
   const data = earn.data;
   const now = useNow(data?.fetchedAt ?? 0);
 
-  const tables = useMemo(() => {
-    const f = { query: filters.query, marketType: filters.marketType, watchlist: filters.watchOnly ? watchlist.keys : null };
-    const efficient = filterRows(data?.efficientRows ?? [], f);
-    const standard = filterRows(data?.rows ?? [], f);
-    return {
-      efficient: { matched: efficient.length, ...openNow(efficient, EXAMPLE_HOLD_DAYS) },
-      standard: { matched: standard.length, ...openNow(standard, EXAMPLE_HOLD_DAYS) },
-    };
-  }, [data, filters.query, filters.marketType, filters.watchOnly, watchlist.keys]);
-
-  const signature = JSON.stringify([sort, filters, earn.manualCount]);
-  const efficientRows = useStableSort(tables.efficient.open, sort, signature);
-  const standardRows = useStableSort(tables.standard.open, sort, signature);
+  const matched = useMemo(
+    () => filterRows(data?.rows ?? [], { query: filters.query, marketType: filters.marketType, watchlist: filters.watchOnly ? watchlist.keys : null }),
+    [data, filters.query, filters.marketType, filters.watchOnly, watchlist.keys]
+  );
+  const rows = useStableSort(matched, sort, JSON.stringify([sort, filters, earn.manualCount]));
 
   // Signing waits on Phoenix's funding and prices only. Stored Jupiter quotes just price the table's fee estimates: every
-  // build fetches a fresh Jupiter route and Phoenix price, and simulates again before the wallet opens (src/lib/hedge.ts).
+  // build fetches a fresh Jupiter route and Phoenix price, and simulates again before the wallet opens.
   const stale = data !== null && freshnessBySource(data.freshness, now).market === "stale";
-
-  const open = (row: SpotRow, rowType: HedgeType, leverage: number) =>
-    setHedge((h) => ({
-      row,
-      type: rowType,
-      margin: rowType === "standard" ? "USDC" : row.margin,
-      leverage,
-      review: rowType === "standard" && needsReview(row),
-      session: (h?.session ?? 0) + 1,
-      open: true,
-    }));
-
-  const switchToStandard = (efficient: SpotRow, leverage: number) => {
-    const standard = data?.rows.find((r) => r.symbol === efficient.symbol);
-    if (!standard) {
-      setHedge((h) => (h ? { ...h, open: false } : h));
-      return;
-    }
-    open(standard, "standard", clampLeverage(leverage, standardMax(standard, DEFAULT_SIZE_USD)));
-  };
 
   const onSort = (key: EarnSortKey) =>
     setSort((s) => (s.key === key ? { key, dir: s.dir === "asc" ? "desc" : "asc" } : { key, dir: FIRST_DIR[key] }));
 
   const noMatch =
     filters.watchOnly && watchlist.keys.length === 0 ? "Nothing on your watchlist yet. Tap the star next to a coin to add it." : "No markets match these filters.";
-  const table = { sort, onSort, watched: watchlist.keys, onStar: watchlist.toggle, activation };
 
   return (
     <div className="mx-auto flex w-full max-w-[960px] flex-col gap-6 max-sm:gap-5">
@@ -119,40 +87,21 @@ export function EarnView({ initial, initialQuery }: { initial: EarnData | null; 
               {earn.error}
             </p>
           )}
-          <HedgeSection
-            id="efficient-title"
-            title="Efficient hedge"
-            text="Buy a margin token on Jupiter and use it as Phoenix margin for the short, so the hedge ties up less capital."
-            rows={efficientRows}
-            notPaying={tables.efficient.notPaying}
-            empty={
-              data.efficientRows.length === 0
-                ? "No Efficient hedge has a live quote right now."
-                : tables.efficient.matched === 0
-                  ? noMatch
-                  : "No Efficient hedge pays after fees right now."
-            }
-          >
-            <HedgeTable label="Efficient hedges" rows={efficientRows} withMargin {...table} onHedge={(row) => open(row, "efficient", DEFAULT_LEVERAGE)} />
-          </HedgeSection>
-          <HedgeSection
-            id="standard-title"
-            title="Standard hedge"
-            text="Buy the coin on Jupiter and short it on Phoenix, with USDC as margin."
-            rows={standardRows}
-            notPaying={tables.standard.notPaying}
-            empty={
-              data.rows.length === 0
-                ? "No Phoenix market with a Jupiter token pays shorts right now."
-                : tables.standard.matched === 0
-                  ? noMatch
-                  : "No Standard hedge pays after fees right now."
-            }
-          >
-            <HedgeTable label="Standard hedges" rows={standardRows} withMargin={false} {...table} onHedge={(row) => open(row, "standard", DEFAULT_LEVERAGE)} />
-          </HedgeSection>
+          {rows.length === 0 ? (
+            <p className="py-2">{data.rows.length === 0 ? "No Phoenix market with a Jupiter token pays shorts right now." : noMatch}</p>
+          ) : (
+            <HedgeTable
+              rows={rows}
+              sort={sort}
+              onSort={onSort}
+              watched={watchlist.keys}
+              onStar={watchlist.toggle}
+              activation={activation}
+              onEarn={(row) => setEarning((e) => ({ row, review: needsReview(row), session: (e?.session ?? 0) + 1, open: true }))}
+            />
+          )}
           <p className="text-sm text-muted-foreground">
-            Earns/yr is net of fees for a {formatInteger(EXAMPLE_HOLD_DAYS)}-day example hold. Funding changes hourly.
+            Earns/yr is net of fees for a {formatInteger(EXAMPLE_HOLD_DAYS)}-day example hold at 1×, and can be negative. Funding changes hourly.
           </p>
         </>
       ) : earn.error ? (
@@ -171,58 +120,19 @@ export function EarnView({ initial, initialQuery }: { initial: EarnData | null; 
         <ScannerSkeleton />
       )}
 
-      {hedge && (
+      {earning && (
         <HedgeDialog
-          key={hedge.session}
-          row={hedge.row}
+          key={earning.session}
+          row={earning.row}
           amountUsd={DEFAULT_SIZE_USD}
           holdDays={EXAMPLE_HOLD_DAYS}
-          leverage={hedge.leverage}
-          margin={hedge.margin}
-          review={hedge.review}
+          leverage={DEFAULT_LEVERAGE}
+          review={earning.review}
           stale={stale}
-          open={hedge.open}
-          onOpenChange={(o) => setHedge((h) => (h ? { ...h, open: o } : h))}
-          onSwitchToStandard={(leverage) => switchToStandard(hedge.row, leverage)}
+          open={earning.open}
+          onOpenChange={(o) => setEarning((e) => (e ? { ...e, open: o } : e))}
         />
       )}
     </div>
-  );
-}
-
-/** A hedge type's heading and sentence, its table (or why it's empty), and the markets left to Scan. */
-function HedgeSection({
-  id,
-  title,
-  text,
-  rows,
-  notPaying,
-  empty,
-  children,
-}: {
-  id: string;
-  title: string;
-  text: string;
-  rows: readonly SpotRow[];
-  notPaying: number;
-  empty: string;
-  children: React.ReactNode;
-}) {
-  return (
-    <section aria-labelledby={id} className="flex flex-col gap-2">
-      <h2 id={id} className="text-lg font-semibold">
-        {title}
-      </h2>
-      <p className="text-sm text-pretty text-muted-foreground">{text}</p>
-      {rows.length === 0 ? <p className="py-2">{empty}</p> : children}
-      {notPaying > 0 && (
-        <p className="text-sm text-muted-foreground">
-          {formatInteger(notPaying)} more {notPaying === 1 ? "market doesn't" : "markets don't"} pay after fees right now:{" "}
-          <Link href="/scan" className="font-medium text-foreground underline underline-offset-4 max-sm:inline-flex max-sm:min-h-11 max-sm:items-center">
-            see Scan
-          </Link>
-        </p>
-      )}
-    </section>
   );
 }

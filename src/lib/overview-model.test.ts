@@ -6,9 +6,9 @@ import {
   HOME_TABLE_ROWS,
   marketsTracked,
   overviewReturn,
-  payingHedges,
   perThousandFigures,
   toMarkets,
+  withReturns,
 } from "./overview-model";
 import type { Grade } from "./grades";
 import type { IntervalTicker } from "./funding-intervals";
@@ -94,7 +94,7 @@ describe("toMarkets", () => {
   });
 });
 
-// A standard hedge per $1 (USDC margin: $2 of capital per $1 hedged), at
+// A hedge per $1 (USDC margin: $2 of capital per $1 hedged), at
 // `pctPerHour` funding and 25.5 bps of fees.
 function hedge(key: string, grade: Grade | null, pctPerHour: number) {
   return {
@@ -104,7 +104,6 @@ function hedge(key: string, grade: Grade | null, pctPerHour: number) {
     feesBps: 25.5,
     stakingYield: null,
     capitalPerDollar: 2,
-    marginOption: null,
     breakEvenDays: null,
   };
 }
@@ -116,45 +115,52 @@ describe("overviewReturn", () => {
   });
 });
 
-describe("payingHedges", () => {
-  it("keeps hedges whose net return is positive, best first", () => {
+describe("withReturns", () => {
+  it("keeps every row with its net return, negative ones too, best first", () => {
     const rows = [hedge("low", "A", 0.002), hedge("fees-win", "A", 0.001), hedge("flipped", "A", -0.002), hedge("high", "B", 0.006)];
-    // 0.001%/h earns $0.00168 per $1 in 7 days, under the $0.00255 of fees.
-    const paying = payingHedges(rows);
-    expect(paying.map((p) => p.row.key)).toEqual(["high", "low"]);
-    expect(paying[0].returnOnCapital).toBe(overviewReturn(rows[3]).returnOnCapital);
+    // 0.001%/h earns $0.00168 per $1 in 7 days, under the $0.00255 of fees: listed, with its negative return.
+    const ranked = withReturns(rows);
+    expect(ranked.map((p) => p.row.key)).toEqual(["high", "low", "fees-win", "flipped"]);
+    expect(ranked[0].returnOnCapital).toBe(overviewReturn(rows[3]).returnOnCapital);
+    expect(ranked[2].returnOnCapital).toBeLessThan(0);
   });
 });
 
 describe("bestHedge", () => {
   it("leads with the best hedge graded A or B, over riskier ones that pay more", () => {
-    const paying = payingHedges([hedge("c", "C", 0.02), hedge("new", null, 0.01), hedge("b", "B", 0.004), hedge("a", "A", 0.003)]);
-    expect(bestHedge(paying)).toMatchObject({ row: { key: "b" }, unproven: false });
+    const rows = withReturns([hedge("c", "C", 0.02), hedge("new", null, 0.01), hedge("b", "B", 0.004), hedge("a", "A", 0.003)]);
+    expect(bestHedge(rows)).toMatchObject({ row: { key: "b" }, unproven: false });
+  });
+
+  it("only leads with a hedge whose return is positive", () => {
+    const rows = withReturns([hedge("a-loses", "A", 0.001), hedge("new", null, 0.004)]);
+    expect(bestHedge(rows)).toMatchObject({ row: { key: "new" }, unproven: true });
   });
 
   it("falls back to the best ungraded hedge, flagged unproven", () => {
-    const paying = payingHedges([hedge("c", "C", 0.02), hedge("new", null, 0.004), hedge("newer", null, 0.006)]);
-    expect(bestHedge(paying)).toMatchObject({ row: { key: "newer" }, unproven: true });
+    const rows = withReturns([hedge("c", "C", 0.02), hedge("new", null, 0.004), hedge("newer", null, 0.006)]);
+    expect(bestHedge(rows)).toMatchObject({ row: { key: "newer" }, unproven: true });
   });
 
   it("has none when only grade C pays, or nothing does", () => {
-    expect(bestHedge(payingHedges([hedge("c", "C", 0.02)]))).toBeNull();
-    expect(bestHedge(payingHedges([hedge("flipped", "A", -0.002)]))).toBeNull();
+    expect(bestHedge(withReturns([hedge("c", "C", 0.02)]))).toBeNull();
+    expect(bestHedge(withReturns([hedge("flipped", "A", -0.002), hedge("fees-win", "B", 0.001)]))).toBeNull();
   });
 });
 
 describe("homeTable", () => {
-  it("orders by risk grade (A, B, C, then ungraded), then return, up to five rows", () => {
-    const paying = payingHedges([
+  it("orders by risk grade (A, B, C, then ungraded), then return, negative returns included, up to five rows", () => {
+    const rows = withReturns([
       hedge("new", null, 0.03),
       hedge("c", "C", 0.02),
       hedge("b-low", "B", 0.003),
       hedge("a", "A", 0.004),
       hedge("b-high", "B", 0.01),
       hedge("a-low", "A", 0.002),
+      hedge("a-loses", "A", 0.001),
     ]);
     expect(HOME_TABLE_ROWS).toBe(5);
-    expect(homeTable(paying).map((p) => p.row.key)).toEqual(["a", "a-low", "b-high", "b-low", "c"]);
+    expect(homeTable(rows).map((p) => p.row.key)).toEqual(["a", "a-low", "a-loses", "b-high", "b-low"]);
   });
 });
 

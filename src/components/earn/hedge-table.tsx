@@ -15,46 +15,39 @@ import type { SpotRow } from "@/lib/scanner-model";
 
 export type EarnSort = { key: EarnSortKey; dir: SortDir };
 
-type Prepared = { row: SpotRow; lines: CheckLine[]; warnings: string[]; earns: string; perDay: string; paysBack: string };
+type Prepared = { row: SpotRow; lines: CheckLine[]; warnings: string[]; earns: string; perDay: string; paysBack: string; tone: string | undefined };
 
-type Column = { id: string; label: string; numeric: boolean; sort?: EarnSortKey; tip?: string; marginOnly?: boolean };
+type Column = { id: string; label: string; numeric: boolean; sort?: EarnSortKey; tip?: string };
 
 const COLUMNS: Column[] = [
   { id: "token", label: "Token", numeric: false, sort: "asset" },
-  {
-    id: "margin",
-    label: "Margin",
-    numeric: false,
-    marginOnly: true,
-    tip: "The token that backs the short on Phoenix. Phoenix counts it at a haircut, so a little USDC goes in on top.",
-  },
   {
     id: "earns",
     label: "Earns/yr",
     numeric: true,
     sort: "roc",
-    tip: `Net return a year on everything the hedge ties up, after trading fees, for an example ${formatInteger(EXAMPLE_HOLD_DAYS)}-day hold. Funding from Phoenix, fees from Jupiter quotes and Phoenix. At today's rate, not guaranteed.`,
+    tip: `Net return a year on everything deposited (the spot plus USDC margin, 1×), after trading fees, for an example ${formatInteger(EXAMPLE_HOLD_DAYS)}-day hold. Funding from Phoenix, fees from Jupiter quotes and Phoenix. At today's rate, not guaranteed.`,
   },
   {
     id: "perDay",
     label: "Per $1,000/day",
     numeric: true,
-    tip: "What each $1,000 deposited (both legs plus margin) earns a day at today's rate, after fees: Earns/yr ÷ 365 × $1,000.",
+    tip: "What each $1,000 deposited (the spot plus margin) earns a day at today's rate, after fees: Earns/yr ÷ 365 × $1,000.",
   },
   {
     id: "paysBack",
     label: "Pays back in",
     numeric: true,
     sort: "breakEven",
-    tip: "How long funding (and staking) at today's rate takes to pay back the fees to open and close.",
+    tip: "How long funding at today's rate takes to pay back the fees to open and close.",
   },
-  { id: "risk", label: "Risk", numeric: false, sort: "risk", tip: "From FundFlow's market checks. Low risk means fewer warning signs, never no risk." },
   {
     id: "checks",
     label: "Checks",
     numeric: false,
-    tip: `Market checks from CoinGecko for a ${formatUsdFine(DEFAULT_SIZE_USD)} hedge: other venues paying too, exit liquidity, entry basis and, where it applies, the peg. They re-run live when you open the hedge.`,
+    tip: `Market checks from CoinGecko for a ${formatUsdFine(DEFAULT_SIZE_USD)} position: other venues paying too, exit liquidity, entry basis and, for a tokenised stock, its peg. They re-run live when you open Earn.`,
   },
+  { id: "risk", label: "Risk", numeric: false, sort: "risk", tip: "From FundFlow's market checks. Low risk means fewer warning signs, never no risk." },
 ];
 
 function SortButton({ label, sortKey, sort, onSort }: { label: string; sortKey: EarnSortKey; sort: EarnSort; onSort: (key: EarnSortKey) => void }) {
@@ -76,31 +69,26 @@ function SortButton({ label, sortKey, sort, onSort }: { label: string; sortKey: 
 }
 
 /**
- * One hedge type's rows that pay now: a plain table from 768px, a plain list below it.
- * Every figure is per $1,000 deposited or a rate; the checks are run at DEFAULT_SIZE_USD per leg.
+ * Every market the server lists: a plain table from 768px, a plain list below it.
+ * Every figure is per $1,000 deposited or a rate, at 1×; the checks are run at DEFAULT_SIZE_USD.
+ * A negative 7-day example is shown as it is.
  */
 export function HedgeTable({
-  label,
   rows,
-  withMargin,
   sort,
   onSort,
   watched,
   onStar,
   activation,
-  onHedge,
+  onEarn,
 }: {
-  /** Names the table for screen readers: "Efficient hedges". */
-  label: string;
   rows: readonly SpotRow[];
-  /** The Margin column, for the Efficient hedge. */
-  withMargin: boolean;
   sort: EarnSort;
   onSort: (key: EarnSortKey) => void;
   watched: readonly string[];
   onStar: (assetKey: string) => void;
   activation: Activation;
-  onHedge: (row: SpotRow) => void;
+  onEarn: (row: SpotRow) => void;
 }) {
   const prepared = useMemo<Prepared[]>(
     () =>
@@ -110,28 +98,28 @@ export function HedgeTable({
         return {
           row,
           lines,
-          warnings: criticalWarnings(row, lines),
+          warnings: criticalWarnings(row),
           earns: roc === null ? "—" : formatPercent(roc),
           perDay: roc === null ? "—" : formatUsdFine(perThousandPerDayUsd(roc)),
           paysBack: breakEvenLabel(row),
+          tone: roc === null || roc === 0 ? undefined : roc < 0 ? "text-destructive" : "text-positive",
         };
       }),
     [rows]
   );
-  const columns = COLUMNS.filter((c) => withMargin || !c.marginOnly);
-  const sortedBy = columns.find((c) => c.sort === sort.key)?.label;
+  const sortedBy = COLUMNS.find((c) => c.sort === sort.key)?.label;
 
   return (
     <>
       <div className="overflow-x-auto rounded-md border max-md:hidden">
         <table className="w-full border-collapse text-sm">
           <caption className="sr-only">
-            {label}
+            Markets to earn on
             {sortedBy ? `, sorted by ${sortedBy} ${sort.dir === "asc" ? "ascending" : "descending"}` : ""}.
           </caption>
           <thead>
             <tr className="border-b text-muted-foreground">
-              {columns.map((col) => (
+              {COLUMNS.map((col) => (
                 <th
                   key={col.id}
                   scope="col"
@@ -155,18 +143,17 @@ export function HedgeTable({
                 <td className="py-2.5 pr-3 pl-2">
                   <TokenCell row={p.row} warnings={p.warnings} starred={watched.includes(p.row.asset.key)} onStar={() => onStar(p.row.asset.key)} />
                 </td>
-                {withMargin && <td className="px-3 py-2.5 whitespace-nowrap">{p.row.margin}</td>}
-                <td className="px-3 py-2.5 text-right font-medium whitespace-nowrap tabular-nums">{p.earns}</td>
-                <td className="px-3 py-2.5 text-right whitespace-nowrap tabular-nums">{p.perDay}</td>
+                <td className={cn("px-3 py-2.5 text-right font-medium whitespace-nowrap tabular-nums", p.tone)}>{p.earns}</td>
+                <td className={cn("px-3 py-2.5 text-right whitespace-nowrap tabular-nums", p.tone)}>{p.perDay}</td>
                 <td className="px-3 py-2.5 text-right whitespace-nowrap tabular-nums">{p.paysBack}</td>
-                <td className="px-3 py-2.5 whitespace-nowrap">
-                  <GradeBadge state={p.row} labels="risk" />
-                </td>
                 <td className="px-3 py-2.5">
                   <ChecksCell lines={p.lines} />
                 </td>
+                <td className="px-3 py-2.5 whitespace-nowrap">
+                  <GradeBadge state={p.row} labels="risk" />
+                </td>
                 <td className="px-3 py-2.5 text-right">
-                  <RowAction row={p.row} activation={activation} onHedge={() => onHedge(p.row)} />
+                  <RowAction row={p.row} activation={activation} onEarn={() => onEarn(p.row)} />
                 </td>
               </tr>
             ))}
@@ -174,7 +161,7 @@ export function HedgeTable({
         </table>
       </div>
 
-      <ul aria-label={label} className="divide-y rounded-md border md:hidden">
+      <ul aria-label="Markets to earn on" className="divide-y rounded-md border md:hidden">
         {prepared.map((p) => (
           <li key={p.row.key} className="flex flex-col gap-2.5 p-3">
             <div className="flex items-start justify-between gap-2">
@@ -182,19 +169,13 @@ export function HedgeTable({
               <GradeBadge state={p.row} labels="risk" />
             </div>
             <dl className="grid grid-cols-3 gap-2 text-sm">
-              {withMargin && (
-                <div className="col-span-3 flex gap-1.5">
-                  <dt className="text-muted-foreground">Margin</dt>
-                  <dd>{p.row.margin}</dd>
-                </div>
-              )}
               <div>
                 <dt className="text-xs text-muted-foreground">Earns/yr</dt>
-                <dd className="font-medium tabular-nums">{p.earns}</dd>
+                <dd className={cn("font-medium tabular-nums", p.tone)}>{p.earns}</dd>
               </div>
               <div>
                 <dt className="text-xs text-muted-foreground">Per $1,000/day</dt>
-                <dd className="tabular-nums">{p.perDay}</dd>
+                <dd className={cn("tabular-nums", p.tone)}>{p.perDay}</dd>
               </div>
               <div>
                 <dt className="text-xs text-muted-foreground">Pays back in</dt>
@@ -206,7 +187,7 @@ export function HedgeTable({
                 <span className="text-muted-foreground">Checks</span>
                 <ChecksCell lines={p.lines} />
               </span>
-              <RowAction row={p.row} activation={activation} onHedge={() => onHedge(p.row)} />
+              <RowAction row={p.row} activation={activation} onEarn={() => onEarn(p.row)} />
             </div>
           </li>
         ))}

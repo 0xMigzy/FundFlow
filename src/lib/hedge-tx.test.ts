@@ -23,6 +23,7 @@ import {
   failedPool,
   inspectTransaction,
   instructionFromJson,
+  isDirectRoute,
   jupiterLookupTables,
   jupiterSwapInstructions,
   MAX_TRANSACTION_ACCOUNTS,
@@ -73,6 +74,24 @@ describe("Jupiter /build", () => {
 
   it("rejects a response without the swap", () => {
     expect(() => parseJupiterBuild({ error: "No routes found" })).toThrow();
+  });
+
+  // routePlan as /build returns it (the recorded fixtures carry none): one pool, a split, or a hop through another token.
+  const USDC = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
+  const SOL = "So11111111111111111111111111111111111111112";
+  const BONK = "DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263";
+  const withPlan = (...hops: [string, string][]) =>
+    parseJupiterBuild({ ...solBuildJson, routePlan: hops.map(([inputMint, outputMint]) => ({ percent: 100, swapInfo: { label: "Whirlpool", inputMint, outputMint } })) });
+
+  it("calls a route direct when every step swaps the input straight into the output", () => {
+    expect(isDirectRoute(withPlan([USDC, SOL]), USDC, SOL)).toBe(true);
+    expect(isDirectRoute(withPlan([USDC, SOL], [USDC, SOL]), USDC, SOL)).toBe(true);
+  });
+
+  it("calls a route through another token, or one without a routePlan, not direct", () => {
+    expect(isDirectRoute(withPlan([USDC, BONK], [BONK, SOL]), USDC, SOL)).toBe(false);
+    expect(isDirectRoute(withPlan([USDC, SOL]), SOL, USDC)).toBe(false);
+    expect(isDirectRoute(parseJupiterBuild(solBuildJson), USDC, SOL)).toBe(false);
   });
 });
 
@@ -139,7 +158,7 @@ describe("assembleHedge", () => {
     // A 5-hop JUP route built with maxAccounts 64, the Phoenix legs and the compute budget: 74 accounts.
     expect(assemble(jupBuildJson, ourTable)).toEqual({
       ok: false,
-      message: "The swap route needs too many accounts for one transaction (74 of 64).",
+      message: "The swap route needs too many accounts for a Solana transaction (74 of 64).",
       accounts: 74,
       bytes: null,
     });
@@ -156,7 +175,7 @@ describe("sizeProblem", () => {
   });
 
   it("explains a transaction over 64 accounts", () => {
-    expect(sizeProblem({ bytes: 1_000, accounts: 70 })).toBe("The swap route needs too many accounts for one transaction (70 of 64).");
+    expect(sizeProblem({ bytes: 1_000, accounts: 70 })).toBe("The swap route needs too many accounts for a Solana transaction (70 of 64).");
   });
 });
 
@@ -187,7 +206,7 @@ describe("explainSimulation", () => {
       ok: false,
       expired: false,
       reason: "priceMoved",
-      message: "Price moved, refresh the quote. Phoenix can't fill the whole order within 1% of the mark price right now, so neither leg would happen.",
+      message: "Price moved, refresh the quote. Phoenix can't fill the whole order within 1% of the mark price right now.",
     });
   });
 
