@@ -15,6 +15,7 @@ import {
   getCompiledTransactionMessageDecoder,
   getTransactionDecoder,
   getTransactionEncoder,
+  isAddress,
   pipe,
   setTransactionMessageFeePayer,
   setTransactionMessageLifetimeUsingBlockhash,
@@ -27,8 +28,15 @@ import { z } from "zod";
 
 import { formatInteger } from "@/lib/math";
 
-/** Solana's packet limit for a v0 transaction, signatures included. */
+/** Solana's packet limit for a v0 transaction, signatures included: the hard limit. */
 export const MAX_TRANSACTION_BYTES = 1_232;
+/**
+ * The most a hedge may take of those bytes. The rest is room for checks the
+ * wallet adds before signing: Phantom appends Lighthouse assertions to the
+ * transaction, and a transaction left without that room is flagged as
+ * possibly malicious ("Request blocked") instead of being simulated.
+ */
+export const HEDGE_TARGET_BYTES = 1_100;
 /** Accounts one transaction may lock. */
 export const MAX_TRANSACTION_ACCOUNTS = 64;
 /** Price the swap and the short may slip before the transaction fails: 1%. */
@@ -37,6 +45,17 @@ export const HEDGE_SLIPPAGE_BPS = 100;
 const COMPUTE_BUDGET = address("ComputeBudget111111111111111111111111111111");
 const ASSOCIATED_TOKEN = address("ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL");
 const PHOENIX_PROGRAM = address("EtrnLzgbS7nMMy5fbD42kXiUzGg8XQzJ972Xtk1cjWih");
+const JUPITER_PROGRAM = "JUP6LkbZbjS1jKKwapdHNy74zcZ3tLUZoi5QNyVTaV4";
+/** Programs a failing swap passes through that aren't the pool itself: Jupiter, the token programs, compute budget, System and Phoenix. */
+const NOT_A_POOL = new Set<string>([
+  JUPITER_PROGRAM,
+  "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+  "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb",
+  ASSOCIATED_TOKEN,
+  COMPUTE_BUDGET,
+  "11111111111111111111111111111111",
+  PHOENIX_PROGRAM,
+]);
 
 // ---------------------------------------------------------------------------
 // Jupiter Swap V2 /build (https://developers.jup.ag/docs/api-reference/swap/build.md)
@@ -228,12 +247,48 @@ export function assembleHedge(input: {
   return { ok: true, transaction: getBase64EncodedWireTransaction(transaction), bytes, accounts: accounts.size, legs };
 }
 
-/** The fee payer, signer count and instruction count of a built transaction, read from its bytes. */
-export function inspectTransaction(transactionBase64: string): { payer: Address; signers: number; instructions: number } {
-  const decoded = getTransactionDecoder().decode(getBase64Encoder().encode(transactionBase64));
+export type InspectedTransaction = {
+  payer: Address;
+  signers: number;
+  instructions: number;
+  /** The blockhash the transaction was built on. */
+  blockhash: string;
+  bytes: number;
+  /** Accounts it locks: inline plus loaded from lookup tables. */
+  accounts: number;
+  /** Its compute budget instructions' values, null when one is absent. */
+  computeUnitLimit: number | null;
+  computeUnitPriceMicroLamports: number | null;
+  loadedAccountsDataLimit: number | null;
+};
+
+/** The fee payer, signers, instructions, blockhash, size and compute limits of a built transaction, read from its bytes. */
+export function inspectTransaction(transactionBase64: string): InspectedTransaction {
+  const wire = getBase64Encoder().encode(transactionBase64);
+  const decoded = getTransactionDecoder().decode(wire);
   const message = getCompiledTransactionMessageDecoder().decode(decoded.messageBytes);
   if (message.version !== 0) throw new Error("FundFlow only builds v0 transactions.");
-  return { payer: message.staticAccounts[0], signers: message.header.numSignerAccounts, instructions: message.instructions.length };
+  const budget: { 2?: number; 3?: number; 4?: number } = {};
+  for (const ix of message.instructions) {
+    const data = ix.data;
+    if (message.staticAccounts[ix.programAddressIndex] !== COMPUTE_BUDGET || !data || data.length < 5) continue;
+    const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
+    // SetComputeUnitLimit (2) and SetLoadedAccountsDataSizeLimit (4): u32; SetComputeUnitPrice (3): u64.
+    if (data[0] === 2 || data[0] === 4) budget[data[0]] = view.getUint32(1, true);
+    if (data[0] === 3 && data.length >= 9) budget[3] = Number(view.getBigUint64(1, true));
+  }
+  const lookups = message.addressTableLookups ?? [];
+  return {
+    payer: message.staticAccounts[0],
+    signers: message.header.numSignerAccounts,
+    instructions: message.instructions.length,
+    blockhash: message.lifetimeToken,
+    bytes: wire.length,
+    accounts: message.staticAccounts.length + lookups.reduce((n, l) => n + l.writableIndexes.length + l.readonlyIndexes.length, 0),
+    computeUnitLimit: budget[2] ?? null,
+    computeUnitPriceMicroLamports: budget[3] ?? null,
+    loadedAccountsDataLimit: budget[4] ?? null,
+  };
 }
 
 /** Why Solana would refuse the transaction before running it, or null. */
@@ -269,64 +324,151 @@ export type SimulationResult = {
   loadedAccountsDataSize?: number | null;
 };
 
+/**
+ * Why a simulation failed, for the client to act on: `priceMoved` (re-quote),
+ * `routeFailed` (a pool inside the swap failed: build again without its DEX),
+ * `positionChanged` (a close no longer matches the Phoenix position), `funds`,
+ * `expired` (the blockhash is gone) or `other`.
+ */
+export type SimulationReason = "priceMoved" | "routeFailed" | "positionChanged" | "funds" | "expired" | "other";
+
 export type SimulationVerdict =
   | { ok: true; unitsConsumed: number; loadedAccountsDataSize: number | null }
-  | { ok: false; expired: boolean; message: string };
+  | {
+      ok: false;
+      expired: boolean;
+      message: string;
+      reason: SimulationReason;
+      /** routeFailed: the pool program that failed inside the swap. */
+      failedProgram?: Address;
+    };
 
-// Phoenix program errors (decoded with the Rise SDK's program metadata).
+/** First words of a failure's message, by reason. */
+export const SIMULATION_HEADLINES = {
+  priceMoved: "Price moved, refresh the quote.",
+  routeFailed: "Pool route failed, trying another route.",
+  positionChanged: "Position changed on Phoenix.",
+} as const;
+
+// Phoenix program errors, by the Rise SDK's decoded names (decodeProgramError).
+// OrderIocMinimumNotMet (0x6002) is the short or buy-back not filling completely
+// within its 1% price limit; OrderPriceOutsideAllowedBand (0x6006) and
+// OrderOutsideExecutionPriceBand (0x600d) are the mark moving past the band.
+const PHOENIX_PRICE_MOVED: Record<number, string> = {
+  0x6002: "Phoenix can't fill the whole order within 1% of the mark price right now, so neither leg would happen.",
+  0x6006: "The price moved outside Phoenix's allowed band.",
+  0x600d: "The price moved outside Phoenix's allowed band.",
+};
+// Closing only: the reduce-only buy-back or a withdrawal no longer matches the position.
+// TraderNoPosition (0x4003); MarginInvalidPartialPositionSize (0x5003),
+// OrderReduceOnlyViolation (0x6004) and OrderReduceOnlyIncreaseExposure (0x600c):
+// the buy-back is larger than, or opposite to, the short now; MarginInsufficientCollateral
+// (0x5004, USDC) and CollateralInsufficient (0x9001, margin token): the withdrawal is
+// more than Phoenix holds for the trader now.
+const PHOENIX_POSITION_CHANGED: Record<number, string> = {
+  0x4003: "Phoenix shows no short to buy back.",
+  0x5003: "The buy-back no longer matches your short.",
+  0x6004: "The buy-back no longer matches your short.",
+  0x600c: "The buy-back no longer matches your short.",
+  0x5004: "Phoenix no longer holds what this close withdraws.",
+  0x9001: "Phoenix no longer holds what this close withdraws.",
+};
 const PHOENIX_ERRORS: Record<number, string> = {
   0x4001: "Phoenix hasn't activated this wallet for trading yet.",
   0x5001: "Phoenix says the deposit isn't enough margin for this short.",
   0x2101: "This Phoenix market isn't taking new positions right now.",
-  0x6002: "Phoenix can't fill the whole order within 1% of the mark price right now, so neither leg would happen.",
   0x6005: "This Phoenix market has reached its open interest cap.",
-  0x6006: "The price moved outside Phoenix's allowed band. Try again.",
-  0x600d: "The price moved outside Phoenix's allowed band. Try again.",
   0x3001: "Phoenix's mark price for this market is stale right now. Try again shortly.",
 };
-// Jupiter aggregator errors (https://dev.jup.ag/docs/swap/common-errors).
-const JUPITER_ERRORS: Record<number, string> = {
-  6001: "The spot price moved more than 1% while building. Try again.",
-  6024: "Your main USDC account doesn't hold enough USDC for the swap.",
+// Jupiter aggregator errors (https://dev.jup.ag/docs/swap/common-errors): 6001
+// SlippageToleranceExceeded, 6017 ExactOutAmountNotMatched, 6024 InsufficientFunds.
+const JUPITER_PRICE_MOVED: Record<number, string> = {
+  6001: "The spot price moved more than 1% while building.",
+  6017: "The swap no longer returns the amount quoted.",
 };
+const JUPITER_INSUFFICIENT_FUNDS = 6024;
 const TRANSACTION_ERRORS: Record<string, string> = {
   InsufficientFundsForFee: "Not enough SOL for the network fee.",
   InsufficientFundsForRent: "Not enough SOL to keep your wallet's minimum balance after the fees.",
   AccountNotFound: "This wallet has no SOL yet.",
 };
 
-// simulateTransaction's `err`: a name ("BlockhashNotFound") or { InstructionError: [index, name | { Custom: code }] }.
+// simulateTransaction's `err`: a name ("BlockhashNotFound"), { InsufficientFundsForRent: { account_index } },
+// or { InstructionError: [index, name | { Custom: code }] }.
 const instructionErrorSchema = z.object({
   InstructionError: z.tuple([z.number(), z.union([z.string(), z.object({ Custom: z.number() }), z.unknown()])]),
 });
 
-/** Plain verdict for a simulateTransaction result; `legs` from assembleHedge maps the failing instruction to a leg. */
-export function explainSimulation(result: SimulationResult, legs: readonly Leg[]): SimulationVerdict {
+export type SimulationFailure = Extract<SimulationVerdict, { ok: false }>;
+
+const failure = (reason: SimulationReason, message: string): SimulationFailure => ({ ok: false, expired: false, message, reason });
+
+/**
+ * Plain verdict for a simulateTransaction result, with its reason; `legs` from
+ * assembleHedge maps the failing instruction to a leg. `closing`: the
+ * transaction closes a hedge, so Phoenix errors about the position mean it
+ * changed since the quote.
+ */
+export function explainSimulation(result: SimulationResult, legs: readonly Leg[], { closing = false }: { closing?: boolean } = {}): SimulationVerdict {
   const { err } = result;
   if (err === null) return { ok: true, unitsConsumed: result.unitsConsumed ?? 0, loadedAccountsDataSize: result.loadedAccountsDataSize ?? null };
-  if (err === "BlockhashNotFound") return { ok: false, expired: true, message: "The quote expired." };
-  if (typeof err === "string") {
-    return { ok: false, expired: false, message: TRANSACTION_ERRORS[err] ?? `Solana would refuse the transaction (${err}).` };
-  }
+  if (err === "BlockhashNotFound") return { ok: false, expired: true, message: "The quote expired.", reason: "expired" };
   const parsed = instructionErrorSchema.safeParse(err);
-  if (!parsed.success) return { ok: false, expired: false, message: "Solana would refuse the transaction." };
+  if (!parsed.success) {
+    const name = typeof err === "string" ? err : err && typeof err === "object" ? Object.keys(err)[0] : undefined;
+    const known = name ? TRANSACTION_ERRORS[name] : undefined;
+    if (known) return failure("funds", known);
+    return failure("other", name ? `Solana would refuse the transaction (${name}).` : "Solana would refuse the transaction.");
+  }
   const [index, detail] = parsed.data.InstructionError;
   const leg = legs[index] ?? "spot";
   const custom = z.object({ Custom: z.number() }).safeParse(detail);
   const code = custom.success ? custom.data.Custom : null;
   if (code !== null && leg === "short") {
-    const known = PHOENIX_ERRORS[code];
-    if (known) return { ok: false, expired: false, message: known };
+    if (PHOENIX_PRICE_MOVED[code]) return failure("priceMoved", `${SIMULATION_HEADLINES.priceMoved} ${PHOENIX_PRICE_MOVED[code]}`);
+    if (closing && PHOENIX_POSITION_CHANGED[code]) {
+      return failure("positionChanged", `${SIMULATION_HEADLINES.positionChanged} ${PHOENIX_POSITION_CHANGED[code]}`);
+    }
+    if (PHOENIX_ERRORS[code]) return failure("other", PHOENIX_ERRORS[code]);
     const reason = phoenixReason(code);
-    if (reason) return { ok: false, expired: false, message: `Phoenix rejected the short: ${reason}.` };
+    if (reason) return failure("other", `Phoenix rejected the short: ${reason}.`);
   }
-  if (code !== null && leg === "spot" && JUPITER_ERRORS[code]) return { ok: false, expired: false, message: JUPITER_ERRORS[code] };
+  if (leg === "spot") {
+    const pool = failedPool(result.logs);
+    if (pool) {
+      return {
+        ...failure("routeFailed", `${SIMULATION_HEADLINES.routeFailed} A pool on Jupiter's route (${pool.slice(0, 4)}…${pool.slice(-4)}) failed.`),
+        failedProgram: pool,
+      };
+    }
+    if (code !== null && JUPITER_PRICE_MOVED[code]) return failure("priceMoved", `${SIMULATION_HEADLINES.priceMoved} ${JUPITER_PRICE_MOVED[code]}`);
+    if (code === JUPITER_INSUFFICIENT_FUNDS) {
+      return failure(
+        "funds",
+        closing ? "Your wallet doesn't hold enough of the token this close sells." : "Your main USDC account doesn't hold enough USDC for the swap."
+      );
+    }
+  }
   if (code === null && leg === "short" && detail === "InvalidAccountData") {
-    return { ok: false, expired: false, message: "This wallet has no Phoenix trading account yet." };
+    return failure("other", "This wallet has no Phoenix trading account yet.");
   }
   const name = leg === "short" ? "Phoenix" : leg === "spot" ? "spot" : "compute budget";
   const what = code !== null ? `error ${code}` : typeof detail === "string" ? detail : "an error";
-  return { ok: false, expired: false, message: `The ${name} leg would fail (${what}).` };
+  return failure("other", `The ${name} leg would fail (${what}).`);
+}
+
+/**
+ * The pool program that failed inside a swap: the last "Program <id> failed"
+ * in the logs that isn't Jupiter, a token program, compute budget, System or
+ * Phoenix (a failure propagates outward, so the pool fails first and Jupiter after it).
+ */
+export function failedPool(logs: readonly string[] | null): Address | null {
+  let pool: Address | null = null;
+  for (const line of logs ?? []) {
+    const id = /^Program (\S+) failed/.exec(line)?.[1];
+    if (id && !NOT_A_POOL.has(id) && isAddress(id)) pool = id;
+  }
+  return pool;
 }
 
 /** Phoenix's own message for an error code, from the Rise SDK's program metadata; messages with value placeholders are skipped. */

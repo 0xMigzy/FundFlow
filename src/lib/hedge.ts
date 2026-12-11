@@ -29,12 +29,14 @@
 //      so the swap and the fill are bounded on-chain;
 //   7. collateral: the USDC deposit (size ÷ leverage, or the haircut top-up),
 //      the wallet's USDC and SOL for fees, rent and new accounts;
-//   8. that it fits one v0 transaction, then a simulation of it, and compute
-//      limits set from what the simulation used.
+//   8. that it fits one v0 transaction with room left for the wallet's own
+//      checks (HEDGE_TARGET_BYTES), then a simulation of it (a pool failing
+//      inside the swap: built once more without its DEX), and compute limits
+//      set from what the simulation used.
 // - POST /api/hedge/simulate, right before signing: Phoenix's leverage limit
 //   read again (kind "leverageChanged"), Phoenix's funding read again (kind
-//   "fundingChanged" when it no longer pays shorts), and the exact transaction
-//   simulated once more.
+//   "fundingChanged" when it no longer pays shorts), the transaction's own
+//   blockhash checked still valid, and the exact transaction simulated once more.
 import type { Address, Instruction } from "@solana/kit";
 
 import {
@@ -43,12 +45,14 @@ import {
   computeUnitPriceOf,
   explainSimulation,
   HEDGE_SLIPPAGE_BPS,
+  HEDGE_TARGET_BYTES,
   jupiterLookupTables,
   jupiterSwapInstructions,
   parseJupiterBuild,
   type AssembledHedge,
   type JupiterBuild,
   type Leg,
+  type SimulationReason,
   type SimulationResult,
 } from "@/lib/hedge-tx";
 import { MAX_EXIT_LIQUIDITY_SHARE } from "@/lib/hedge-checks";
@@ -59,6 +63,7 @@ import {
   efficientTopUpUsd,
   exitLiquidityLimitUsd,
   formatCompactUsd,
+  formatInteger,
   formatLeverage,
   formatPercent,
   fundingAprFromHourlyRate,
@@ -83,8 +88,12 @@ import { USDC_MINT } from "@/lib/wallet";
 
 /** How long a preview's quote stands before it's fetched again. Blockhashes last about 60–90 seconds. */
 export const QUOTE_TTL_MS = 30_000;
-/** Jupiter route sizes to try, largest first (docs/research/atomic-hedges.md: ≤ 32 for v0). */
-const MAX_ACCOUNTS_STEPS = [32, 24, 16] as const;
+/**
+ * Jupiter route sizes to try, largest first (docs/research/atomic-hedges.md: ≤ 32
+ * for v0), down to the smallest that still finds a route: the first that fits
+ * HEDGE_TARGET_BYTES is built.
+ */
+const MAX_ACCOUNTS_STEPS = [32, 24, 16, 12] as const;
 /** Rent for a token account (165 bytes) and the minimum a wallet must keep after fees. */
 const TOKEN_ACCOUNT_RENT_LAMPORTS = BigInt(2_039_280);
 const WALLET_MINIMUM_LAMPORTS = BigInt(890_880);
@@ -100,7 +109,7 @@ export type HedgeDeps = {
   /** SOL in lamports and USDC (raw units) in the wallet's main USDC account. */
   balances(wallet: Address): Promise<{ lamports: number; usdcUnits: bigint }>;
   spotDecimals(mint: string): Promise<number>;
-  /** Raw Jupiter /build response for `amountUnits` of `inputMint` → `outputMint`, paid into `destinationTokenAccount` when set. */
+  /** Raw Jupiter /build response for `amountUnits` of `inputMint` → `outputMint`, paid into `destinationTokenAccount` when set, avoiding `excludeDexes` (Jupiter's DEX labels). */
   jupiterBuild(input: {
     inputMint: string;
     outputMint: string;
@@ -108,7 +117,10 @@ export type HedgeDeps = {
     taker: Address;
     maxAccounts: number;
     destinationTokenAccount?: Address;
+    excludeDexes: readonly string[];
   }): Promise<unknown>;
+  /** Jupiter's DEX label for a pool program ("Whirlpool"), or null when Jupiter doesn't name it. */
+  dexLabel(programId: Address): Promise<string | null>;
   phoenixInstructions(input: {
     authority: Address;
     symbol: string;
@@ -134,8 +146,11 @@ export type PhoenixMarket = {
   maintenanceBps: number | null;
 };
 
-/** `leverage`: the short's size ÷ the margin behind it (1×–5×; an efficient hedge up to its token's 1 ÷ (1 − discount)). */
-export type HedgeRequest = { wallet: Address; symbol: string; mint: string; amountUsd: number; leverage: number };
+/**
+ * `leverage`: the short's size ÷ the margin behind it (1×–5×; an efficient hedge up to its token's 1 ÷ (1 − discount)).
+ * `excludeDexes`: Jupiter DEX labels the spot route must avoid (a pool that failed before).
+ */
+export type HedgeRequest = { wallet: Address; symbol: string; mint: string; amountUsd: number; leverage: number; excludeDexes?: readonly string[] };
 
 /** What the preview shows; raw amounts as strings so they survive JSON. */
 export type HedgeQuote = {
@@ -194,11 +209,17 @@ export type HedgeFailureKind =
   | "fundingChanged"
   | "exitLiquidity";
 
+/** `quotedAt`: server time (ms) when the Jupiter route in the transaction was fetched. */
 export type HedgeBuild =
-  | { ok: true; transaction: string; legs: Leg[]; lastValidBlockHeight: string; expiresAt: number; quote: HedgeQuote }
+  | { ok: true; transaction: string; legs: Leg[]; lastValidBlockHeight: string; expiresAt: number; quotedAt: number; quote: HedgeQuote }
   | HedgeFailure;
 
-export type HedgeFailure = { ok: false; kind: HedgeFailureKind; message: string };
+/**
+ * A refusal in plain words. A failed simulation (kind "simulation" or
+ * "expired") also says why (`reason`) and, when a pool inside the swap failed,
+ * Jupiter's label for its DEX (`excludeDex`) to build without next time.
+ */
+export type HedgeFailure = { ok: false; kind: HedgeFailureKind; message: string; reason?: SimulationReason; excludeDex?: string };
 
 export const fail = (kind: HedgeFailureKind, message: string): HedgeFailure => ({ ok: false, kind, message });
 
@@ -356,8 +377,9 @@ export async function buildHedge(req: HedgeRequest, deps: HedgeDeps): Promise<He
     wallet: req.wallet,
     table,
     phoenix: async () => phoenix,
-    jupiterBuild: (maxAccounts) =>
-      deps.jupiterBuild({ inputMint: USDC_MINT, outputMint: req.mint, amountUnits: spotUnits, taker: req.wallet, maxAccounts }),
+    jupiterBuild: (maxAccounts, excludeDexes) =>
+      deps.jupiterBuild({ inputMint: USDC_MINT, outputMint: req.mint, amountUnits: spotUnits, taker: req.wallet, maxAccounts, excludeDexes }),
+    excludeDexes: req.excludeDexes,
     shortfalls: (lamportsNeeded) => [
       ...unitsShort(balances.usdcUnits, hedgeUsdcUnits(req.amountUsd, req.leverage), USDC_DECIMALS, "USDC"),
       ...unitsShort(BigInt(balances.lamports), lamportsNeeded, SOL_DECIMALS, "SOL"),
@@ -373,6 +395,7 @@ export async function buildHedge(req: HedgeRequest, deps: HedgeDeps): Promise<He
     legs: built.legs,
     lastValidBlockHeight: jupiter.blockhash.lastValidBlockHeight.toString(),
     expiresAt: deps.now() + QUOTE_TTL_MS,
+    quotedAt: built.quotedAt,
     quote: {
       symbol: req.symbol,
       amountUsd: req.amountUsd,
@@ -413,41 +436,62 @@ export type CheckedBuild = {
   networkFeeLamports: number;
 };
 
-export type AtomicBuild = CheckedBuild & { jupiter: JupiterBuild };
+/** `quotedAt`: when the Jupiter route in the transaction was fetched (deps.now()). */
+export type AtomicBuild = CheckedBuild & { jupiter: JupiterBuild; quotedAt: number };
 
 type Table = { address: Address; addresses: Address[] };
 type Blockhash = JupiterBuild["blockhash"];
+type AtomicDeps = Pick<HedgeDeps, "missingAccounts" | "simulate" | "dexLabel" | "now">;
 
 /**
- * The checks every one-click transaction shares, in order: Jupiter's largest
- * route that fits one v0 transaction with the other instructions, enough
- * funds (`shortfalls` gets the lamports the transaction itself needs: fee at
- * the full compute limit, new token accounts, the wallet's minimum balance),
- * a passing simulation, then the compute limit set from what it used.
+ * The checks every one-click transaction shares, in order: the largest Jupiter
+ * route that fits one v0 transaction with the other instructions within
+ * HEDGE_TARGET_BYTES (room for the wallet's own checks), enough funds
+ * (`shortfalls` gets the lamports the transaction itself needs: fee at the
+ * full compute limit, new token accounts, the wallet's minimum balance), a
+ * passing simulation, then the compute limit set from what it used.
  *
  * The transaction runs `before`, then the swap, then `phoenix`. `phoenix` gets
  * each Jupiter quote, so instructions sized from the swap's output can follow
- * it; a failure it returns ends the build.
+ * it; a failure it returns ends the build. Every route avoids `excludeDexes`;
+ * when a pool inside the swap fails the simulation, the build runs once more
+ * without that pool's DEX, and only a second failure is returned (with
+ * `excludeDex`). `closing`: the transaction closes a hedge (explainSimulation).
  */
 export async function buildAtomic(input: {
   wallet: Address;
   table: Table;
   before?: Instruction[];
   phoenix: (jupiter: JupiterBuild) => Promise<Instruction[] | HedgeFailure>;
-  jupiterBuild: (maxAccounts: number) => Promise<unknown>;
+  jupiterBuild: (maxAccounts: number, excludeDexes: readonly string[]) => Promise<unknown>;
+  excludeDexes?: readonly string[];
+  closing?: boolean;
   shortfalls: (lamportsForTransaction: bigint) => string[];
-  deps: Pick<HedgeDeps, "missingAccounts" | "simulate">;
+  deps: AtomicDeps;
 }): Promise<AtomicBuild | HedgeFailure> {
-  const { wallet, table } = input;
+  const excluded = input.excludeDexes ?? [];
+  const first = await buildWithout(input, excluded);
+  if (first.ok || first.reason !== "routeFailed" || !first.excludeDex || excluded.includes(first.excludeDex)) return first;
+  return buildWithout(input, [...excluded, first.excludeDex]);
+}
+
+/** One pass of buildAtomic with `excludeDexes` excluded from every Jupiter route. */
+async function buildWithout(
+  input: Parameters<typeof buildAtomic>[0],
+  excludeDexes: readonly string[]
+): Promise<AtomicBuild | HedgeFailure> {
+  const { wallet, table, deps } = input;
   const before = input.before ?? [];
-  let parts: Parts | null = null;
-  let jupiter: JupiterBuild | null = null;
-  let assembled: AssembledHedge | null = null;
+  let chosen: { parts: Parts; jupiter: JupiterBuild; assembled: AssembledHedge; quotedAt: number } | null = null;
+  let smallest: number | null = null;
+  let refusal: string | null = null;
   for (const maxAccounts of MAX_ACCOUNTS_STEPS) {
-    jupiter = parseJupiterBuild(await input.jupiterBuild(maxAccounts));
+    const json = await input.jupiterBuild(maxAccounts, excludeDexes);
+    const quotedAt = deps.now();
+    const jupiter = parseJupiterBuild(json);
     const phoenix = await input.phoenix(jupiter);
     if (!Array.isArray(phoenix)) return phoenix;
-    parts = {
+    const parts: Parts = {
       before,
       swap: jupiterSwapInstructions(jupiter),
       phoenix,
@@ -455,12 +499,25 @@ export async function buildAtomic(input: {
       computeUnitPrice: computeUnitPriceOf(jupiter),
       lookupTables: { ...jupiterLookupTables(jupiter), [table.address]: table.addresses },
     };
-    assembled = assemble(wallet, parts, MAX_COMPUTE_UNITS, MAX_LOADED_ACCOUNTS_DATA_BYTES);
-    if (assembled.ok) break;
+    // The compute budget's values don't change its size, so this is the final transaction's size.
+    const assembled = assemble(wallet, parts, MAX_COMPUTE_UNITS, MAX_LOADED_ACCOUNTS_DATA_BYTES);
+    if (assembled.ok && assembled.bytes <= HEDGE_TARGET_BYTES) {
+      chosen = { parts, jupiter, assembled, quotedAt };
+      break;
+    }
+    if (assembled.ok) smallest = Math.min(smallest ?? assembled.bytes, assembled.bytes);
+    else refusal = assembled.message;
   }
-  if (!parts || !jupiter || !assembled) return fail("tooLarge", "No swap route fits one transaction.");
-  const checked = await check(wallet, parts, assembled, input.shortfalls, input.deps);
-  return checked.ok ? { ...checked, jupiter } : checked;
+  if (!chosen) {
+    return fail(
+      "tooLarge",
+      smallest !== null
+        ? `No swap route leaves room in one transaction for your wallet's safety checks (${formatInteger(smallest)} of ${formatInteger(HEDGE_TARGET_BYTES)} bytes).`
+        : (refusal ?? "No swap route fits one transaction.")
+    );
+  }
+  const checked = await check(wallet, chosen.parts, chosen.assembled, input.shortfalls, input.closing ?? false, deps);
+  return checked.ok ? { ...checked, jupiter: chosen.jupiter, quotedAt: chosen.quotedAt } : checked;
 }
 
 /** Funds (before simulating: the simulation's fee is priced at the full compute limit), the simulation, then the final limits. */
@@ -469,7 +526,8 @@ async function check(
   parts: Parts,
   assembled: AssembledHedge,
   shortfalls: (lamportsForTransaction: bigint) => string[],
-  deps: Pick<HedgeDeps, "missingAccounts" | "simulate">
+  closing: boolean,
+  deps: AtomicDeps
 ): Promise<CheckedBuild | HedgeFailure> {
   if (!assembled.ok) return fail("tooLarge", assembled.message);
   const price = parts.computeUnitPrice;
@@ -481,9 +539,16 @@ async function check(
   const short = shortfalls(lamportsNeeded);
   if (short.length) return fail("funds", `You need ${short.join(" and ")}.`);
 
-  const verdict = explainSimulation(await deps.simulate(assembled.transaction), assembled.legs);
-  if (!verdict.ok) return fail(verdict.expired ? "expired" : "simulation", verdict.message);
+  const verdict = explainSimulation(await deps.simulate(assembled.transaction), assembled.legs, { closing });
+  if (!verdict.ok) {
+    const excludeDex = verdict.failedProgram ? await deps.dexLabel(verdict.failedProgram) : null;
+    return { ...fail(verdict.expired ? "expired" : "simulation", verdict.message), reason: verdict.reason, ...(excludeDex ? { excludeDex } : {}) };
+  }
 
+  // Compute: 50% over the simulation (computeUnitLimitFor). The first live hedge
+  // used 14% more on-chain than simulated, and Phantom's Lighthouse assertions
+  // run inside the same limit, so a 10–20% margin is too tight. Loaded account
+  // data: 20% over (accounts barely change size). The price is Jupiter's.
   const computeUnitLimit = computeUnitLimitFor(verdict.unitsConsumed);
   const loadedAccountsDataLimit = loadedAccountsDataLimitFor(verdict.loadedAccountsDataSize);
   const final = assemble(wallet, parts, computeUnitLimit, loadedAccountsDataLimit);

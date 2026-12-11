@@ -17,6 +17,7 @@ import { z } from "zod";
 
 import { isTraderActivated, PHOENIX_API_URL } from "@/lib/phoenix";
 import { findClosedPositionFunding } from "@/lib/hedge-records";
+import { fetchCollateralAssets } from "@/lib/phoenix-collateral";
 import { PlainError, rpcCall } from "@/lib/solana-rpc";
 
 // Phoenix through its Rise SDK (npm @ellipsis-labs/rise 0.14.1, @solana/kit 8):
@@ -331,22 +332,49 @@ export async function phoenixEfficientCloseInstructions(input: {
 }
 
 // Two stand-in traders: accounts both of their hedges use are the same for
-// everyone (programs' config, vaults, each market's book and spline), so they
-// can live in FundFlow's lookup table. Trader PDAs and token accounts differ.
+// everyone (programs' config, vaults, each market's book and spline, each
+// margin token's vault), so they can live in FundFlow's lookup table. Trader
+// PDAs and token accounts differ.
 const SAMPLE_AUTHORITIES = [1, 2].map((n) => address(getBase58Decoder().decode(new Uint8Array(32).fill(n))));
 
-/** Every account a Phoenix deposit + short uses that doesn't depend on the trader, across all markets. */
+/**
+ * Every account FundFlow's Phoenix instructions use that doesn't depend on the
+ * trader, across all markets and every active margin token: opening (deposit +
+ * short), closing (buy-back + withdrawal), and an efficient hedge's deposit
+ * sink and close (margin token withdrawal).
+ */
 export async function phoenixStaticAccounts(): Promise<Address[]> {
-  const list = marketsSchema.parse(await getJson("/exchange/markets"));
+  const [markets, assets] = await Promise.all([getJson("/exchange/markets"), fetchCollateralAssets()]);
+  const list = marketsSchema.parse(markets);
+  const active = assets.filter((a) => a.isActive);
   const sets: Set<Address>[] = [];
   const programs = new Set<Address>();
   for (const authority of SAMPLE_AUTHORITIES) {
     const keys = new Set<Address>();
-    for (const m of list) {
-      for (const ix of await phoenixHedgeInstructions({ authority, symbol: m.symbol, baseUnits: "1", priceLimitUsd: 1, depositUnits: 1n })) {
+    const add = (ixs: readonly Instruction[]) => {
+      for (const ix of ixs) {
         programs.add(ix.programAddress);
         for (const a of ix.accounts ?? []) keys.add(a.address);
       }
+    };
+    for (const m of list) {
+      add(await phoenixHedgeInstructions({ authority, symbol: m.symbol, baseUnits: "1", priceLimitUsd: 1, depositUnits: 1n }));
+      add(await phoenixCloseInstructions({ authority, symbol: m.symbol, baseUnits: "1", priceLimitUsd: 1, withdrawUnits: 1n }));
+    }
+    for (const asset of active) {
+      const sink = await phoenixSpotDepositSink({ authority, mint: asset.mint, realloc: true });
+      add([...sink.before, ...sink.after]);
+      // The buy-back's accounts are every market's, covered above: any listed market will do.
+      const close = await phoenixEfficientCloseInstructions({
+        authority,
+        symbol: list[0].symbol,
+        baseUnits: "1",
+        priceLimitUsd: 1,
+        mint: asset.mint,
+        marginUnits: 1n,
+        withdrawUnits: 1n,
+      });
+      add([...close.before, ...close.after]);
     }
     sets.push(keys);
   }

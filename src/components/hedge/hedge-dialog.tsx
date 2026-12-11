@@ -103,6 +103,7 @@ export function HedgeDialog({
 
   return (
     <TransactionDialog<HedgeQuote>
+      flow={option ? "efficient-open" : "standard-open"}
       title={`Hedge · ${symbol}`}
       description={
         option

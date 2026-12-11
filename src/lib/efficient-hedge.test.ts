@@ -2,11 +2,12 @@ import { address, getBase64Encoder, getCompiledTransactionMessageDecoder, getTra
 import { describe, expect, it } from "vitest";
 import collateralJson from "./__fixtures__/phoenix-collateral-assets.json";
 import openJson from "./__fixtures__/hedge/efficient-open.json";
+import route16Json from "./__fixtures__/hedge/jupiter-build-usdc-jitosol-max16.json";
 import lutJson from "./__fixtures__/hedge/phoenix-lut-addresses.json";
 import partialFillSim from "./__fixtures__/hedge/simulation-hedge-partial-fill.json";
-import { buildEfficientHedge, type EfficientHedgeDeps } from "./efficient-hedge";
+import { buildEfficientHedge, withoutUnusedTokenAccounts, type EfficientHedgeDeps } from "./efficient-hedge";
 import { QUOTE_TTL_MS } from "./hedge";
-import { computeUnitPriceOf, instructionFromJson, parseJupiterBuild } from "./hedge-tx";
+import { computeUnitPriceOf, HEDGE_TARGET_BYTES, instructionFromJson, parseJupiterBuild } from "./hedge-tx";
 import {
   formatUnits,
   liquidationPriceUsd,
@@ -19,7 +20,10 @@ import {
 import { parseCollateralAssets, type MarginAsset } from "./phoenix-collateral";
 
 // Recorded 10 Dec 2026 (simulated only, /tmp/ff-efficient/stepb): a $10 JitoSOL
-// hedge on SOL for wallet 7PXm…JN97, which held no JitoSOL on Phoenix yet.
+// hedge on SOL for wallet 7PXm…JN97, which held no JitoSOL on Phoenix yet. Its
+// two-pool Jupiter route (maxAccounts 32) makes a 1,214-byte transaction, over
+// HEDGE_TARGET_BYTES; Jupiter's one-pool route for the same swap at maxAccounts
+// 16 (recorded 11 Dec 2026, jupiter-build-usdc-jitosol-max16.json) fits.
 const WALLET = address(openJson.wallet);
 const TABLE = address("BnouXqk6UVhXXESoMY6UxHXrSzXYaqP7xokguFaCfJXu");
 const JITOSOL = "J1toso1uCk3RLmjorhTtrVwY9HJ7X8V9yYac6Y7kGCPn";
@@ -57,8 +61,9 @@ function deps(overrides: Partial<EfficientHedgeDeps> = {}): { deps: EfficientHed
       },
       jupiterBuild: async (input) => {
         calls.jupiter.push(input);
-        return openJson.jupiter;
+        return input.maxAccounts > 16 ? openJson.jupiter : route16Json;
       },
+      dexLabel: async () => null,
       phoenixInstructions: async (input) => {
         calls.phoenix.push(input);
         return openJson.short.instructions.map(instructionFromJson);
@@ -81,7 +86,7 @@ function deps(overrides: Partial<EfficientHedgeDeps> = {}): { deps: EfficientHed
 }
 
 const request = { wallet: WALLET, symbol: "SOL", amountUsd: 10, margin: "JitoSOL", leverage: 1 };
-const lstOut = Number(openJson.jupiter.outAmount) / 1e9;
+const lstOut = Number(route16Json.outAmount) / 1e9;
 
 describe("buildEfficientHedge", () => {
   it("swaps USDC into Phoenix custody, credits it, tops up the haircut and shorts the JitoSOL's SOL, in one simulated transaction", async () => {
@@ -91,22 +96,32 @@ describe("buildEfficientHedge", () => {
 
     // First JitoSOL on Phoenix: ReallocTrader makes room for its entry.
     expect(calls.sink).toEqual([{ authority: WALLET, mint: JITOSOL, realloc: true }]);
-    expect(calls.jupiter).toEqual([
-      { inputMint: USDC, outputMint: JITOSOL, amountUnits: 10_000_000n, taker: WALLET, maxAccounts: 32, destinationTokenAccount: CUSTODY },
-    ]);
-    // 0.1269 JitoSOL × 1.31597 SOL = 0.167 SOL: the nearest 0.01 lot is 0.17. The top-up is 20% of $10.
+    // The 32- and 24-account routes leave no room for the wallet's checks; 16 does.
+    expect(calls.jupiter).toEqual(
+      [32, 24, 16].map((maxAccounts) => ({
+        inputMint: USDC,
+        outputMint: JITOSOL,
+        amountUnits: 10_000_000n,
+        taker: WALLET,
+        maxAccounts,
+        excludeDexes: [],
+        destinationTokenAccount: CUSTODY,
+      }))
+    );
+    // 0.1314 JitoSOL × 1.31597 SOL = 0.173 SOL: the nearest 0.01 lot is 0.17. The top-up is 20% of $10.
     const baseUnits = lstShortBaseUnits(lstOut, openJson.stakePoolRate, 2);
     expect(baseUnits).toBe("0.17");
     const priceLimitUsd = sellPriceLimitUsd(MARK, 100);
-    expect(calls.phoenix).toEqual([{ authority: WALLET, symbol: "SOL", baseUnits, priceLimitUsd, depositUnits: 2_000_000n }]);
+    // The short is sized from each route tried: 32, 24 and 16 accounts.
+    expect(calls.phoenix).toEqual(Array(3).fill({ authority: WALLET, symbol: "SOL", baseUnits, priceLimitUsd, depositUnits: 2_000_000n }));
 
     expect(result.quote).toEqual({
       symbol: "SOL",
       amountUsd: 10,
       spot: {
         usdcIn: "10000000",
-        tokensOut: openJson.jupiter.outAmount,
-        minTokensOut: openJson.jupiter.otherAmountThreshold,
+        tokensOut: route16Json.outAmount,
+        minTokensOut: route16Json.otherAmountThreshold,
         decimals: 9,
         priceImpactPct: expect.any(Number),
       },
@@ -120,8 +135,8 @@ describe("buildEfficientHedge", () => {
       efficient: {
         margin: "JitoSOL",
         marginMint: JITOSOL,
-        marginUnits: openJson.jupiter.outAmount,
-        marginMinUnits: openJson.jupiter.otherAmountThreshold,
+        marginUnits: route16Json.outAmount,
+        marginMinUnits: route16Json.otherAmountThreshold,
         marginDecimals: 9,
         exchangeRate: openJson.stakePoolRate,
         discountBps: 2000,
@@ -143,7 +158,8 @@ describe("buildEfficientHedge", () => {
       liquidationRise: expect.closeTo(1.2 / 0.22 - 1, 9),
     });
     expect(result.expiresAt).toBe(NOW + QUOTE_TTL_MS);
-    expect(result.quote.bytes).toBeLessThanOrEqual(1_232);
+    expect(result.quotedAt).toBe(NOW);
+    expect(result.quote.bytes).toBeLessThanOrEqual(HEDGE_TARGET_BYTES);
 
     // Realloc and the custody account before the swap; SyncSpot, top-up and short after it.
     expect(result.legs.slice(0, 5)).toEqual(["compute", "compute", "compute", "short", "spot"]);
@@ -152,15 +168,37 @@ describe("buildEfficientHedge", () => {
     const message = getCompiledTransactionMessageDecoder().decode(tx.messageBytes);
     if (message.version !== 0) throw new Error("expected a v0 transaction");
     expect(message.instructions).toHaveLength(result.legs.length);
-    // Jupiter's unused account creation is gone: the wallet pays no rent for it.
-    expect(message.staticAccounts).not.toContain(UNUSED_ATA);
+  });
+
+  it("drops the wallet's own token account Jupiter creates but its route never uses", () => {
+    const accountsCreated = (json: unknown) => parseJupiterBuild(json).raw.setupInstructions.map((ix) => ix.accounts[1]?.pubkey);
+    expect(accountsCreated(openJson.jupiter)).toContain(UNUSED_ATA);
+    expect(accountsCreated(withoutUnusedTokenAccounts(openJson.jupiter))).not.toContain(UNUSED_ATA);
+    // The 16-account route swaps through that account, so it stays.
+    expect(accountsCreated(withoutUnusedTokenAccounts(route16Json))).toContain(UNUSED_ATA);
+  });
+
+  it("refuses rather than build a transaction without room for the wallet's checks", async () => {
+    const { deps: d, calls } = deps({
+      jupiterBuild: async (input) => {
+        calls.jupiter.push(input);
+        return openJson.jupiter;
+      },
+    });
+    expect(await buildEfficientHedge(request, d)).toEqual({
+      ok: false,
+      kind: "tooLarge",
+      message: "No swap route leaves room in one transaction for your wallet's safety checks (1,214 of 1,100 bytes).",
+    });
+    expect(calls.jupiter).toMatchObject([{ maxAccounts: 32 }, { maxAccounts: 24 }, { maxAccounts: 16 }, { maxAccounts: 12 }]);
+    expect(calls.simulated).toBe(0);
   });
 
   it("tops up nothing at the token's maximum leverage, 1 ÷ (1 − discount)", async () => {
     const { deps: d, calls } = deps();
     const result = await buildEfficientHedge({ ...request, leverage: 1.25 }, d);
     if (!result.ok) throw new Error(result.message);
-    expect(calls.phoenix).toMatchObject([{ depositUnits: 0n }]);
+    expect(calls.phoenix.at(-1)).toMatchObject({ depositUnits: 0n });
     expect(result.quote.usdcUnits).toBe("10000000");
     expect(result.quote.efficient).toMatchObject({ topUpUsdcUnits: "0", capitalUsd: 10 });
     expect(result.quote.liquidationRise).toBeCloseTo(1 / 0.22 - 1, 9);
@@ -264,12 +302,12 @@ describe("buildEfficientHedge", () => {
     const { deps: d, calls } = deps({ balances: async () => ({ lamports: 0, usdcUnits: 100_000_000n }), missingAccounts: async (a) => a });
     const fee = networkFeeLamports({
       signatures: 1,
-      computeUnitPriceMicroLamports: computeUnitPriceOf(parseJupiterBuild(openJson.jupiter)),
+      computeUnitPriceMicroLamports: computeUnitPriceOf(parseJupiterBuild(route16Json)),
       computeUnitLimit: 1_400_000,
     });
-    // Two new token accounts (custody, and the wallet's Phoenix USDC one for the top-up; Jupiter's unused one was dropped)
-    // + 40 bytes of trader account + the wallet's minimum.
-    const need = BigInt(fee + 2 * 2_039_280 + 278_400 + 890_880);
+    // Three new token accounts (custody, the wallet's Phoenix USDC one for the top-up, and the wallet's JitoSOL
+    // one this route swaps through) + 40 bytes of trader account + the wallet's minimum.
+    const need = BigInt(fee + 3 * 2_039_280 + 278_400 + 890_880);
     expect(await buildEfficientHedge(request, d)).toEqual({ ok: false, kind: "funds", message: `You need ${formatUnits(need, 9)} more SOL.` });
     expect(calls.simulated).toBe(0);
   });

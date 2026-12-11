@@ -1,9 +1,10 @@
 "use client";
 
-import { useEffect, useReducer, useState } from "react";
+import { useCallback, useEffect, useReducer, useState } from "react";
 import { useConnection, useWallet } from "@solana/wallet-adapter-react";
 import { cn } from "cn";
 
+import { logHedgeAttempt } from "@/components/hedge/attempt-log";
 import { transactionFromBase64, waitForConfirmation } from "@/components/hedge/send";
 import { Button, buttonVariants } from "@/components/ui/button";
 import {
@@ -24,12 +25,17 @@ import {
   solscanTransactionUrl,
   type Built,
   type HedgeFlowEvent,
+  type HedgeFlowName,
   type HedgeFlowState,
+  QUOTE_TTL_MS,
+  WALLET_MAX_MS,
 } from "@/lib/hedge-flow";
 import { PHOENIX_ACTIVATE_URL } from "@/lib/phoenix";
 
 const RECORD_TRIES = 10;
 const RECORD_GAP_MS = 3_000;
+/** /api/hedge's limit on excluded Jupiter DEX labels. */
+const MAX_EXCLUDED_DEXES = 8;
 
 /**
  * Records a landed one-click transaction in FundFlow's history; /api/hedges
@@ -55,6 +61,7 @@ async function recordHedge(signature: string): Promise<boolean> {
  * confirm → record. `endpoint` builds it from `{ wallet, ...body }`.
  */
 export function TransactionDialog<Q>({
+  flow,
   title,
   description,
   open,
@@ -71,6 +78,8 @@ export function TransactionDialog<Q>({
   checkWith,
   className,
 }: {
+  /** Which transaction this is, for the last check and the attempt log. */
+  flow: HedgeFlowName;
   title: string;
   description: string;
   open: boolean;
@@ -94,6 +103,13 @@ export function TransactionDialog<Q>({
 }) {
   const [state, dispatch] = useReducer(hedgeFlow<Q>, { step: "quoting" });
   const busy = state.step === "signing" || state.step === "confirming";
+  // Jupiter DEXes whose pool failed this session's last check; later builds route around them. Cleared on close.
+  const [excludeDexes, setExcludeDexes] = useState<string[]>([]);
+  if (!open && excludeDexes.length > 0) setExcludeDexes([]);
+  const excludeDex = useCallback(
+    (label: string) => setExcludeDexes((list) => (list.includes(label) || list.length >= MAX_EXCLUDED_DEXES ? list : [...list, label])),
+    []
+  );
   // A new request (another margin, say) drops the quote on screen for a fresh one.
   const bodyKey = JSON.stringify(body);
   const [quotedFor, setQuotedFor] = useState(bodyKey);
@@ -126,6 +142,9 @@ export function TransactionDialog<Q>({
         )}
         {open && !unavailable && (
           <Steps
+            flow={flow}
+            excludeDexes={excludeDexes}
+            onExcludeDex={excludeDex}
             endpoint={endpoint}
             body={body}
             state={state}
@@ -144,6 +163,9 @@ export function TransactionDialog<Q>({
 }
 
 function Steps<Q>({
+  flow,
+  excludeDexes,
+  onExcludeDex,
   endpoint,
   body,
   state,
@@ -155,6 +177,9 @@ function Steps<Q>({
   blockedActions,
   checkWith,
 }: {
+  flow: HedgeFlowName;
+  excludeDexes: string[];
+  onExcludeDex: (label: string) => void;
   canSign: boolean;
   checkWith?: Record<string, unknown>;
   blockedActions?: (kind: string) => React.ReactNode;
@@ -169,14 +194,15 @@ function Steps<Q>({
   const { connection } = useConnection();
   const { publicKey, signTransaction } = useWallet();
   const wallet = publicKey?.toBase58() ?? null;
-  const request = JSON.stringify({ wallet, ...body });
+  const request = JSON.stringify({ wallet, ...body, ...(excludeDexes.length > 0 ? { excludeDexes } : {}) });
   const extra = JSON.stringify(checkWith ?? {});
   // The last check's own refusal kind ("leverageChanged"), which the flow files under "simulation".
   const [checkKind, setCheckKind] = useState<string | null>(null);
 
-  // Quote: build and check the transaction on the server.
+  // Quote: build and check the transaction on the server. Sign builds it once
+  // more (fresh quote, Phoenix data and blockhash) before the last check.
   useEffect(() => {
-    if (state.step !== "quoting" || !wallet) return;
+    if ((state.step !== "quoting" && state.step !== "refreshing") || !wallet) return;
     const controller = new AbortController();
     fetch(endpoint, { method: "POST", headers: { "content-type": "application/json" }, body: request, signal: controller.signal })
       .then(async (res) => {
@@ -205,7 +231,13 @@ function Steps<Q>({
     fetch("/api/hedge/simulate", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ transaction: state.build.transaction, legs: state.build.legs, ...JSON.parse(extra) }),
+      body: JSON.stringify({
+        transaction: state.build.transaction,
+        legs: state.build.legs,
+        flow,
+        quotedAt: state.build.quotedAt,
+        ...JSON.parse(extra),
+      }),
       signal: controller.signal,
     })
       .then(async (res) => {
@@ -214,17 +246,24 @@ function Steps<Q>({
         const kind = typeof json === "object" && json !== null && "kind" in json && typeof json.kind === "string" ? json.kind : null;
         setCheckKind(verdict && !verdict.ok ? kind : null);
         if (!verdict) {
-          return dispatch({ type: "checkFailed", expired: false, message: `Couldn't check the transaction one last time.` });
+          return dispatch({ type: "checkFailed", expired: false, reason: "other", message: `Couldn't check the transaction one last time.` });
         }
-        dispatch(verdict.ok ? { type: "checked" } : { type: "checkFailed", expired: verdict.expired, message: verdict.message });
+        if (verdict.ok) return dispatch({ type: "checked" });
+        dispatch({ type: "checkFailed", ...verdict });
       })
       .catch(() => {
         if (!controller.signal.aborted) {
-          dispatch({ type: "checkFailed", expired: false, message: "Couldn't reach FundFlow to check the transaction." });
+          dispatch({ type: "checkFailed", expired: false, reason: "other", message: "Couldn't reach FundFlow to check the transaction." });
         }
       });
     return () => controller.abort();
-  }, [state, dispatch, extra]);
+  }, [state, dispatch, extra, flow]);
+
+  // A pool that failed the route (at the last check or in the build's own
+  // simulation): Try again, and every later build here, routes around it.
+  useEffect(() => {
+    if (state.step === "blocked" && state.reason === "routeFailed" && state.excludeDex) onExcludeDex(state.excludeDex);
+  }, [state, onExcludeDex]);
 
   // Sign once in the wallet (signTransaction only), then send it ourselves
   // through /api/rpc with preflight on.
@@ -232,14 +271,34 @@ function Steps<Q>({
     if (state.step !== "signing") return;
     let stale = false;
     (async () => {
-      if (!signTransaction) return dispatch({ type: "sendFailed", message: "This wallet can't sign transactions here." });
+      const { build } = state;
+      const log = (event: Parameters<typeof logHedgeAttempt>[0]["event"], extra?: { signature?: string; error?: unknown }) =>
+        logHedgeAttempt({ flow, event, build, ...extra });
+      if (!signTransaction) {
+        log("sendFailed", { error: "wallet can't signTransaction" });
+        return dispatch({ type: "sendFailed", message: "This wallet can't sign transactions here." });
+      }
       let signed;
+      const openedAt = Date.now();
+      log("walletOpened");
       try {
-        signed = await signTransaction(transactionFromBase64(state.build.transaction));
+        signed = await signTransaction(transactionFromBase64(build.transaction));
       } catch (error) {
         if (stale) return;
-        if (isWalletRejection(error)) return dispatch({ type: "rejected" });
+        if (isWalletRejection(error)) {
+          log("rejected");
+          return dispatch({ type: "rejected" });
+        }
+        log("sendFailed", { error });
         return dispatch({ type: "sendFailed", message: `Your wallet couldn't sign: ${error instanceof Error ? error.message : "unknown error"}. Nothing was sent.` });
+      }
+      if (stale) return;
+      log("signed");
+      // A signature that sat in the wallet too long carries a stale quote: don't send it.
+      const now = Date.now();
+      if (now - openedAt > WALLET_MAX_MS || now > build.expiresAt + QUOTE_TTL_MS) {
+        log("signedTooLate");
+        return dispatch({ type: "signedTooLate" });
       }
       try {
         const signature = await connection.sendRawTransaction(signed.serialize(), {
@@ -247,17 +306,22 @@ function Steps<Q>({
           preflightCommitment: "confirmed",
           maxRetries: 3,
         });
+        log("sent", { signature });
         if (!stale) dispatch({ type: "sent", signature });
       } catch (error) {
         if (stale) return;
-        if (isExpiredSendError(error)) return dispatch({ type: "sendExpired" });
+        if (isExpiredSendError(error)) {
+          log("sendExpired", { error });
+          return dispatch({ type: "sendExpired" });
+        }
+        log("sendFailed", { error });
         dispatch({ type: "sendFailed", message: "Solana refused the transaction, so nothing was sent. Try again." });
       }
     })();
     return () => {
       stale = true;
     };
-  }, [state, signTransaction, connection, dispatch]);
+  }, [state, signTransaction, connection, dispatch, flow]);
 
   // Wait for it to land, then record it.
   useEffect(() => {
@@ -266,13 +330,14 @@ function Steps<Q>({
     const { signature, build } = state;
     waitForConfirmation(connection, signature, Number(build.lastValidBlockHeight), controller.signal)
       .then((outcome) => {
+        logHedgeAttempt({ flow, event: outcome === "expired" ? "sendExpired" : outcome, build, signature });
         if (outcome === "expired") return dispatch({ type: "sendExpired" });
         dispatch({ type: outcome });
         if (outcome === "landed") void recordHedge(signature).then((saved) => saved && onRecorded?.());
       })
       .catch(() => undefined);
     return () => controller.abort();
-  }, [state, connection, dispatch, onRecorded]);
+  }, [state, connection, dispatch, onRecorded, flow]);
 
   switch (state.step) {
     case "quoting":
@@ -310,6 +375,13 @@ function Steps<Q>({
               </Button>
             )}
           </Footer>
+        </>
+      );
+    case "refreshing":
+      return (
+        <>
+          <Status>Getting a fresh quote before your wallet opens…</Status>
+          <Footer />
         </>
       );
     case "checking":

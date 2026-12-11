@@ -1,7 +1,9 @@
 // Closing a one-click hedge in one v0 transaction: sell the spot leg back to
 // USDC on Jupiter, buy the Phoenix short back with a reduce-only market order
 // that must fill completely within 1% of the mark, and withdraw the hedge's
-// margin and result. An efficient hedge's spot is Phoenix margin: buy back,
+// margin and result. The spot sold is what the hedges recorded, capped at what
+// the wallet holds now (native SOL: after the transaction's own fees and the
+// wallet's minimum). An efficient hedge's spot is Phoenix margin: buy back,
 // withdraw the margin token from Phoenix, sell it on Jupiter, withdraw the
 // USDC top-up and result. Same checks as opening
 // (src/lib/hedge.ts): it fits, it's funded, its simulation passes; otherwise
@@ -28,7 +30,7 @@ import { USDC_MINT } from "@/lib/wallet";
 const SOL_MINT = "So11111111111111111111111111111111111111112";
 const USDC_DECIMALS = 6;
 
-export type CloseDeps = Pick<HedgeDeps, "lookupTable" | "jupiterBuild" | "missingAccounts" | "simulate" | "now"> & {
+export type CloseDeps = Pick<HedgeDeps, "lookupTable" | "jupiterBuild" | "dexLabel" | "missingAccounts" | "simulate" | "now"> & {
   openHedges(wallet: Address, symbol: string): Promise<HedgeOpen[]>;
   /** The wallet's Phoenix short on this market (cross margin): size in base units, entry, funding received so far. */
   position(wallet: Address, symbol: string): Promise<{ size: number; entryUsd: number; fundingUsd: number } | null>;
@@ -72,11 +74,16 @@ export type CloseQuote = {
   accounts: number;
 };
 
+/** `quotedAt`: server time (ms) when the Jupiter route in the transaction was fetched. */
 export type HedgeCloseBuild =
-  | { ok: true; transaction: string; legs: Leg[]; lastValidBlockHeight: string; expiresAt: number; quote: CloseQuote }
+  | { ok: true; transaction: string; legs: Leg[]; lastValidBlockHeight: string; expiresAt: number; quotedAt: number; quote: CloseQuote }
   | HedgeFailure;
 
-export async function buildHedgeClose(req: { wallet: Address; symbol: string }, deps: CloseDeps): Promise<HedgeCloseBuild> {
+/** `excludeDexes`: Jupiter DEX labels the spot route must avoid (a pool that failed before). */
+export async function buildHedgeClose(
+  req: { wallet: Address; symbol: string; excludeDexes?: readonly string[] },
+  deps: CloseDeps
+): Promise<HedgeCloseBuild> {
   const { wallet, symbol } = req;
   const table = await deps.lookupTable();
   if (!table) return fail("unavailable", "One-click hedges aren't set up yet.");
@@ -110,27 +117,56 @@ export async function buildHedgeClose(req: { wallet: Address; symbol: string }, 
   const recordedUnits = hedges.reduce((s, h) => s + BigInt(h.spotUnits), BigInt(0));
   let spotUnits = recordedUnits;
   let built: AtomicBuild | HedgeFailure;
+  const common = {
+    wallet,
+    table,
+    excludeDexes: req.excludeDexes,
+    closing: true,
+    jupiterBuild: (maxAccounts: number, excludeDexes: readonly string[]) =>
+      deps.jupiterBuild({ inputMint: mint, outputMint: USDC_MINT, amountUnits: spotUnits, taker: wallet, maxAccounts, excludeDexes }),
+    deps,
+  };
 
   if (margin === "usdc") {
     const [balances, phoenix] = await Promise.all([
       deps.balances(wallet, mint),
       deps.phoenixCloseInstructions({ authority: wallet, symbol, baseUnits, priceLimitUsd, withdrawUnits }),
     ]);
-    built = await buildAtomic({
-      wallet,
-      table,
-      phoenix: async () => phoenix,
-      jupiterBuild: (maxAccounts) => deps.jupiterBuild({ inputMint: mint, outputMint: USDC_MINT, amountUnits: spotUnits, taker: wallet, maxAccounts }),
-      // Native SOL: the spot leg and the fees come out of the same balance.
-      shortfalls: (lamportsNeeded) =>
-        mint === SOL_MINT
-          ? unitsShort(BigInt(balances.lamports), lamportsNeeded + spotUnits, SOL_DECIMALS, "SOL")
-          : [
-              ...unitsShort(balances.spotUnits, spotUnits, decimals, symbol),
-              ...unitsShort(BigInt(balances.lamports), lamportsNeeded, SOL_DECIMALS, "SOL"),
-            ],
-      deps,
-    });
+    const lamports = BigInt(balances.lamports);
+    // Never sell more than the wallet holds now.
+    spotUnits = min(recordedUnits, balances.spotUnits);
+    if (mint !== SOL_MINT) {
+      if (spotUnits === BigInt(0)) return fail("funds", `This wallet holds no ${symbol} to sell.`);
+      built = await buildAtomic({
+        ...common,
+        phoenix: async () => phoenix,
+        shortfalls: (lamportsNeeded) => unitsShort(lamports, lamportsNeeded, SOL_DECIMALS, "SOL"),
+      });
+    } else {
+      // Native SOL: the spot leg and the transaction's own lamports (fee, new
+      // accounts, the wallet's minimum) come out of one balance. When both don't
+      // fit, sell what's left after the transaction's needs, quoted again.
+      const seen: { lamportsNeeded: bigint | null } = { lamportsNeeded: null };
+      const build = () =>
+        buildAtomic({
+          ...common,
+          phoenix: async () => phoenix,
+          shortfalls: (lamportsNeeded) => {
+            seen.lamportsNeeded = lamportsNeeded;
+            return unitsShort(lamports, lamportsNeeded + spotUnits, SOL_DECIMALS, "SOL");
+          },
+        });
+      built = await build();
+      const needed = seen.lamportsNeeded;
+      if (!built.ok && built.kind === "funds" && needed !== null) {
+        if (lamports <= needed) {
+          const short = unitsShort(lamports, needed + BigInt(1), SOL_DECIMALS, "SOL");
+          return fail("funds", `You need ${short.join(" and ")} to pay the network fee and keep your wallet's minimum balance.`);
+        }
+        spotUnits = min(recordedUnits, lamports - needed);
+        built = await build();
+      }
+    }
   } else {
     const [assets, held, balances] = await Promise.all([
       deps.collateralAssets(),
@@ -142,7 +178,7 @@ export async function buildHedgeClose(req: { wallet: Address; symbol: string }, 
       return fail("unavailable", `${margin}'s price feed on Phoenix is stale; try again in a few minutes.`);
     }
     // What's left of the hedges' deposits on Phoenix (less if Phoenix sold some of it in a liquidation).
-    spotUnits = held.units < recordedUnits ? held.units : recordedUnits;
+    spotUnits = min(held.units, recordedUnits);
     if (spotUnits === BigInt(0)) return fail("unavailable", `Phoenix shows no ${margin} margin in this wallet to withdraw.`);
     const phoenix = await deps.phoenixEfficientCloseInstructions({
       authority: wallet,
@@ -155,13 +191,10 @@ export async function buildHedgeClose(req: { wallet: Address; symbol: string }, 
       withdrawUnits,
     });
     built = await buildAtomic({
-      wallet,
-      table,
+      ...common,
       before: phoenix.before,
       phoenix: async () => phoenix.after,
-      jupiterBuild: (maxAccounts) => deps.jupiterBuild({ inputMint: mint, outputMint: USDC_MINT, amountUnits: spotUnits, taker: wallet, maxAccounts }),
       shortfalls: (lamportsNeeded) => unitsShort(BigInt(balances.lamports), lamportsNeeded, SOL_DECIMALS, "SOL"),
-      deps,
     });
   }
   if (!built.ok) return built;
@@ -172,6 +205,7 @@ export async function buildHedgeClose(req: { wallet: Address; symbol: string }, 
     legs: built.legs,
     lastValidBlockHeight: built.lastValidBlockHeight.toString(),
     expiresAt: deps.now() + QUOTE_TTL_MS,
+    quotedAt: built.quotedAt,
     quote: {
       symbol,
       margin,
@@ -190,3 +224,5 @@ export async function buildHedgeClose(req: { wallet: Address; symbol: string }, 
     },
   };
 }
+
+const min = (a: bigint, b: bigint) => (a < b ? a : b);
