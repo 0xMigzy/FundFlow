@@ -3,6 +3,8 @@ import type { NextConfig } from "next";
 const nextConfig: NextConfig = {
   /* config options here */
   cacheComponents: true,
+  // "use cache" entries shared by every serverless instance through Turso (see the file's header).
+  cacheHandlers: { default: require.resolve("./cache-handlers/turso.mjs") },
   // Renamed pages and pages cut from the app, permanently (308) to their new home.
   redirects() {
     return [
