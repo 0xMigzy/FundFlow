@@ -31,8 +31,16 @@ export const WARNING_LABEL: Record<CriticalWarning, string> = {
 
 /** A route's warnings as risk issues, most important first: "market closed", "low liquidity". */
 export function routeRiskIssues(warnings: readonly RouteWarning[]): string[] {
-  return CRITICAL_WARNINGS.filter((w) => warnings.includes(w)).map((w) => lowerFirst(WARNING_LABEL[w]));
+  return CRITICAL_WARNINGS.filter((w) => warnings.includes(w)).map((w) => RISK_ISSUE[w]);
 }
+
+/** WARNING_LABEL shortened for the one-line risk: it shares a table cell with the risk label. */
+const RISK_ISSUE: Record<CriticalWarning, string> = {
+  marketClosed: "market closed",
+  fundingFlipped: "rate changed direction in 24 h",
+  lowLiquidity: "low liquidity",
+  staleData: "stale data",
+};
 
 const lowerFirst = (s: string) => s.charAt(0).toLowerCase() + s.slice(1);
 

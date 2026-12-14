@@ -27,7 +27,7 @@ const DEFAULT_SIZE_TEXT = formatInteger(DEFAULT_SIZE_USD);
 const parseSizeText = (v: unknown) => (typeof v === "string" ? v : null);
 const parseLeverage = (v: unknown) => (LEVERAGE_OPTIONS.some((l) => l === v) ? (v as number) : null);
 /** Every market, in Scan's recommended order: lower risk first, then the better net return on capital. */
-const ALL_MARKETS = { ...DEFAULT_CARRY_FILTERS, minApr: -Infinity };
+const ALL_MARKETS = { ...DEFAULT_CARRY_FILTERS, minApr: -Infinity, hedgeableOnly: false };
 const RECOMMENDED = { key: "recommended", dir: "desc" } as const;
 
 /** The row `coin` names (its token or market symbol, any case), else null. */
