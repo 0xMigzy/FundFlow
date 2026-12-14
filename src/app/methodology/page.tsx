@@ -693,13 +693,6 @@ export default function MethodologyPage() {
               earlier hedge left without its short shows as Not hedged, with one Sell for USDC transaction.
             </li>
           )}
-          {ONE_CLICK && (
-            <li>
-              <b className="font-semibold text-foreground">Verification status.</b> Atomic opening and closing is tested
-              on recorded API responses and simulation; a live mainnet open and close from a wallet is still pending
-              manual verification.
-            </li>
-          )}
           <li>
             <b className="font-semibold text-foreground">Open the trade on the venue.</b> Trade ↗ opens the market on the
             venue in a new tab, where you place the order with your own account or wallet (Orderly has no trading page of its
