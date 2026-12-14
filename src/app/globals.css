@@ -59,7 +59,7 @@
   --radius-4xl: var(--radius);
 }
 
-/* Brand theme (8ea8dfa): grey page over the brand background, white cards, purple accent for selection. */
+/* Brand theme (8ea8dfa): grey page, white cards, purple accent for selection. No background image (--bg-image: none). */
 :root {
   --background: #f1f4f6;
   --foreground: #0f172a;
@@ -89,7 +89,7 @@
   --warning: #8a4b00;
   --warning-bg: #fef3c7;
   --overlay: rgba(241, 244, 246, 0.86);
-  --bg-image: url(/fundflow-bg-light.webp);
+  --bg-image: none;
 
   --shadow-xs: 0 1px 2px 0 rgb(0 0 0 / 0.05);
   --shadow-sm: 0 1px 3px 0 rgb(0 0 0 / 0.08), 0 1px 2px -1px rgb(0 0 0 / 0.08);
@@ -125,7 +125,7 @@
   --warning: #fbbf24;
   --warning-bg: #33260a;
   --overlay: rgba(9, 11, 16, 0.85);
-  --bg-image: url(/fundflow-bg-dark.webp);
+  --bg-image: none;
 
   --shadow-xs: 0 1px 2px 0 rgb(0 0 0 / 0.35);
   --shadow-sm: 0 1px 3px 0 rgb(0 0 0 / 0.45), 0 1px 2px -1px rgb(0 0 0 / 0.45);
