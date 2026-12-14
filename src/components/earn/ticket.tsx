@@ -114,7 +114,7 @@ export function Ticket({
         </span>
       </div>
 
-      <p className="-mt-2 text-[13px] text-muted-foreground">Standard hedge · USDC margin</p>
+      <p className="-mt-2 text-[13px] text-muted-foreground">USDC margin</p>
 
       <div className="flex flex-col gap-1.5">
         <label htmlFor={`${ids}-amount`} className="text-[13px] text-muted-foreground">

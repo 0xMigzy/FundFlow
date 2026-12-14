@@ -258,7 +258,7 @@ export function flowTitle(flow: FlowName, symbol: string): string {
 /** What a legacy unhedged holding means: an earlier two-signature hedge left the coin without its short. */
 export function unhedgedMessage(state: "spotOnly" | "closing", held: string): string {
   return state === "spotOnly"
-    ? `You hold ${held} without a short, from an earlier two-signature hedge. Price moves affect it.`
+    ? `You hold ${held} without a short, from an earlier hedge. Price moves affect it.`
     : `This hedge's short was closed earlier, and you still hold ${held}. Price moves affect it.`;
 }
 

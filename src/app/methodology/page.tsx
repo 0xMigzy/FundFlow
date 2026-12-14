@@ -693,8 +693,7 @@ export default function MethodologyPage() {
               coin on Jupiter (never more than your wallet holds). FundFlow withdraws with Phoenix&apos;s plain
               withdrawal instruction, so it doesn&apos;t pay the 0.50 USDC fee Phoenix&apos;s own app charges for
               immediate withdrawals; idle margin on Phoenix can be withdrawn the same way from Portfolio. A coin an
-              earlier two-signature hedge left without its short shows as Not hedged, with one Sell for USDC
-              transaction.
+              earlier hedge left without its short shows as Not hedged, with one Sell for USDC transaction.
             </li>
           )}
           {ONE_CLICK && (

@@ -135,7 +135,7 @@ export function ReviewDialog({
         <DialogHeader>
           <DialogTitle>Review hedge: {row.asset.symbol}</DialogTitle>
           <DialogDescription>
-            {formatUsd(amountUsd)} per leg at {formatLeverage(leverage)} · Standard hedge. Live checks first, then the transaction.
+            {formatUsd(amountUsd)} per leg at {formatLeverage(leverage)} · USDC margin. Live checks first, then the transaction.
           </DialogDescription>
         </DialogHeader>
 

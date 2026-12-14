@@ -148,7 +148,7 @@ function PositionCard({
           <div className="min-w-0">
             <h3 id={`pf-card-${symbol}`} className="flex flex-wrap items-baseline gap-x-2 font-semibold">
               {symbol}
-              <span className="text-[13px] font-normal text-muted-foreground">Standard hedge · Cash &amp; carry</span>
+              <span className="text-[13px] font-normal text-muted-foreground">Cash &amp; carry · USDC margin</span>
             </h3>
             <p className="text-xs text-muted-foreground">
               Opened {formatDateTime(card.openedAt)} · held {formatHeld(card.heldSeconds)}
