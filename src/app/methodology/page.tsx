@@ -25,8 +25,9 @@ import {
   PHOENIX_ONLY_RATIO,
 } from "@/lib/hedge-checks";
 import { HISTORY_HOURS, HISTORY_MIN_HOURS } from "@/lib/history";
-import { HEDGE_SLIPPAGE_BPS, MAX_TRANSACTION_ACCOUNTS, MAX_TRANSACTION_BYTES } from "@/lib/hedge-tx";
-import { solscanTransactionUrl } from "@/lib/hedge-flow";
+import { MAX_HEDGE_MISMATCH } from "@/lib/hedge";
+import { HEDGE_SLIPPAGE_BPS, MAX_TRANSACTION_ACCOUNTS } from "@/lib/hedge-tx";
+import { solscanTransactionUrl, WALLET_MAX_MS } from "@/lib/hedge-flow";
 import {
   bpsOfUsd,
   breakEvenDays,
@@ -38,10 +39,13 @@ import {
   formatPercent,
   formatUsd,
   fundingAprFromHourlyRate,
+  HEDGE_TARGET_BYTES,
   fundingOverDaysUsd,
   hourlyRateFromPercent,
   netApr,
   returnOnCapital,
+  MAX_HEDGE_LEVERAGE,
+  MAX_TRANSACTION_BYTES,
   standardCapitalUsd,
 } from "@/lib/math";
 import { FUNDING_ROUNDING_PERCENT } from "@/lib/other-venues";
@@ -195,7 +199,7 @@ const SOURCES = [
         {
           name: "Jupiter",
           endpoint: "Swap API /build",
-          use: "A live quote and the swap instructions for each Jupiter step (the buy when you open, the sale when you close)",
+          use: "A live quote and the swap instructions for the Jupiter leg of each hedge transaction (the buy when you open, the sale when you close)",
           refresh: "When you open Earn or close, again every 30 seconds",
         },
         {
@@ -283,7 +287,7 @@ const CHECKS = [
 const COINGECKO_CHECKS = [
   {
     name: "Will it last",
-    text: `Phoenix's funding against the market median for the same coin: the ranked non-Solana venues' rates, each turned into an hourly rate with its own market's interval, one market per venue, at least ${formatInteger(BENCHMARK_MIN_VENUES)} venues. A rate of exactly 0 counts as no reading and is left out, because CoinGecko reports 0 for venues that don't publish funding. Within ±${formatPercent(LASTING_BAND, { decimals: 0 })} of the median reads "Market-wide · likely to last"; above ${formatInteger(PHOENIX_ONLY_RATIO)}× reads "Phoenix only · may fade fast" and fails the check. Earn's scanner shortens this to "Market-wide" (within the band or below the median), "Above most venues" (above the band) or "Unproven" (no median, or under 7 days of history).`,
+    text: `Phoenix's funding against the market median for the same coin: the ranked non-Solana venues' rates, each turned into an hourly rate with its own market's interval, one market per venue, at least ${formatInteger(BENCHMARK_MIN_VENUES)} venues. A rate of exactly 0 counts as no reading and is left out, because CoinGecko reports 0 for venues that don't publish funding. Within ±${formatPercent(LASTING_BAND, { decimals: 0 })} of the median reads "Market-wide · likely to last"; above ${formatInteger(PHOENIX_ONLY_RATIO)}× reads "Phoenix only · may fade fast" and fails the check. Scan's Cash & carry tab shortens this to "Market-wide" (within the band or below the median), "Above most venues" (above the band) or "Unproven" (no median, or under 7 days of history).`,
   },
   {
     name: "Exit liquidity",
@@ -313,7 +317,7 @@ const FIGURE_SOURCES = [
   { figure: "Leverage tiers and margin rules", source: "Phoenix" },
 ] as const;
 
-/** Real FundFlow transactions on mainnet, made with the earlier one-transaction version. */
+/** Real FundFlow transactions on mainnet, made with an earlier version of FundFlow (before the current atomic build). */
 const REAL_TRANSACTIONS = [
   { label: "Open: buy on Jupiter and short on Phoenix", signature: "2mcGkoXrABhMEgTu6qCvJ8gdam49hXA3XqVHYCTsXsK6ekc7qU51fbGKtTjQeL6WhKCUgH2Ef29QY2ccayz3525U" },
   { label: "Close: buy the short back and sell", signature: "2kFuvtvaZxYpyQZ5bYRnLpcgtbTepKwcFiUaWXaFPw4Cb86QfE9Tp6KvCXd8BxFHc35M1AiSSdJeNUadqrxzga1R" },
@@ -356,14 +360,17 @@ export default function MethodologyPage() {
             Buy a coin&apos;s Solana token on Jupiter with USDC, deposit USDC on Phoenix as margin and short the same
             amount of the coin&apos;s perpetual there: a price-neutral hedge. If the price rises, the spot gains what the
             short loses, and the other way round. While shorts are paid, you collect funding every hour. The margin is the
-            size ÷ leverage (1×, 2× or 3×, within Phoenix&apos;s limit for the market), so at 1× a hedge ties up twice its
+            size ÷ leverage (1× to {formatInteger(MAX_HEDGE_LEVERAGE)}×, within Phoenix&apos;s live limit for the market), so at 1× a hedge ties up twice its
             size; hedges are ranked by return on capital: {formatInteger(EXAMPLE_HOLD_DAYS)} days of funding minus fees, over
             the spot plus the margin, as a yearly figure. The {formatInteger(EXAMPLE_HOLD_DAYS)}-day hold is only an example
             (&ldquo;hold {formatInteger(EXAMPLE_HOLD_DAYS)} days and you&apos;d earn this&rdquo;): it never hides a market or
-            blocks one, and you can close any time. Earn lists every market whose funding pays shorts and whose Solana token
-            checks out on Jupiter, even when its fees take longer than {formatInteger(EXAMPLE_HOLD_DAYS)} days to pay back
-            (its example return is then negative); break-even shows how long. Two quick signatures: buy on Jupiter, then
-            short on Phoenix. FundFlow checks both with CoinGecko data before you sign.
+            blocks one, and you can close any time. Scan&apos;s Cash &amp; carry tab lists every market whose Solana token checks
+            out on Jupiter and whose funding APR (on the 7-day average) is at least the minimum you set, 5% by default, even
+            when its fees take longer than {formatInteger(EXAMPLE_HOLD_DAYS)} days to pay back (its example return is then
+            negative); break-even shows how long. A funding APR is earned on the short alone, so it is not the return on the
+            capital the hedge ties up. Both legs open in one transaction with one signature. Before you sign, Earn reruns
+            the CoinGecko checks on fresh data and checks the quote, price impact, wallet balances, collateral and
+            leverage.
           </p>
         </div>
       </section>
@@ -374,21 +381,33 @@ export default function MethodologyPage() {
         </h2>
         <ul className="mt-2 flex list-disc flex-col gap-2 pl-5 text-sm text-muted-foreground">
           <li>
-            <b className="font-semibold text-foreground">Earn.</b> Every Phoenix market whose funding pays shorts and
-            whose spot token Jupiter can trade, in one table: return on capital, dollars a day per $1,000, payback, the
-            CoinGecko checks and a risk grade. Earn opens it in two signatures: buy on Jupiter, then short on Phoenix.
+            <b className="font-semibold text-foreground">Overview.</b> What FundFlow does, its two strategies, one live
+            featured Cash &amp; carry market (or a note that none qualifies right now) and how it works.
           </li>
           <li>
-            <b className="font-semibold text-foreground">Scan.</b> Perp-to-perp funding routes: long one venue and short
-            another on the same asset, every route touching at least one of {supportedNames}, with the funding spread,
-            Gross APR per leg, a risk grade and how fresh each venue&apos;s data is.
+            <b className="font-semibold text-foreground">Scan, Cash &amp; carry.</b> Every Phoenix market whose spot token
+            Jupiter can trade and whose funding APR meets your minimum (5% by default): funding APR, estimated net return on
+            capital after fees over the 7-day example, break-even, risk and the CoinGecko checks, with a watchlist kept in
+            this browser.
           </li>
           <li>
-            <b className="font-semibold text-foreground">Portfolio.</b> Your open positions with funding earned, fees, net
-            PnL, net delta, leverage, liquidation price and margin health, anything you hold without a short, idle margin on
-            Phoenix, an hourly equity chart (missing hours are shown as gaps, not filled in) and a history of opens, closes
-            and funding payments. The totals, funding earned and return on capital, cover open positions only; a closed
-            one&apos;s realised funding stays in History.
+            <b className="font-semibold text-foreground">Scan, Perp to perp.</b> View-only funding routes: long one venue and
+            short another on the same asset, every route touching at least one of {supportedNames}, with the funding spread,
+            Gross APR per leg (at least 15% by default), a risk grade and how fresh each venue&apos;s data is. Trades open on
+            the venues themselves.
+          </li>
+          <li>
+            <b className="font-semibold text-foreground">Earn.</b> One Cash &amp; carry hedge: size, leverage, capital, fees
+            and the 7-day example, then live checks, a transaction review and one signature.
+          </li>
+          <li>
+            <b className="font-semibold text-foreground">Portfolio.</b> Active positions with funding earned, both legs&apos;
+            price PnL, fees, unrealised net PnL, leverage, liquidation price and margin health; closed positions with their
+            realised net PnL (spot result + short result + funding − every fee); a coin an earlier hedge left without its
+            short (&ldquo;Not hedged&rdquo;, with Sell for USDC), idle
+            margin on Phoenix, an hourly equity chart (missing hours are shown as gaps, not filled in), a history of opens,
+            closes and funding payments, and shareable PnL cards built from those figures. Deposits and withdrawals never
+            count as profit.
           </li>
         </ul>
       </section>
@@ -398,7 +417,7 @@ export default function MethodologyPage() {
           Supported markets and token eligibility
         </h2>
         <p className={LEAD}>
-          Earn shows a Phoenix market only when all of these hold:
+          Cash &amp; carry lists a Phoenix market only when all of these hold:
         </p>
         <ul className="mb-4 flex list-disc flex-col gap-1.5 pl-5">
           <li>Shorts are being paid: the market&apos;s funding rate is positive.</li>
@@ -642,32 +661,47 @@ export default function MethodologyPage() {
           </li>
           {ONE_CLICK && (
             <li>
-              <b className="font-semibold text-foreground">Earn on Phoenix in two signatures.</b> For a wallet Phoenix has
-              activated, Earn sends two simple transactions a few seconds apart, each touching one protocol. First, a
-              Jupiter swap from USDC to the coin, on a direct route when there is one. Once it lands and FundFlow has read
-              how much you received from the chain, a second transaction deposits USDC margin on Phoenix (none if your
-              Phoenix balance already covers it) and shorts that amount at 1×, 2× or 3×. Between them the price can move
-              slightly. The short must fill completely within{" "}
-              {formatPercent(HEDGE_SLIPPAGE_BPS / 10_000, { decimals: 0 })} of the mark price and the swap within{" "}
-              {formatPercent(HEDGE_SLIPPAGE_BPS / 10_000, { decimals: 0 })} of its quote, or that transaction fails and
-              changes nothing. Before your wallet is asked, FundFlow checks your USDC and SOL for both steps, the funding,
-              Phoenix&apos;s leverage limit and the exit liquidity, that each transaction fits Solana&apos;s limits
-              ({formatInteger(MAX_TRANSACTION_BYTES)} bytes, {formatInteger(MAX_TRANSACTION_ACCOUNTS)} accounts) and that
-              it succeeds in a simulation; right before your wallet opens, it simulates the exact transaction once more
-              and stops there if it would fail. Your wallet is the only signer, and it only signs: FundFlow sends each
-              transaction itself. If the short doesn&apos;t go through after the buy, you hold the coin without a short:
-              FundFlow says so and offers Retry short or Sell back to USDC, here and on Portfolio.
+              <b className="font-semibold text-foreground">Earn on Phoenix in one transaction.</b> For a wallet Phoenix
+              has activated, opening a hedge is one Solana v0 transaction and one wallet signature: a Jupiter swap from
+              USDC to the coin, a USDC margin deposit on Phoenix (skipped when your idle Phoenix margin already covers it)
+              and a Phoenix market short at 1× to {formatInteger(MAX_HEDGE_LEVERAGE)}×, capped by Phoenix&apos;s live
+              leverage tiers. Both legs in one transaction. If any part fails, neither leg executes; a failed
+              transaction can still cost its network fee. The short is the size you enter at Phoenix&apos;s mark,
+              rounded down to whole lots, and must fill completely within{" "}
+              {formatPercent(HEDGE_SLIPPAGE_BPS / 10_000, { decimals: 0 })} of the mark; the swap buys that notional of
+              the coin within {formatPercent(HEDGE_SLIPPAGE_BPS / 10_000, { decimals: 0 })} of its quote, and FundFlow
+              refuses a quote more than {formatPercent(MAX_HEDGE_MISMATCH, { decimals: 0 })} off the short. Before your
+              wallet is asked, FundFlow checks your USDC and SOL, the funding, Phoenix&apos;s leverage limit and the exit
+              liquidity, and that the transaction succeeds in a simulation and fits Solana&apos;s limits (
+              {formatInteger(MAX_TRANSACTION_BYTES)} bytes, {formatInteger(MAX_TRANSACTION_ACCOUNTS)} accounts; FundFlow
+              keeps it at {formatInteger(HEDGE_TARGET_BYTES)} bytes or less, using its Phoenix lookup table and
+              Jupiter routes with fewer accounts, so your wallet&apos;s own checks pass). It sets an explicit
+              compute-unit limit, compute-unit price and loaded-accounts-data limit. On Sign it rebuilds the
+              transaction fresh and simulates it once more; if that fails, your wallet never opens. Your wallet only
+              signs: FundFlow sends through its own RPC with preflight checks, never sends a signature twice, and
+              doesn&apos;t send one that waited in your wallet longer than{" "}
+              {formatInteger(WALLET_MAX_MS / 1000)} seconds. If a send&apos;s outcome is unclear, it checks the chain
+              before any retry; a pool that fails is routed around on Try again.
             </li>
           )}
           {ONE_CLICK && (
             <li>
               <b className="font-semibold text-foreground">Track and close.</b> Portfolio pairs each Phoenix short with
               the spot it bought, read from the transactions that opened it, and shows the funding earned, fees, net PnL,
-              net delta, leverage, liquidation price and margin health; equity is recorded every hour. Close takes two
-              signatures too, short first: buy the short back reduce-only and withdraw its margin, then sell the coin on
-              Jupiter. If the sale doesn&apos;t go through, you can retry it or keep the coin. FundFlow withdraws with
-              Phoenix&apos;s plain withdrawal instruction, so it doesn&apos;t pay the 0.50 USDC fee Phoenix&apos;s own
-              app charges for immediate withdrawals; idle margin on Phoenix can be withdrawn the same way from Portfolio.
+              net delta, leverage, liquidation price and margin health; equity is recorded every hour. Closing is one
+              transaction too: buy the short back reduce-only, withdraw the hedge&apos;s margin and result, and sell the
+              coin on Jupiter (never more than your wallet holds). FundFlow withdraws with Phoenix&apos;s plain
+              withdrawal instruction, so it doesn&apos;t pay the 0.50 USDC fee Phoenix&apos;s own app charges for
+              immediate withdrawals; idle margin on Phoenix can be withdrawn the same way from Portfolio. A coin an
+              earlier two-signature hedge left without its short shows as Not hedged, with one Sell for USDC
+              transaction.
+            </li>
+          )}
+          {ONE_CLICK && (
+            <li>
+              <b className="font-semibold text-foreground">Verification status.</b> Atomic opening and closing is tested
+              on recorded API responses and simulation; a live mainnet open and close from a wallet is still pending
+              manual verification.
             </li>
           )}
           <li>
@@ -688,8 +722,8 @@ export default function MethodologyPage() {
           Real transactions
         </h2>
         <p className={LEAD}>
-          Two mainnet transactions FundFlow sent from a real wallet, on Solscan. They were made with the earlier version, which
-          asked for a single signature to open and another to close; FundFlow now asks for two signatures for each.
+          Two mainnet transactions FundFlow sent from a real wallet, on Solscan. They were made with an earlier version of
+          FundFlow, before the current atomic open and close.
         </p>
         <ul className="mt-2 flex flex-col gap-1 text-sm">
           {REAL_TRANSACTIONS.map((t) => (
@@ -705,6 +739,19 @@ export default function MethodologyPage() {
               </a>
             </li>
           ))}
+        </ul>
+      </section>
+
+      <section aria-labelledby="method-roadmap" className={SECTION}>
+        <h2 id="method-roadmap" className={H2}>
+          Roadmap (not live)
+        </h2>
+        <p className={LEAD}>Planned, not part of FundFlow today.</p>
+        <ul className="mt-2 flex list-disc flex-col gap-2 pl-5 text-sm text-muted-foreground">
+          <li>Atomic position rebalancing.</li>
+          <li>Leverage adjustments up to 5× where the venue supports it.</li>
+          <li>Telegram alerts, funding reversal alerts and liquidation warnings.</li>
+          <li>Automated position management.</li>
         </ul>
       </section>
 

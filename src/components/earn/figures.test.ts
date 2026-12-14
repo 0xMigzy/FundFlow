@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { cardFigures, checksPassed, costAt, ticketFees } from "@/components/earn/figures";
+import { checksPassed, costAt, ticketFees } from "@/components/earn/figures";
 import type { CheckLine, CheckState } from "@/components/scanner/check-list";
 import type { SpotRow } from "@/lib/scanner-model";
 
@@ -31,19 +31,13 @@ describe("costAt", () => {
   });
 });
 
-describe("cardFigures", () => {
-  it("is funding before fees on spot plus margin", () => {
-    const f = cardFigures(row("a"), 1000, 2);
-    expect(f.perDayUsd).toBeCloseTo(0.24, 9);
-    // $87.60 a year on $1,500 of capital.
-    expect(f.aprOnCapital).toBeCloseTo(87.6 / 1500, 6);
-  });
-});
-
 describe("ticketFees", () => {
   it("adds half of Phoenix's round trip to the swap's price impact for the entry", () => {
     const f = ticketFees(row("a"), 1000, 2, 0.001, null);
     expect(f.perpFeesUsd).toBeCloseTo(1.2, 9);
+    // 20 bps in all, 12 of them Phoenix's: the Jupiter round trip is the other 8.
+    expect(f.feesUsd).toBeCloseTo(2, 9);
+    expect(f.spotFeesUsd).toBeCloseTo(0.8, 9);
     expect(f.priceImpactUsd).toBeCloseTo(1, 9);
     expect(f.entryCostUsd).toBeCloseTo(1.6, 9);
     expect(f.marginUsd).toBeCloseTo(500, 9);

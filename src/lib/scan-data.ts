@@ -8,10 +8,9 @@ import { getDb } from "@/lib/db";
 import { loadFundingIntervals, NO_INTERVALS } from "@/lib/funding-intervals";
 import { loadFundingWeeks } from "@/lib/funding-weeks";
 import { HISTORY_HOURS, latestHours, loadHourlyWeeks } from "@/lib/history";
-import { getMarketData, getMarketMedians, getSpotRows } from "@/lib/market-data";
+import { getMarketData, getMarketMedians } from "@/lib/market-data";
 import { otherVenueMarkets } from "@/lib/other-venues";
 import { buildScanData, encodeScanData, type ScanData, type ScanWire } from "@/lib/scan-routes";
-import { SPOT_PERP_VENUE_ID } from "@/lib/venues";
 
 const HOUR = 3600;
 
@@ -74,13 +73,12 @@ async function getStoredWeeks(): Promise<StoredWeeks> {
  */
 export async function getScanData(): Promise<ScanData> {
   const db = getDb();
-  const [data, other, intervals, stored, medians, spot, logos] = await Promise.all([
+  const [data, other, intervals, stored, medians, logos] = await Promise.all([
     getMarketData(),
     getOtherPerpTickers().catch(unavailable("Other venues' CoinGecko tickers", { tickers: [] as PerpTicker[], fetchedAt: null })),
     db ? loadFundingIntervals(db).catch(missingTable(NO_INTERVALS)) : NO_INTERVALS,
     getStoredWeeks().catch(unavailable("Stored funding history", { weeks: {}, historyAt: null } as StoredWeeks)),
     getMarketMedians().catch(unavailable("Market median", {} as Record<string, Benchmark>)),
-    getSpotRows().catch(unavailable("Earn's rows", null)),
     getExchangeLogos().catch(unavailable("CoinGecko exchange logos", {} as Record<string, string>)),
   ]);
   const { venues, markets } = buildScanData({
@@ -89,7 +87,6 @@ export async function getScanData(): Promise<ScanData> {
     logos,
     medians,
     weeks: stored.weeks,
-    earnKeys: new Set(spot?.rows.filter((r) => r.venue.id === SPOT_PERP_VENUE_ID).map((r) => r.key) ?? []),
     now: new Date(),
   });
   return { fetchedAt: data.fetchedAt, venues, markets, historyAt: stored.historyAt };

@@ -21,7 +21,7 @@ import {
   type Instruction,
 } from "@solana/kit";
 
-import { MAX_TRANSACTION_BYTES } from "@/lib/hedge-tx";
+import { MAX_TRANSACTION_BYTES } from "@/lib/math";
 
 /** A lookup table holds up to 256 addresses. */
 export const MAX_LOOKUP_TABLE_ADDRESSES = 256;

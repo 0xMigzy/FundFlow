@@ -2,17 +2,22 @@ import { describe, expect, it } from "vitest";
 
 import {
   breakEvenLabel,
+  CASH_CARRY_MIN_APR,
+  carryRows,
+  DEFAULT_CARRY_FILTERS,
   earnReturn,
   EXAMPLE_HOLD_DAYS,
+  featuredRow,
   freshnessBySource,
+  fundingAprOf,
   freshnessOf,
   fundingBasisLabel,
   holdExample,
   lastingLabel,
+  netRocOf,
   riskLabel,
   riskRank,
   rowEstimates,
-  scannerRows,
   sortRows,
   SOURCE_EXPECTED_MS,
   stableOrder,
@@ -160,26 +165,6 @@ describe("lastingLabel", () => {
   });
 });
 
-describe("scannerRows", () => {
-  // e: 0.004%/h less 40 bps of fees nets 27 bps over 7 days; f: 0.003%/h without fees; g nets below zero at 7 days, above at 90.
-  const e = row({ key: "k-e", hourlyRate: 0.00004, feesBps: 40, grade: "A" });
-  const f = row({ key: "k-f", hourlyRate: 0.00003, grade: "A" });
-  const g = row({ key: "k-g", hourlyRate: 0.00001, feesBps: 50, grade: "A" });
-  const c = row({ key: "k-c", hourlyRate: 0.001, grade: "C" });
-  // Live rate high, 7-day average negative: not listed.
-  const turned = row({ key: "k-t", hourlyRate: 0.001, avgHourlyRate: -0.00001, grade: "A" });
-
-  it("lists the rows that net above zero over 7 days, whatever the hold", () => {
-    for (const hold of [7, 30, 90]) expect(scannerRows([g, turned, e, f, c], hold).map((r) => r.key).sort()).toEqual(["k-c", "k-e", "k-f"]);
-  });
-
-  it("sorts by risk grade, then Net APR at the hold", () => {
-    expect(scannerRows([c, e, f], 7).map((r) => r.key)).toEqual(["k-f", "k-e", "k-c"]);
-    // Over 30 days e's fees weigh less: 35.04% − 4.87% beats 26.28%.
-    expect(scannerRows([c, e, f], 30).map((r) => r.key)).toEqual(["k-e", "k-f", "k-c"]);
-  });
-});
-
 describe("sortRows", () => {
   // a and b: same funding, b pays back 10% of fees (negative return). c and d: same return on capital.
   // a and d: same break-even and grade. c: no break-even figure, no grade.
@@ -305,5 +290,73 @@ describe("holdExample", () => {
     expect(holdExample({ holdDays: 7, fundingUsd: 0.0252, feesUsd: 0.0284, netUsd: -0.0032, breakEvenDays: 7.9 })).toBe(
       "Hold 7 days: earn $0.025 funding · fees $0.028 · net −$0.0032 · fees paid back in 7.9 days"
     );
+  });
+});
+
+describe("Cash & carry rows", () => {
+  // 0.000005/h is 4.38% APR, 0.00001/h 8.76%, 0.00003/h 26.28%: below, above and well above the 5% default.
+  const carry = (fields: Partial<RowFields> & { key: string }, extra: Partial<SpotRow> = {}): SpotRow => ({ ...row(fields), flags: [], ...extra });
+  const low = carry({ key: "k-low", symbol: "LOW", hourlyRate: 0.000005 });
+  const mid = carry({ key: "k-mid", symbol: "MID", hourlyRate: 0.00001, grade: "B" });
+  const high = carry({ key: "k-high", symbol: "HIGH", hourlyRate: 0.00003, grade: "B" });
+  const safe = carry({ key: "k-safe", symbol: "SAFE", hourlyRate: 0.00001, grade: "A" });
+  // Live rate far above the threshold, 7-day average below it: the average decides.
+  const spike = carry({ key: "k-spike", symbol: "SPIKE", hourlyRate: 0.001, avgHourlyRate: 0.000004 });
+  const thin = carry({ key: "k-thin", symbol: "THIN", hourlyRate: 0.00003, grade: "A" }, { flags: ["thinBook"] });
+  const stock = carry({ key: "k-stock", symbol: "NVDA", hourlyRate: 0.00003, grade: "C" }, { asset: { key: "rwa:nvda", kind: "rwa", symbol: "NVDA", name: "Nvidia", image: "" } });
+  const all = [low, mid, high, safe, spike, thin, stock];
+  const keys = (rows: readonly SpotRow[]) => rows.map((r) => r.key);
+  const recommended = { key: "recommended" as const, dir: "desc" as const };
+
+  it("reads funding APR from the 7-day average, and net ROC after fees at the 7-day example", () => {
+    expect(fundingAprOf(spike)).toBeCloseTo(0.03504, 10);
+    const fees = carry({ key: "k-fees", hourlyRate: 0.00003, feesBps: 40 });
+    expect(netRocOf(fees)).toBeCloseTo(earnReturn(fees, EXAMPLE_HOLD_DAYS).returnOnCapital!, 12);
+    // A 26.28% funding APR is 13.14% a year on the $2 of capital per $1 hedged at 1×, before fees.
+    expect(netRocOf(high)).toBeCloseTo(0.1314, 10);
+    // At 2× the margin halves: $1.50 per $1 hedged.
+    expect(netRocOf(high, 2)).toBeCloseTo(0.2628 / 1.5, 10);
+  });
+
+  it("lists only markets at or above the 5% default minimum funding APR", () => {
+    expect(CASH_CARRY_MIN_APR).toBe(0.05);
+    expect(keys(carryRows(all, DEFAULT_CARRY_FILTERS, [], recommended)).sort()).toEqual(["k-high", "k-mid", "k-safe", "k-stock", "k-thin"]);
+  });
+
+  it("follows a changed threshold both ways", () => {
+    expect(keys(carryRows(all, { ...DEFAULT_CARRY_FILTERS, minApr: 0.2 }, [], recommended)).sort()).toEqual(["k-high", "k-stock", "k-thin"]);
+    expect(keys(carryRows(all, { ...DEFAULT_CARRY_FILTERS, minApr: 0 }, [], recommended))).toHaveLength(all.length);
+  });
+
+  it("filters by search, category, watchlist and hedgeable-only", () => {
+    const filters = { ...DEFAULT_CARRY_FILTERS, minApr: 0 };
+    expect(keys(carryRows(all, { ...filters, query: "nvi" }, [], recommended))).toEqual(["k-stock"]);
+    expect(keys(carryRows(all, { ...filters, category: "tradfi" }, [], recommended))).toEqual(["k-stock"]);
+    expect(keys(carryRows(all, { ...filters, category: "crypto" }, [], recommended))).not.toContain("k-stock");
+    expect(keys(carryRows(all, { ...filters, watchOnly: true }, ["coin:MID", "rwa:nvda"], recommended)).sort()).toEqual(["k-mid", "k-stock"]);
+    expect(keys(carryRows(all, { ...filters, watchOnly: true }, [], recommended))).toEqual([]);
+    expect(keys(carryRows(all, { ...filters, hedgeableOnly: true }, [], recommended))).not.toContain("k-thin");
+  });
+
+  it("recommends lower risk first, then the better net return on capital", () => {
+    expect(keys(carryRows([mid, high, safe], DEFAULT_CARRY_FILTERS, [], recommended))).toEqual(["k-safe", "k-high", "k-mid"]);
+    expect(keys(carryRows([mid, high, safe], DEFAULT_CARRY_FILTERS, [], { key: "apr", dir: "asc" }))).toEqual(["k-mid", "k-safe", "k-high"]);
+  });
+
+  it("features the lowest-risk open, unflipped market that nets above zero over 7 days", () => {
+    expect(featuredRow([mid, high, safe])?.key).toBe("k-safe");
+    // A thin book can be featured (its risk shows); a closed market or flipped funding can't.
+    expect(featuredRow([thin, high])?.key).toBe("k-thin");
+    const closed = { ...thin, flags: ["marketClosed" as const] };
+    const flipped = { ...thin, key: "k-flip", flags: ["fundingFlipped" as const] };
+    expect(featuredRow([closed, flipped, high])?.key).toBe("k-high");
+    // Fees the 7-day example can't pay back: not featured.
+    const costly = carry({ key: "k-costly", hourlyRate: 0.00001, feesBps: 500 });
+    expect(featuredRow([costly])).toBeNull();
+  });
+
+  it("features nothing when no market meets the minimum", () => {
+    expect(featuredRow([low, spike])).toBeNull();
+    expect(featuredRow([])).toBeNull();
   });
 });

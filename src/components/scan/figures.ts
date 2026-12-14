@@ -1,10 +1,21 @@
 // Scan's labels and per-view figures. Rates and spreads come from
-// src/lib/scan-routes.ts; everything here is wording, counts and freshness.
+// src/lib/scan-routes.ts and src/lib/earn-view.ts; everything here is
+// wording, counts, freshness, inputs and stored page state.
 import type { Benchmark } from "@/lib/benchmark";
-import { freshnessOf, type Freshness } from "@/lib/earn-view";
+import {
+  freshnessBySource,
+  freshnessOf,
+  fundingBasisLabel,
+  type CarrySortKey,
+  type Freshness,
+  type FreshnessSource,
+  type SortDir,
+  type SourceFreshness,
+} from "@/lib/earn-view";
 import { LASTING_BAND, PHOENIX_ONLY_RATIO } from "@/lib/hedge-checks";
 import { formatAge, formatInteger, fundingAprFromHourlyRate, secondsSince } from "@/lib/math";
 import type { RouteType, RouteWarning, ScanSortKey, ScanVenue } from "@/lib/scan-routes";
+import type { Flag, SpotRow } from "@/lib/scanner-model";
 
 export type CriticalWarning = Exclude<RouteWarning, "limitedHistory">;
 
@@ -128,4 +139,133 @@ export function sumKnown(values: readonly (number | null)[]): { total: number; c
     count += 1;
   }
   return count === 0 ? null : { total, count };
+}
+
+// ---------------------------------------------------------------------------
+// Tabs
+
+export type ScanTab = "carry" | "perp";
+
+/** `?tab=carry` or `?tab=perp` (or a stored tab); null for anything else. */
+export function parseScanTab(value: unknown): ScanTab | null {
+  return value === "carry" || value === "perp" ? value : null;
+}
+
+// ---------------------------------------------------------------------------
+// Minimum APR inputs
+
+/** The most a minimum APR input accepts either way, in percent. */
+const MAX_PERCENT_INPUT = 10_000;
+
+/** "5", " 12.5 % ", "0,5" or "-2" as a fraction (0.05, 0.125, 0.005, −0.02); null while it isn't a number in range. */
+export function parsePercentInput(text: string): number | null {
+  const cleaned = text.trim().replace(/%$/, "").trim().replace(",", ".").replace("−", "-");
+  if (!/^-?(\d+\.?\d*|\.\d+)$/.test(cleaned)) return null;
+  const percent = Number(cleaned);
+  if (!Number.isFinite(percent) || Math.abs(percent) > MAX_PERCENT_INPUT) return null;
+  return percent / 100;
+}
+
+/** A fraction as the input's text in percent, up to two decimals: 0.05 → "5", 0.125 → "12.5", −0.02 → "-2". */
+export function percentInputText(fraction: number): string {
+  const percent = Number((fraction * 100).toFixed(2));
+  return String(percent === 0 ? 0 : percent);
+}
+
+// ---------------------------------------------------------------------------
+// Cash & carry
+
+/** The funding basis under a Funding APR: "7d avg" (or "18h avg" with less history), "now" without history. */
+export function fundingBasisText(row: Pick<SpotRow, "avgDays">): string {
+  const basis = fundingBasisLabel(row);
+  return basis === "now" ? "now" : `${basis} avg`;
+}
+
+/** Critical market warnings in a fixed order. */
+const FLAG_ORDER: readonly Flag[] = ["marketClosed", "fundingFlipped", "thinBook"];
+
+export const FLAG_LABEL: Record<Flag, string> = {
+  thinBook: "Thin book",
+  marketClosed: "Market closed",
+  fundingFlipped: "Funding flipped",
+};
+
+/** A row's warnings as short labels: "Market closed", "Funding flipped", "Thin book". */
+export function flagLabels(flags: readonly Flag[]): string[] {
+  return FLAG_ORDER.filter((f) => flags.includes(f)).map((f) => FLAG_LABEL[f]);
+}
+
+export type CarrySort = { key: CarrySortKey; dir: SortDir };
+
+export const DEFAULT_CARRY_SORT: CarrySort = { key: "recommended", dir: "desc" };
+
+/** The sort menu: each option's key and the direction it sorts in. */
+export const CARRY_SORT_OPTIONS: readonly (CarrySort & { label: string })[] = [
+  { key: "recommended", dir: "desc", label: "Recommended" },
+  { key: "apr", dir: "desc", label: "Funding APR" },
+  { key: "roc", dir: "desc", label: "Est. net ROC" },
+  { key: "breakEven", dir: "asc", label: "Break-even" },
+  { key: "risk", dir: "asc", label: "Risk" },
+  { key: "asset", dir: "asc", label: "Market" },
+];
+
+/** A column header click: the same column flips direction; another one starts in its menu direction. */
+export function nextCarrySort(current: CarrySort, key: Exclude<CarrySortKey, "recommended">): CarrySort {
+  if (current.key === key) return { key, dir: current.dir === "asc" ? "desc" : "asc" };
+  return { key, dir: CARRY_SORT_OPTIONS.find((o) => o.key === key)!.dir };
+}
+
+const CARRY_SOURCE_LABEL: Record<FreshnessSource, string> = {
+  market: "Phoenix funding and prices",
+  quotes: "Jupiter round-trip quotes",
+  history: "Stored funding history",
+};
+
+export type CarrySourceState = { source: FreshnessSource; label: string; state: Freshness; updatedAt: number };
+
+/** Each of Cash & carry's sources with data behind the rows (Phoenix's market data, Jupiter's quotes, stored history) and how fresh it is at `nowMs`. */
+export function carrySources(freshness: SourceFreshness, nowMs: number): CarrySourceState[] {
+  const states = freshnessBySource(freshness, nowMs);
+  return (Object.keys(CARRY_SOURCE_LABEL) as FreshnessSource[]).flatMap((source) => {
+    const state = states[source];
+    const updatedAt = freshness[source];
+    return state === null || updatedAt === null ? [] : [{ source, label: CARRY_SOURCE_LABEL[source], state, updatedAt }];
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Stored page state (sessionStorage, src/components/use-session-state.ts)
+
+/**
+ * A stored object read back against `defaults`: each field of the stored
+ * value's own type (and, for `choices`, one of them) is kept, any other
+ * field takes its default. Null unless the stored value is an object.
+ */
+export function parseStored<T extends Record<string, unknown>>(
+  stored: unknown,
+  defaults: T,
+  choices: { [K in keyof T]?: readonly T[K][] } = {}
+): T | null {
+  if (typeof stored !== "object" || stored === null || Array.isArray(stored)) return null;
+  const source = stored as Record<string, unknown>;
+  const out = { ...defaults };
+  for (const key of Object.keys(defaults) as (keyof T & string)[]) {
+    const value = source[key];
+    const allowed = choices[key];
+    if (typeof value !== typeof defaults[key] || (allowed && !allowed.includes(value as T[typeof key]))) continue;
+    if (typeof value === "number" && !Number.isFinite(value)) continue;
+    out[key] = value as T[typeof key];
+  }
+  return out;
+}
+
+/** A stored list of strings; null for anything else. */
+export function parseStringList(stored: unknown): string[] | null {
+  return Array.isArray(stored) && stored.every((s) => typeof s === "string") ? stored : null;
+}
+
+/** A stored record of strings by string; null for anything else. */
+export function parseStringRecord(stored: unknown): Record<string, string> | null {
+  if (typeof stored !== "object" || stored === null || Array.isArray(stored)) return null;
+  return Object.values(stored).every((v) => typeof v === "string") ? (stored as Record<string, string>) : null;
 }

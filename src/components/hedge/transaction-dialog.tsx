@@ -1,12 +1,12 @@
 "use client";
 
-import { useEffect, useEffectEvent, useReducer, useState } from "react";
+import { useEffect, useEffectEvent, useReducer, useRef, useState } from "react";
 import { useConnection, useWallet } from "@solana/wallet-adapter-react";
-import Link from "next/link";
+import { ChevronDown, CircleCheck } from "lucide-react";
 import { cn } from "cn";
 
-import { logHedgeAttempt } from "@/components/hedge/attempt-log";
-import { transactionFromBase64, waitForConfirmation } from "@/components/hedge/send";
+import { logHedgeAttempt, type HedgeAttemptEvent } from "@/components/hedge/attempt-log";
+import { signatureOf, transactionFromBase64, waitForConfirmation } from "@/components/hedge/send";
 import { RemoteLogo } from "@/components/remote-logo";
 import { Button, buttonVariants } from "@/components/ui/button";
 import {
@@ -19,40 +19,40 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import {
+  ATOMIC_NOTE,
   buildRequest,
   checkRequest,
   hedgeFlow,
   isExpiredSendError,
-  isHolding,
+  isPreflightRefusal,
   isWalletRejection,
+  NETWORK_FEE_NOTE,
   parseBuildResponse,
   parseSimulationCheck,
   recordRequest,
   signedTooLate,
   solscanTransactionUrl,
   startFlow,
-  stepStatuses,
-  unhedgedMessage,
+  type FlowBuild,
   type FlowEvent,
   type FlowName,
   type FlowParams,
   type FlowState,
-  type HedgeStep,
-  type StepBuild,
 } from "@/lib/hedge-flow";
-import { formatTokenAmount, sumTokenUnits } from "@/lib/math";
+import { formatInteger, formatUnits, HEDGE_TARGET_BYTES, MAX_TRANSACTION_BYTES } from "@/lib/math";
 import { PHOENIX_ACTIVATE_URL } from "@/lib/phoenix";
 
 const RECORD_TRIES = 10;
 const RECORD_GAP_MS = 3_000;
-const TOKEN_DECIMALS_SHOWN = 6;
+const SOL_DECIMALS = 9;
 
-/** "Two signatures, a few seconds apart": shown in every two-step dialog. */
-export const TWO_SIGNATURES_NOTE = "Two signatures, a few seconds apart. Between them, the price can move slightly.";
+export const sol = (lamports: number) => `${formatUnits(BigInt(lamports), SOL_DECIMALS)} SOL`;
+
+const PREFLIGHT_REFUSED = "Solana refused the transaction in its final check, so nothing was sent.";
 
 /**
- * Tells FundFlow about a landed step; /api/hedges reads it from the chain and
- * answers 202 until the RPC (and Phoenix, for a trade) shows it.
+ * Tells FundFlow about the landed transaction; /api/hedges reads it from the
+ * chain and answers 202 until the RPC (and Phoenix, for a trade) shows it.
  */
 async function record(body: Record<string, unknown>, signal: AbortSignal): Promise<boolean> {
   for (let i = 0; i < RECORD_TRIES && !signal.aborted; i++) {
@@ -69,20 +69,7 @@ async function record(body: Record<string, unknown>, signal: AbortSignal): Promi
   return false;
 }
 
-/** What the person holds without a short: from this dialog's builds, else what the page knows. */
-function heldText(state: FlowState, symbol: string, held: string | undefined): string {
-  const spot = state.landed.find((l) => l.step === "openSpot")?.build;
-  const units =
-    "build" in state && state.build?.step === "closeSpot"
-      ? { raw: state.build.quote.tokensInUnits, decimals: state.build.quote.decimals, about: false }
-      : spot?.step === "openSpot"
-        ? { raw: spot.quote.tokensOutUnits, decimals: spot.quote.decimals, about: true }
-        : null;
-  if (units) return `${units.about ? "about " : ""}${formatTokenAmount(sumTokenUnits([units.raw], units.decimals), TOKEN_DECIMALS_SHOWN)} ${symbol}`;
-  return held ?? `your ${symbol}`;
-}
-
-/** "Earn [logo] SOL": the dialog's title, the token beside the action. */
+/** "Open hedge [logo] SOL": the dialog's title, the token beside the action. */
 export function TokenTitle({ action, symbol, image }: { action: string; symbol: string; image?: string | null }) {
   return (
     <span className="flex items-center gap-2">
@@ -94,18 +81,15 @@ export function TokenTitle({ action, symbol, image }: { action: string; symbol: 
 }
 
 /**
- * Opening or closing a hedge in two signatures (or withdrawing margin in one):
- * each step is built and checked on the server → previewed → built fresh on
- * Sign → simulated once more → signed in the wallet (signTransaction only) →
- * sent through /api/rpc with preflight → confirmed → recorded. The next step
- * is built only once the previous one is recorded. `start` opens it part-way
- * (from Portfolio: the short or the sale still to do).
+ * Opening or closing a hedge (both legs) or withdrawing idle margin, in ONE
+ * transaction and one signature: built and checked on the server → previewed →
+ * built fresh on Sign → simulated once more (only a pass opens the wallet) →
+ * signed in the wallet (signTransaction only) → sent through /api/rpc with
+ * preflight → confirmed on-chain → recorded.
  */
-export function TwoStepDialog({
+export function TransactionDialog({
   flow,
-  start,
   params,
-  displaySymbol,
   title,
   description,
   open,
@@ -116,56 +100,46 @@ export function TwoStepDialog({
   canSign = true,
   unavailable,
   blockedActions,
-  held,
   done,
+  doneActions,
   onRecorded,
-  onKept,
   className,
 }: {
   flow: FlowName;
-  start?: { step: HedgeStep; auto?: boolean };
   /** The market, size and leverage every build asks for. */
   params: FlowParams;
-  /** The coin as people know it ("BONK" for Phoenix's kBONK market); the market symbol when they're the same. */
-  displaySymbol?: string;
   title: React.ReactNode;
   description: React.ReactNode;
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  /** Shown above the steps: choices that change `params` re-quote the first step. */
+  /** Shown above the flow: choices that change `params` re-quote. */
   header?: (state: FlowState) => React.ReactNode;
-  preview: (build: StepBuild) => React.ReactNode;
-  /** The preview's main button for this step: "Earn", "Close"… */
-  signLabel: (step: HedgeStep) => string;
+  preview: (build: FlowBuild) => React.ReactNode;
+  /** The preview's main button: "Sign and open", "Sign and close", "Withdraw". */
+  signLabel: string;
   /** False while a confirmation the preview asks for isn't ticked yet: the main button stays off. */
   canSign?: boolean;
-  /** Why the first step can't be quoted right now: shown instead of it. */
+  /** Why these choices can't be quoted right now: shown instead of the flow. */
   unavailable?: string | null;
   /** Extra ways out of a refusal, by the server's kind ("leverage", "leverageChanged"…). */
   blockedActions?: (kind: string) => React.ReactNode;
-  /** What the person holds, as the page knows it ("0.52 SOL"), for a dialog opened part-way. */
-  held?: string;
-  done: (state: FlowState) => React.ReactNode;
-  /** Each recorded step: the page reloads what it shows. */
+  /** What the landed transaction did, from its build. */
+  done: (build: FlowBuild) => React.ReactNode;
+  /** Ways on from the finished flow ("View position"), beside Close. */
+  doneActions?: React.ReactNode;
+  /** The transaction is recorded: the page reloads what it shows. */
   onRecorded?: () => void;
-  onKept?: () => void;
   className?: string;
 }) {
-  const [state, dispatch] = useReducer(hedgeFlow, null, () => startFlow(flow, start?.step, start?.auto));
+  const [state, dispatch] = useReducer(hedgeFlow, flow, startFlow);
   const busy = state.phase === "signing" || state.phase === "confirming" || (state.phase === "recording" && !state.stalled);
-  // New choices (another size or leverage) drop the first step's quote on screen for a fresh one.
+  // New choices (another size or leverage) drop the quote on screen for a fresh one.
   const paramsKey = JSON.stringify(params);
   const [quotedFor, setQuotedFor] = useState(paramsKey);
   if (quotedFor !== paramsKey) {
     setQuotedFor(paramsKey);
-    if (state.landed.length === 0 && !isHolding(state)) dispatch({ type: "requote" });
+    dispatch({ type: "requote" });
   }
-  // "Keep it": nothing is stored; the dialog closes and Portfolio keeps the token as unhedged with a Sell button.
-  const keep = () => {
-    dispatch({ type: "recover", action: "keep" });
-    onKept?.();
-    onOpenChange(false);
-  };
 
   return (
     <Dialog
@@ -187,16 +161,14 @@ export function TwoStepDialog({
             state={state}
             dispatch={dispatch}
             params={params}
-            symbol={displaySymbol ?? params.symbol}
             preview={preview}
             signLabel={signLabel}
             canSign={canSign}
             unavailable={unavailable ?? null}
             blockedActions={blockedActions}
-            held={held}
             done={done}
+            doneActions={doneActions}
             onRecorded={onRecorded}
-            onKeep={keep}
           />
         )}
       </DialogContent>
@@ -208,44 +180,44 @@ function Flow({
   state,
   dispatch,
   params,
-  symbol,
   preview,
   signLabel,
   canSign,
   unavailable,
   blockedActions,
-  held,
   done,
+  doneActions,
   onRecorded,
-  onKeep,
 }: {
   state: FlowState;
   dispatch: (event: FlowEvent) => void;
   params: FlowParams;
-  symbol: string;
-  preview: (build: StepBuild) => React.ReactNode;
-  signLabel: (step: HedgeStep) => string;
+  preview: (build: FlowBuild) => React.ReactNode;
+  signLabel: string;
   canSign: boolean;
   unavailable: string | null;
   blockedActions?: (kind: string) => React.ReactNode;
-  held?: string;
-  done: (state: FlowState) => React.ReactNode;
+  done: (build: FlowBuild) => React.ReactNode;
+  doneActions?: React.ReactNode;
   onRecorded?: () => void;
-  onKeep: () => void;
 }) {
   const { connection } = useConnection();
   const { publicKey, signTransaction } = useWallet();
   const wallet = publicKey?.toBase58() ?? null;
-  // The first step waits while its choices can't be quoted (no size, past the market's limit).
-  const paused = unavailable !== null && state.landed.length === 0 && !isHolding(state);
+  const paused = unavailable !== null && (state.phase === "quoting" || state.phase === "preview" || state.phase === "blocked");
   const build = wallet && !paused ? buildRequest(state, wallet, params) : null;
   const buildKey = build ? JSON.stringify(build) : null;
   const recording = recordRequest(state);
   const recordKey = recording ? JSON.stringify(recording) : null;
   // The last check's own refusal kind ("leverageChanged"), which the flow files under "simulation".
   const [checkKind, setCheckKind] = useState<string | null>(null);
+  // Builds whose transaction went to the wallet: one build is never signed or sent twice (StrictMode, a new wallet object).
+  const signedBuilds = useRef(new WeakSet<FlowBuild>());
+  // The build that landed, for the done screen's words.
+  const [landed, setLanded] = useState<FlowBuild | null>(null);
+  if (state.phase === "recording" && landed !== state.build) setLanded(state.build);
 
-  // Build the step's transaction on the server; it checks and simulates it before answering.
+  // Build the transaction on the server; it checks and simulates it before answering.
   useEffect(() => {
     if (!buildKey) return;
     const { endpoint, body } = JSON.parse(buildKey) as { endpoint: string; body: Record<string, unknown> };
@@ -253,7 +225,7 @@ function Flow({
     fetch(endpoint, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body), signal: controller.signal })
       .then(async (res) => {
         if (res.status === 429) return dispatch({ type: "quoteFailed", message: "Too many quotes in a minute. Wait a moment and try again." });
-        const result = parseBuildResponse(state.step, await res.json().catch(() => null));
+        const result = parseBuildResponse(state.flow, await res.json().catch(() => null));
         dispatch(result ? { type: "quoted", result } : { type: "quoteFailed", message: "Couldn't build the transaction right now. Try again in a moment." });
       })
       .catch(() => {
@@ -299,16 +271,17 @@ function Flow({
   }, [state, dispatch]);
 
   // Sign in the wallet (signTransaction only), then send it ourselves through /api/rpc with preflight on.
+  // Not cancelled by a re-run: the flow ignores whatever no longer fits its phase, and the guard keeps it to one wallet prompt.
   useEffect(() => {
     if (state.phase !== "signing") return;
-    let stale = false;
     const { build } = state;
-    const log = (event: Parameters<typeof logHedgeAttempt>[0]["event"], extra?: { signature?: string; error?: unknown }) =>
-      logHedgeAttempt({ flow: state.flow, step: build.step, event, build, ...extra });
-    (async () => {
+    if (signedBuilds.current.has(build)) return;
+    signedBuilds.current.add(build);
+    const log = (event: HedgeAttemptEvent, extra?: { signature?: string; error?: unknown }) => logHedgeAttempt({ event, build, ...extra });
+    void (async () => {
       if (!signTransaction) {
         log("sendFailed", { error: "wallet can't signTransaction" });
-        return dispatch({ type: "sendFailed", message: "This wallet can't sign transactions here." });
+        return dispatch({ type: "sendFailed", message: "This wallet can't sign transactions here. Nothing was sent." });
       }
       let signed;
       const openedAt = Date.now();
@@ -316,7 +289,6 @@ function Flow({
       try {
         signed = await signTransaction(transactionFromBase64(build.transaction));
       } catch (error) {
-        if (stale) return;
         if (isWalletRejection(error)) {
           log("rejected");
           return dispatch({ type: "rejected" });
@@ -324,34 +296,32 @@ function Flow({
         log("sendFailed", { error });
         return dispatch({ type: "sendFailed", message: `Your wallet couldn't sign: ${error instanceof Error ? error.message : "unknown error"}. Nothing was sent.` });
       }
-      if (stale) return;
-      log("signed");
+      // The transaction's id, from the signed bytes: known even if the send below can't say whether it arrived.
+      const signature = signatureOf(signed);
+      log("signed", { signature });
       // A signature that sat in the wallet too long carries a stale quote and blockhash: build again instead.
       if (signedTooLate({ openedAt, now: Date.now(), expiresAt: build.expiresAt })) {
         log("signedTooLate");
         return dispatch({ type: "signedTooLate" });
       }
       try {
-        const signature = await connection.sendRawTransaction(signed.serialize(), {
-          skipPreflight: false,
-          preflightCommitment: "confirmed",
-          maxRetries: 3,
-        });
+        await connection.sendRawTransaction(signed.serialize(), { skipPreflight: false, preflightCommitment: "confirmed", maxRetries: 3 });
         log("sent", { signature });
-        if (!stale) dispatch({ type: "sent", signature });
+        dispatch({ type: "sent", signature });
       } catch (error) {
-        if (stale) return;
         if (isExpiredSendError(error)) {
           log("sendExpired", { error });
           return dispatch({ type: "sendExpired" });
         }
-        log("sendFailed", { error });
-        dispatch({ type: "sendFailed", message: "Solana refused the transaction, so nothing was sent." });
+        if (isPreflightRefusal(error)) {
+          log("sendFailed", { error });
+          return dispatch({ type: "sendFailed", message: PREFLIGHT_REFUSED });
+        }
+        // A network or RPC error: it may have reached Solana. Its status is read on-chain before anything else.
+        log("sendUncertain", { signature, error });
+        dispatch({ type: "sendUncertain", signature });
       }
     })();
-    return () => {
-      stale = true;
-    };
   }, [state, signTransaction, connection, dispatch]);
 
   // Wait for it to land.
@@ -361,19 +331,19 @@ function Flow({
     const { signature, build } = state;
     waitForConfirmation(connection, signature, Number(build.lastValidBlockHeight), controller.signal)
       .then((outcome) => {
-        logHedgeAttempt({ flow: state.flow, step: build.step, event: outcome === "expired" ? "sendExpired" : outcome, build, signature });
+        logHedgeAttempt({ event: outcome === "expired" ? "sendExpired" : outcome, build, signature });
         dispatch({ type: outcome === "expired" ? "sendExpired" : outcome });
       })
       .catch(() => undefined);
     return () => controller.abort();
   }, [state, connection, dispatch]);
 
-  // Record it; only then is the next step built. The page reloads what it shows, whichever callback it passes now.
+  // Record it. The page reloads what it shows, whichever callback it passes now.
   const recorded = useEffectEvent(() => onRecorded?.());
   useEffect(() => {
     if (!recordKey) return;
     const controller = new AbortController();
-    record(JSON.parse(recordKey) as Record<string, unknown>, controller.signal).then((saved) => {
+    void record(JSON.parse(recordKey) as Record<string, unknown>, controller.signal).then((saved) => {
       if (controller.signal.aborted) return;
       if (!saved) return dispatch({ type: "recordStalled" });
       dispatch({ type: "recorded" });
@@ -382,82 +352,7 @@ function Flow({
     return () => controller.abort();
   }, [recordKey, dispatch]);
 
-  const steps = stepStatuses(state, symbol);
-  const current = steps.find((s) => s.step === state.step);
-  const holding = isHolding(state);
-
-  return (
-    <>
-      {state.flow !== "withdraw" && (
-        <div className="flex flex-col gap-2 border-t pt-3">
-          <ol aria-label="Signatures" className="flex flex-col gap-2">
-            {steps.map((s) => (
-              <li key={s.step} className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">
-                <span className={cn("font-medium", s.status === "Next" && "text-muted-foreground")}>
-                  Step {s.position} of {s.of}: {s.title}
-                </span>
-                <span className="flex items-center gap-3 text-sm text-muted-foreground">
-                  <span>{s.status}</span>
-                  {s.signature && <SolscanLink signature={s.signature} label={s.title} />}
-                </span>
-              </li>
-            ))}
-          </ol>
-          <p className="text-[13px] text-muted-foreground">{TWO_SIGNATURES_NOTE}</p>
-        </div>
-      )}
-      <Body
-        state={state}
-        dispatch={dispatch}
-        symbol={symbol}
-        paused={paused}
-        unavailable={unavailable}
-        preview={preview}
-        signLabel={signLabel}
-        canSign={canSign}
-        blockedActions={(kind) => blockedActions?.(kind === "simulation" ? (checkKind ?? kind) : kind)}
-        held={heldText(state, symbol, held)}
-        done={done}
-        holding={holding}
-        currentTitle={current?.title ?? ""}
-        onKeep={onKeep}
-      />
-    </>
-  );
-}
-
-function Body({
-  state,
-  dispatch,
-  symbol,
-  paused,
-  unavailable,
-  preview,
-  signLabel,
-  canSign,
-  blockedActions,
-  held,
-  done,
-  holding,
-  currentTitle,
-  onKeep,
-}: {
-  state: FlowState;
-  dispatch: (event: FlowEvent) => void;
-  symbol: string;
-  paused: boolean;
-  unavailable: string | null;
-  preview: (build: StepBuild) => React.ReactNode;
-  signLabel: (step: HedgeStep) => string;
-  canSign: boolean;
-  blockedActions: (kind: string) => React.ReactNode;
-  held: string;
-  done: (state: FlowState) => React.ReactNode;
-  holding: boolean;
-  currentTitle: string;
-  onKeep: () => void;
-}) {
-  if (paused && (state.phase === "quoting" || state.phase === "preview" || state.phase === "blocked")) {
+  if (paused) {
     return (
       <>
         <p role="status" className="rounded-lg bg-muted px-3 py-2.5 text-pretty">
@@ -479,10 +374,12 @@ function Body({
       return (
         <>
           {preview(state.build)}
+          <TransactionDetails build={state.build} />
           {state.notice && <Status notice={state.notice} />}
+          <Notes build={state.build} />
           <Footer>
             <Button className="h-11" disabled={!canSign} onClick={() => dispatch({ type: "sign" })}>
-              {signLabel(state.step)}
+              {signLabel}
             </Button>
           </Footer>
         </>
@@ -490,29 +387,33 @@ function Body({
     case "refreshing":
       return (
         <>
-          <Status notice={state.notice}>
-            {holding ? `${currentTitle}: getting a fresh quote, then your wallet opens…` : "Getting a fresh quote before your wallet opens…"}
-          </Status>
+          <Status notice={state.notice}>Getting a fresh quote before your wallet opens…</Status>
           <Footer />
         </>
       );
     case "checking":
       return (
         <>
-          <Status>Checking the transaction once more before your wallet opens…</Status>
+          <Status>Simulating the final transaction before your wallet opens…</Status>
           <Footer />
         </>
       );
     case "signing":
-      return <Status>{currentTitle}: approve it in your wallet…</Status>;
+      return <Status>Approve the transaction in your wallet…</Status>;
     case "confirming":
-      return <Status>Sent. Waiting for Solana to confirm…</Status>;
+      return (
+        <>
+          <Status>Sent. Waiting for Solana to confirm…</Status>
+          <SolscanLink signature={state.signature} />
+        </>
+      );
     case "recording":
       return state.stalled ? (
         <>
           <p role="alert" className="rounded-lg bg-muted px-3 py-2.5 text-pretty">
-            It landed on Solana, but FundFlow can&apos;t see it yet, so the next step waits. Try again in a moment.
+            It landed on Solana, but FundFlow can&apos;t see it yet. Try again in a moment.
           </p>
+          <SolscanLink signature={state.signature} />
           <Footer close="Close">
             <Button className="h-11" onClick={() => dispatch({ type: "retryRecord" })}>
               Try again
@@ -520,23 +421,23 @@ function Body({
           </Footer>
         </>
       ) : (
-        <Status>Confirmed. Saving it to your Portfolio…</Status>
+        <>
+          <Status>Confirmed. Saving it to your Portfolio…</Status>
+          <SolscanLink signature={state.signature} />
+        </>
       );
-    case "blocked":
+    case "blocked": {
+      const kind = state.kind === "simulation" ? (checkKind ?? state.kind) : state.kind;
       return (
         <>
           <p role="alert" className="rounded-lg bg-muted px-3 py-2.5 text-pretty">
             {state.message}
           </p>
           <Footer>
-            {blockedActions(state.kind)}
-            {state.kind === "notActivated" ? (
+            {blockedActions?.(kind)}
+            {kind === "notActivated" ? (
               <ExternalButton href={PHOENIX_ACTIVATE_URL}>Activate on Phoenix</ExternalButton>
-            ) : state.kind === "unhedged" ? (
-              <Link href="/portfolio" className={cn(buttonVariants(), "h-11")}>
-                Open Portfolio
-              </Link>
-            ) : state.kind === "unavailable" ? null : (
+            ) : kind === "unavailable" ? null : (
               <Button className="h-11" onClick={() => dispatch({ type: "requote" })}>
                 Try again
               </Button>
@@ -544,12 +445,14 @@ function Body({
           </Footer>
         </>
       );
+    }
     case "failed":
       return (
         <>
           <p role="alert" className="rounded-lg bg-muted px-3 py-2.5 text-pretty">
             {state.message}
           </p>
+          {state.signature && <SolscanLink signature={state.signature} />}
           <Footer>
             <Button className="h-11" onClick={() => dispatch({ type: "requote" })}>
               Try again
@@ -557,60 +460,71 @@ function Body({
           </Footer>
         </>
       );
-    case "recovery":
-      return (
-        <>
-          <div role="alert" className="flex flex-col gap-1 rounded-lg bg-warning-bg px-3 py-2.5 text-pretty">
-            <p className="font-semibold">{unhedgedMessage(state.flow === "open" ? "spotOnly" : "closing", held)}</p>
-            <p className="text-sm">{state.message}</p>
-          </div>
-          <DialogFooter className="-mx-5 -mb-5 p-4">
-            {state.flow === "open" ? (
-              <>
-                <Button variant="outline" className="h-11" onClick={() => dispatch({ type: "recover", action: "sellBack" })}>
-                  Sell back to USDC
-                </Button>
-                <Button className="h-11" onClick={() => dispatch({ type: "recover", action: "retryShort" })}>
-                  Retry short
-                </Button>
-              </>
-            ) : (
-              <>
-                <Button variant="outline" className="h-11" onClick={onKeep}>
-                  Keep it
-                </Button>
-                <Button className="h-11" onClick={() => dispatch({ type: "recover", action: "retrySell" })}>
-                  Retry sell
-                </Button>
-              </>
-            )}
-          </DialogFooter>
-        </>
-      );
     case "done":
       return (
         <>
-          <p role="status" className="font-medium text-positive">
-            {done(state)}
-          </p>
-          <Footer close="Close" />
+          <div role="status" className="flex items-start gap-3 rounded-lg border border-positive/40 bg-positive-bg px-3 py-3">
+            <CircleCheck aria-hidden="true" className="size-6 shrink-0 text-positive duration-300 animate-in fade-in zoom-in-50" />
+            <p className="font-medium text-pretty">{landed ? done(landed) : "Done."}</p>
+          </div>
+          <SolscanLink signature={state.signature} />
+          <Footer close="Close">{doneActions}</Footer>
         </>
       );
-    case "kept":
-      return <Status>{`Kept: ${symbol} stays in your wallet.`}</Status>;
   }
 }
 
-function SolscanLink({ signature, label }: { signature: string; label: string }) {
+/** What one signature does, and what a failure can cost, beside the Sign button. A withdrawal or a sale alone has one leg. */
+function Notes({ build }: { build: FlowBuild }) {
+  const bothLegs = build.flow === "open" || (build.flow === "close" && build.quote.kind === "hedge");
+  return (
+    <div className="flex flex-col gap-1 text-[13px] text-muted-foreground text-pretty">
+      {bothLegs && <p className="font-medium text-foreground">{ATOMIC_NOTE}</p>}
+      <p>{NETWORK_FEE_NOTE}</p>
+    </div>
+  );
+}
+
+/** The transaction itself: signatures, size, accounts, compute, fee and route. */
+function TransactionDetails({ build }: { build: FlowBuild }) {
+  const q = build.quote;
+  const route = "route" in q ? q.route : null;
+  return (
+    <details className="group rounded-md border text-[13px]">
+      <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between gap-2 px-3 font-medium outline-none focus-visible:ring-3 focus-visible:ring-ring/50 [&::-webkit-details-marker]:hidden">
+        Transaction details
+        <ChevronDown aria-hidden="true" className="size-4 transition-transform duration-200 group-open:rotate-180 motion-reduce:transition-none" />
+      </summary>
+      <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 border-t px-3 py-2.5">
+        <Row term="Wallet signatures">1</Row>
+        <Row term="Size">
+          {formatInteger(q.bytes)} of {formatInteger(MAX_TRANSACTION_BYTES)} bytes
+          <Sub>FundFlow keeps it at or under {formatInteger(HEDGE_TARGET_BYTES)} for wallet checks</Sub>
+        </Row>
+        <Row term="Accounts">
+          {formatInteger(q.staticAccounts)} static + {formatInteger(q.lookupAccounts)} from lookup tables
+        </Row>
+        <Row term="Compute units">
+          {formatInteger(q.unitsConsumed)} used in simulation
+          <Sub>Limit {formatInteger(q.computeUnitLimit)}</Sub>
+        </Row>
+        <Row term="Network fee">{sol(q.networkFeeLamports)}</Row>
+        {route && <Row term="Jupiter route">{route === "direct" ? "Direct" : "Multi-hop"}</Row>}
+      </dl>
+    </details>
+  );
+}
+
+function SolscanLink({ signature }: { signature: string }) {
   return (
     <a
       href={solscanTransactionUrl(signature)}
       target="_blank"
       rel="noopener noreferrer"
-      className="inline-flex min-h-11 items-center font-medium text-foreground underline-offset-4 hover:underline sm:min-h-0"
+      className="inline-flex min-h-11 w-fit items-center font-medium text-foreground underline-offset-4 hover:underline"
     >
-      Solscan
-      <span className="sr-only">: {label} (opens in a new tab)</span>
+      View on Solscan
+      <span className="sr-only"> (opens in a new tab)</span>
       <span aria-hidden="true">&nbsp;↗</span>
     </a>
   );

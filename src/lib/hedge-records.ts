@@ -1,8 +1,11 @@
-// Hedges in Turso, recorded step by step from each landed transaction and
-// Phoenix's record of its fill: the opens (table hedges), the closes
-// (hedge_closes), and hourly equity snapshots for the Portfolio chart
-// (portfolio_snapshots). A hedge opens in two signatures (buy on Jupiter, then
-// short on Phoenix) and closes in two (buy back the short, then sell the spot).
+// Hedges in Turso, recorded from each landed transaction and Phoenix's record
+// of its fill: the opens (table hedges), the closes (hedge_closes), and hourly
+// equity snapshots for the Portfolio chart (portfolio_snapshots). A hedge
+// opens in one transaction (swap, deposit and short) and closes in one
+// (buy-back, withdrawal and sale): both legs carry the same signature. Records
+// from the earlier two-signature flow (states spotOnly and closing, a short or
+// a sale with its own signature) still load, and a close still sells what they
+// hold; nothing creates those states any more.
 import type { Client } from "@libsql/client";
 import { z } from "zod";
 
@@ -13,14 +16,15 @@ import { USDC_DECIMALS, USDC_MINT } from "@/lib/wallet";
 const JUPITER_PROGRAM = "JUP6LkbZbjS1jKKwapdHNy74zcZ3tLUZoi5QNyVTaV4";
 
 /**
- * spotOnly: bought, no short yet (open step 2 missing). open: hedged.
- * closing: short bought back, spot not sold. closed: both legs closed.
- * soldBack: the spot was sold before any short opened.
+ * open: hedged. closed: both legs closed. From the earlier two-signature flow
+ * only (still read, never created): spotOnly, bought without its short;
+ * closing, short bought back with the spot unsold; soldBack, the spot sold
+ * before any short opened.
  */
 export type HedgeState = "spotOnly" | "open" | "closing" | "closed" | "soldBack";
 
 export type HedgeOpen = {
-  /** Step 1's signature: the spot buy. */
+  /** The open's signature (earlier two-signature records: the spot buy's). */
   signature: string;
   wallet: string;
   /** Phoenix market, as CoinGecko writes it (upper case). */
@@ -37,17 +41,17 @@ export type HedgeOpen = {
   /** Short size in base units ("0.16"; "0" before the short). */
   shortSize: string;
   shortEntryUsd: number;
-  /** Phoenix taker fee plus both steps' network fees in dollars at the time. */
+  /** Phoenix taker fee plus the network fee (earlier two-signature records: both fees) in dollars at the time. */
   feesUsd: number;
   networkFeeLamports: number;
   /** Unix seconds. */
   openedAt: number;
-  /** Step 2's signature: the Phoenix short; null until it lands. */
+  /** The Phoenix short's signature: the open's own; on earlier two-signature records the short's, null until it landed. */
   shortSignature: string | null;
 };
 
 export type HedgeClose = {
-  /** Step 1's signature: the short buy-back (a sale back without a short: the sale's). */
+  /** The close's signature (earlier two-signature closes: the buy-back's; a sale back without a short: the sale's). */
   signature: string;
   wallet: string;
   symbol: string;
@@ -64,7 +68,7 @@ export type HedgeClose = {
   networkFeeLamports: number;
   /** Funding the Phoenix position settled over its life; null until Phoenix has indexed the close. */
   realisedFundingUsd: number | null;
-  /** Step 2's signature: the spot sale; null until sold, or when the spot is kept. */
+  /** The sale's signature: the close's own; on earlier two-signature closes null until sold, or when the spot was kept. */
   spotSignature: string | null;
 };
 
@@ -161,42 +165,7 @@ const tokenChange = (tx: Landed, mint: string) => tokenUnits(tx.meta.postTokenBa
 
 const networkFeeUsd = (lamports: number, solPriceUsd: number) => lamportsToSol(lamports) * solPriceUsd;
 
-/** Open step 1: USDC → the spot token on Jupiter. */
-export type SpotBuy = {
-  signature: string;
-  wallet: string;
-  boughtAt: number;
-  /** Tokens received, raw units. */
-  spotUnits: bigint;
-  /** USDC spent, raw units. */
-  costUnits: bigint;
-  feesUsd: number;
-  networkFeeLamports: number;
-};
-
-/**
- * The tokens a landed buy put in the wallet: its balance increase of
- * `spotMint` (wrapped SOL, which Jupiter unwraps into the wallet: Jupiter's
- * output), and the USDC it spent.
- */
-export function spotBuyFromTransaction(transaction: unknown, spotMint: string, solPriceUsd: number): SpotBuy {
-  const tx = parseLanded(transaction);
-  const out = jupiterOutUnits(tx.meta.logMessages);
-  const spotUnits = spotMint === WRAPPED_SOL_MINT ? out : tokenChange(tx, spotMint);
-  const costUnits = -tokenChange(tx, USDC_MINT);
-  if (spotUnits <= BigInt(0) || costUnits <= BigInt(0)) throw new UnrecordableError("The transaction isn't a USDC buy of this market's token.");
-  return {
-    signature: tx.transaction.signatures[0],
-    wallet: feePayer(tx),
-    boughtAt: tx.blockTime,
-    spotUnits,
-    costUnits,
-    feesUsd: networkFeeUsd(tx.meta.fee, solPriceUsd),
-    networkFeeLamports: tx.meta.fee,
-  };
-}
-
-/** Open step 2 or close step 1: a Phoenix market order and the USDC it moved. */
+/** A Phoenix market order (the short, or its buy-back) and the USDC it moved. */
 export type ShortTrade = {
   signature: string;
   wallet: string;
@@ -230,15 +199,7 @@ function shortTrade(transaction: unknown, fill: PhoenixFill, solPriceUsd: number
   };
 }
 
-/** Open step 2: Phoenix's sell fill and the USDC margin deposited with it (Phoenix's deposit log; 0 without a deposit). */
-export const shortOpenFromTransaction = (input: { transaction: unknown; fill: PhoenixFill; solPriceUsd: number }) =>
-  shortTrade(input.transaction, input.fill, input.solPriceUsd, "sell");
-
-/** Close step 1: Phoenix's buy-back fill and the USDC withdrawn with it (Phoenix's withdrawal log). */
-export const shortCloseFromTransaction = (input: { transaction: unknown; fill: PhoenixFill; solPriceUsd: number }) =>
-  shortTrade(input.transaction, input.fill, input.solPriceUsd, "buy");
-
-/** Close step 2 (or a sale back without a short): the spot token → USDC on Jupiter. */
+/** The spot token → USDC on Jupiter: a close's sale, or (earlier records) a sale back without a short. */
 export type SpotSale = {
   signature: string;
   wallet: string;
@@ -293,6 +254,65 @@ export function withdrawalFromTransaction(transaction: unknown): { signature: st
  */
 export function reservedMarginUnits(trade: Pick<ShortTrade, "size" | "priceUsd" | "usdcUnits">, leverage: number | null): bigint {
   return leverage === null ? trade.usdcUnits : usdToUnits((Number(trade.size) * trade.priceUsd) / leverage, USDC_DECIMALS);
+}
+
+/**
+ * A landed one-transaction open: the coins the swap put in the wallet, the
+ * USDC it cost (the wallet's USDC decrease less Phoenix's deposit), Phoenix's
+ * sell fill and the margin the short reserves. Network fee counted once.
+ */
+export function atomicHedgeOpen(input: {
+  transaction: unknown;
+  fill: PhoenixFill;
+  solPriceUsd: number;
+  spot: { symbol: string; spotMint: string; spotDecimals: number };
+  leverage: number | null;
+}): HedgeOpen {
+  const tx = parseLanded(input.transaction);
+  const short = shortTrade(input.transaction, input.fill, input.solPriceUsd, "sell");
+  const out = jupiterOutUnits(tx.meta.logMessages);
+  const spotUnits = input.spot.spotMint === WRAPPED_SOL_MINT ? out : tokenChange(tx, input.spot.spotMint);
+  const costUnits = -tokenChange(tx, USDC_MINT) - short.usdcUnits;
+  if (spotUnits <= BigInt(0) || costUnits <= BigInt(0)) throw new UnrecordableError("The transaction isn't a USDC buy of this market's token with its short.");
+  return {
+    signature: short.signature,
+    wallet: short.wallet,
+    symbol: input.spot.symbol.toUpperCase(),
+    state: "open",
+    spotMint: input.spot.spotMint,
+    spotDecimals: input.spot.spotDecimals,
+    spotUnits: spotUnits.toString(),
+    spotCostUnits: costUnits.toString(),
+    marginUnits: reservedMarginUnits(short, input.leverage).toString(),
+    shortSize: short.size,
+    shortEntryUsd: short.priceUsd,
+    // Phoenix's taker fee and the transaction's network fee (once).
+    feesUsd: short.feesUsd,
+    networkFeeLamports: short.networkFeeLamports,
+    openedAt: short.tradedAt,
+    shortSignature: short.signature,
+  };
+}
+
+/**
+ * A landed one-transaction close: Phoenix's buy-back fill with the USDC
+ * withdrawn, and the coins sold for USDC (Jupiter's output). Network fee
+ * counted once, on the buy-back.
+ */
+export function atomicHedgeClose(input: { transaction: unknown; fill: PhoenixFill; solPriceUsd: number; spotMint: string }): { short: ShortTrade; sale: SpotSale } {
+  const short = shortTrade(input.transaction, input.fill, input.solPriceUsd, "buy");
+  const tx = parseLanded(input.transaction);
+  const proceedsUnits = jupiterOutUnits(tx.meta.logMessages);
+  const lamportsSold = () => {
+    const [pre, post] = [tx.meta.preBalances?.[0], tx.meta.postBalances?.[0]];
+    return pre === undefined || post === undefined ? BigInt(0) : BigInt(pre - post - tx.meta.fee);
+  };
+  const spotUnits = -tokenChange(tx, input.spotMint) + (input.spotMint === WRAPPED_SOL_MINT ? lamportsSold() : BigInt(0));
+  if (proceedsUnits <= BigInt(0) || spotUnits <= BigInt(0)) throw new UnrecordableError("The transaction isn't a sale of this market's token with its buy-back.");
+  return {
+    short,
+    sale: { signature: short.signature, wallet: short.wallet, soldAt: short.tradedAt, spotUnits, proceedsUnits, feesUsd: 0, networkFeeLamports: 0 },
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -387,27 +407,6 @@ export async function saveHedgeOpen(db: Client, h: HedgeOpen): Promise<void> {
   });
 }
 
-/** Open step 1: the bought spot, waiting for its short. */
-export function spotOnlyHedge(buy: SpotBuy, spot: { symbol: string; spotMint: string; spotDecimals: number }): HedgeOpen {
-  return {
-    signature: buy.signature,
-    wallet: buy.wallet,
-    symbol: spot.symbol.toUpperCase(),
-    state: "spotOnly",
-    spotMint: spot.spotMint,
-    spotDecimals: spot.spotDecimals,
-    spotUnits: buy.spotUnits.toString(),
-    spotCostUnits: buy.costUnits.toString(),
-    marginUnits: "0",
-    shortSize: "0",
-    shortEntryUsd: 0,
-    feesUsd: buy.feesUsd,
-    networkFeeLamports: buy.networkFeeLamports,
-    openedAt: buy.boughtAt,
-    shortSignature: null,
-  };
-}
-
 /** The state of the hedge whose spot buy is `signature`; null when none is recorded. */
 export async function hedgeState(db: Client, signature: string): Promise<HedgeState | null> {
   const { rows } = await db.execute({ sql: "SELECT state, close_signature FROM hedges WHERE signature = ?", args: [signature] });
@@ -415,55 +414,38 @@ export async function hedgeState(db: Client, signature: string): Promise<HedgeSt
 }
 
 /**
- * Open step 2: the wallet's oldest bought-only hedge on the market becomes
- * open with the short, its margin and the fees. Saved again, the same short
- * changes nothing. Null when no bought-only hedge waits for it.
+ * A one-transaction close: the close (buy-back, withdrawal and sale under one
+ * signature) and every open hedge of that wallet and market opened before it,
+ * now closed, in one write. Saved again, the same close changes nothing. Null
+ * when the wallet has no open hedge there.
  */
-export async function saveShortOpen(db: Client, short: ShortTrade, marginUnits: bigint): Promise<HedgeState | null> {
-  const done = await db.execute({ sql: `SELECT ${STATE} AS s FROM hedges WHERE short_signature = ?`, args: [short.signature] });
-  if (done.rows.length) return String(done.rows[0].s) as HedgeState;
-  const updated = await db.execute({
-    sql: `UPDATE hedges SET state = 'open', short_size = ?, short_entry_usd = ?, margin_units = ?,
-            fees_usd = fees_usd + ?, network_fee_lamports = network_fee_lamports + ?, short_signature = ?
-          WHERE signature = (
-            SELECT signature FROM hedges WHERE wallet = ? AND symbol = ? AND state = 'spotOnly' ORDER BY opened_at, signature LIMIT 1
-          ) AND state = 'spotOnly'`,
-    args: [short.size, short.priceUsd, marginUnits.toString(), short.feesUsd, short.networkFeeLamports, short.signature, short.wallet, short.symbol],
-  });
-  return updated.rowsAffected ? "open" : null;
-}
-
-/**
- * Close step 1: the close (its spot pending) and every open hedge of that
- * wallet and market opened before it, now closing. Saved again, the same
- * buy-back changes nothing. Null when the wallet has no open hedge there.
- */
-export async function saveShortClose(db: Client, short: ShortTrade, realisedFundingUsd: number | null): Promise<HedgeState | null> {
+export async function saveHedgeClose(db: Client, close: { short: ShortTrade; sale: SpotSale }, realisedFundingUsd: number | null): Promise<"closed" | null> {
+  const { short, sale } = close;
   const done = await db.execute({ sql: "SELECT 1 FROM hedge_closes WHERE signature = ?", args: [short.signature] });
-  if (done.rows.length) return "closing";
+  if (done.rows.length) return "closed";
   const open = `wallet = ? AND symbol = ? AND ${STATE} = 'open' AND opened_at <= ?`;
   const market = [short.wallet, short.symbol, short.tradedAt];
-  // One write transaction: the close only goes in with the hedges it closes.
   const [, moved] = await db.batch(
     [
       {
         sql: `INSERT INTO hedge_closes (signature, wallet, symbol, closed_at, spot_units, spot_proceeds_units, withdrawn_units,
                 short_size, short_exit_usd, fees_usd, network_fee_lamports, realised_funding_usd, spot_signature)
-              SELECT ?, ?, ?, ?, '0', '0', ?, ?, ?, ?, ?, ?, NULL WHERE EXISTS (SELECT 1 FROM hedges WHERE ${open})`,
+              SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM hedges WHERE ${open})`,
         args: [
-          short.signature, short.wallet, short.symbol, short.tradedAt, short.usdcUnits.toString(),
-          short.size, short.priceUsd, short.feesUsd, short.networkFeeLamports, realisedFundingUsd, ...market,
+          short.signature, short.wallet, short.symbol, short.tradedAt, sale.spotUnits.toString(), sale.proceedsUnits.toString(),
+          short.usdcUnits.toString(), short.size, short.priceUsd, short.feesUsd + sale.feesUsd,
+          short.networkFeeLamports + sale.networkFeeLamports, realisedFundingUsd, sale.signature, ...market,
         ],
       },
-      { sql: `UPDATE hedges SET state = 'closing', close_signature = ? WHERE ${open}`, args: [short.signature, ...market] },
+      { sql: `UPDATE hedges SET state = 'closed', close_signature = ? WHERE ${open}`, args: [short.signature, ...market] },
     ],
     "write"
   );
-  return moved.rowsAffected ? "closing" : null;
+  return moved.rowsAffected ? "closed" : null;
 }
 
 /**
- * Close step 2, or a sale back before any short: with closing hedges on the
+ * Close step 2 of an earlier two-signature close, or a sale back before any short: with closing hedges on the
  * market, the sale completes their newest close and they're closed; else the
  * bought-only hedges are sold back, with a close of their own (no short, so
  * no withdrawal and no funding). Saved again, the same sale changes nothing.

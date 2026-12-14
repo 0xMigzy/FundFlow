@@ -1,150 +1,197 @@
 "use client";
 
-import { Activity, Layers } from "lucide-react";
+import { Activity, TriangleAlert } from "lucide-react";
 import { cn } from "cn";
 
-import { cardFigures } from "@/components/earn/figures";
-import { RemoteLogo } from "@/components/remote-logo";
-import { Skeleton } from "@/components/ui/skeleton";
-import { fundingBasisLabel } from "@/lib/earn-view";
-import { formatCompactUsd, formatInteger, formatPercent, formatUsdFine, fundingAprFromHourlyRate } from "@/lib/math";
-import type { SpotRow } from "@/lib/scanner-model";
+import { costAt, fundingAprs } from "@/components/earn/figures";
+import { InfoTip } from "@/components/earn/opportunity-parts";
+import { GradeBadge } from "@/components/grade-badge";
+import { RiskLine } from "@/components/risk-line";
+import { basisText } from "@/lib/hedge-checks";
+import { fundingBasisLabel, lastingLabel, netRocOf, riskLabel } from "@/lib/earn-view";
+import { LIQUIDITY_MIN_OPEN_INTEREST_USD, LIQUIDITY_MIN_VOLUME_24H_USD } from "@/lib/grades";
+import { formatCompactUsd, formatDecimalDays, formatInteger, formatLeverage, formatPercent, formatUsd } from "@/lib/math";
+import type { Flag, SpotRow } from "@/lib/scanner-model";
 
-const CARD = "rounded-lg border bg-card";
+export const CARD = "rounded-lg border bg-card";
+const DASH = "—";
 
-/** The selected market: what you'd hold, its yield before fees at the ticket's amount and leverage, and where it comes from. */
-export function MarketCard({
+const FLAG_TEXT: Record<Flag, string> = {
+  thinBook: `Thin Phoenix book: open interest under ${formatCompactUsd(LIQUIDITY_MIN_OPEN_INTEREST_USD)} or 24h volume under ${formatCompactUsd(LIQUIDITY_MIN_VOLUME_24H_USD)}, so getting out can cost more.`,
+  fundingFlipped: "Funding flipped sign in the last day.",
+  marketClosed: "US market closed: the price can jump when trading opens.",
+};
+
+/** The selected market at a glance: picker, Phoenix's mark, funding, the estimated net ROC and break-even at the ticket's choices. */
+export function MarketSummary({
   row,
+  picker,
   amountUsd,
   leverage,
-  picks,
-  onPick,
 }: {
   row: SpotRow;
-  amountUsd: number;
+  picker: React.ReactNode;
+  /** The ticket's size per leg; null while it isn't valid. */
+  amountUsd: number | null;
   leverage: number;
-  /** The scanner's top markets. */
-  picks: readonly SpotRow[];
-  onPick: (row: SpotRow) => void;
 }) {
-  const symbol = row.asset.symbol;
-  const f = cardFigures(row, amountUsd, leverage);
-  const lasting = row.checks.lasting;
-  const basis = row.checks.basis;
-  const footnote =
-    row.avgDays === null
-      ? "Before fees. Phoenix has no funding history for this market yet, so this uses the current rate; it changes every hour and can turn negative."
-      : `Before fees. Funding is the ${fundingBasisLabel(row)} average of hourly payments; it changes every hour and can turn negative.`;
+  const aprs = fundingAprs(row);
+  const roc = netRocOf(row, leverage);
+  const breakEven = amountUsd === null ? null : costAt(row, amountUsd).breakEvenDays;
+  const basis = fundingBasisLabel(row);
 
   return (
-    <section aria-labelledby="market-card-title" className={CARD}>
-      <div className="flex flex-col gap-4 p-5 max-sm:p-4">
-        <p className="inline-flex items-center gap-1.5 text-xs font-semibold tracking-wider text-muted-foreground uppercase">
-          <Layers aria-hidden="true" className="size-3.5" />
-          Spot + perp
-        </p>
-        <h2 id="market-card-title" className="flex flex-wrap items-end gap-x-4 gap-y-2">
-          <Leg label="Long spot" image={row.asset.image} symbol={symbol} />
-          <span aria-hidden="true" className="pb-1 text-2xl text-muted-foreground">
-            /
-          </span>
-          <Leg label="Short perp" image={row.asset.image} symbol={symbol} />
-        </h2>
-        <p className="text-sm text-muted-foreground">
-          Buy {symbol} on Jupiter and short {symbol} on Phoenix. Two quick signatures.
-        </p>
-
-        <div className="rounded-md border">
-          <dl className="grid grid-cols-2 gap-4 p-4">
-            <div>
-              <dt className="text-[13px] text-muted-foreground">Estimated APR on capital</dt>
-              <dd className={cn("text-3xl font-semibold tabular-nums max-sm:text-2xl", f.aprOnCapital !== null && f.aprOnCapital < 0 ? "text-destructive" : "text-positive")}>
-                {f.aprOnCapital === null ? "—" : formatPercent(f.aprOnCapital)}
-              </dd>
-            </div>
-            <div>
-              <dt className="text-[13px] text-muted-foreground">Estimated per day</dt>
-              <dd className="text-3xl font-semibold tabular-nums max-sm:text-2xl">{formatUsdFine(f.perDayUsd)}</dd>
-            </div>
-          </dl>
-          <dl className="flex flex-col gap-2 border-t p-4 text-[13px]">
-            <Detail label="Funding" note={row.avgDays === null ? "current rate" : `${fundingBasisLabel(row)} average`}>
-              {formatPercent(fundingAprFromHourlyRate(row.avgHourlyRate))}
-            </Detail>
-            <Detail label="Next-hour estimate" note="not used in the yield">
-              {formatPercent(fundingAprFromHourlyRate(row.nextHourRate))}
-            </Detail>
-            <Detail label="CoinGecko median" note={row.medianVenues === null ? undefined : `across ${formatInteger(row.medianVenues)} venues`}>
-              {lasting ? formatPercent(lasting.medianApr) : "—"}
-            </Detail>
-            <Detail label="Exit liquidity" note="CoinGecko">
-              {row.spotLiquidityUsd === null ? "—" : formatCompactUsd(row.spotLiquidityUsd)}
-            </Detail>
-            <Detail label="Price basis" note="perp vs spot">
-              {basis ? formatPercent(basis.basis, { signed: true, decimals: 2 }) : "—"}
-            </Detail>
-          </dl>
-        </div>
-
-        <p className="flex gap-2 text-[13px] text-muted-foreground">
-          <Activity aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" />
-          {footnote}
-        </p>
+    <section aria-label={`${row.asset.symbol} market`} className={cn(CARD, "flex flex-col gap-4 p-5 max-sm:p-4")}>
+      <div className="flex flex-wrap items-start justify-between gap-4">
+        {picker}
+        <dl className="flex flex-col sm:items-end">
+          <dt className="inline-flex items-center gap-1.5 text-[13px] text-muted-foreground">
+            Phoenix mark price
+            <InfoTip label="About the mark price">Phoenix&apos;s price for the perp, from its ticker. The short opens near it.</InfoTip>
+          </dt>
+          <dd className="text-2xl font-semibold tabular-nums">{row.markPriceUsd === null ? DASH : formatUsd(row.markPriceUsd)}</dd>
+          {row.markPriceUsd === null && <dd className="text-xs text-muted-foreground">Phoenix&apos;s ticker isn&apos;t reporting it right now.</dd>}
+        </dl>
       </div>
 
-      {picks.length > 0 && (
-        <div className="flex flex-wrap items-center gap-2 border-t px-5 py-3 max-sm:px-4">
-          <span className="text-[13px] text-muted-foreground">Quick picks</span>
-          {picks.map((p) => (
-            <button
-              key={p.key}
-              type="button"
-              aria-pressed={p.key === row.key}
-              onClick={() => onPick(p)}
-              className="inline-flex min-h-8 items-center gap-1.5 rounded-md border border-transparent px-2.5 text-sm font-medium outline-none hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50 aria-pressed:border-border aria-pressed:bg-muted max-sm:min-h-11"
-            >
-              <RemoteLogo src={p.asset.image} size={16} />
-              {p.asset.symbol}
-            </button>
-          ))}
-        </div>
-      )}
+      <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm">
+        <span className="inline-flex items-center gap-1.5">
+          <span aria-hidden="true" className="size-2 rounded-full bg-positive" />
+          Buy {row.asset.symbol} on <b className="font-semibold">Jupiter</b>
+        </span>
+        <span aria-hidden="true" className="text-muted-foreground">
+          +
+        </span>
+        <span className="inline-flex items-center gap-1.5">
+          <span aria-hidden="true" className="size-2 rounded-full bg-destructive" />
+          Short {row.asset.symbol} on <b className="font-semibold">Phoenix</b>
+        </span>
+      </p>
+
+      <dl className="grid grid-cols-1 divide-y rounded-md border sm:grid-cols-3 sm:divide-x sm:divide-y-0">
+        <Stat
+          label="Funding APR"
+          tip="What the short is paid, as a yearly rate on its size: the average of Phoenix's hourly funding. Not a return on your capital."
+          value={formatPercent(aprs.average)}
+          tone={aprs.average < 0 ? "negative" : undefined}
+          note={`${basis === "now" ? "Current rate (no history yet)" : `${basis} average`} · next hour ${formatPercent(aprs.nextHour)}`}
+        />
+        <Stat
+          label="Est. net ROC"
+          tip="Yearly return on everything the hedge ties up (spot plus margin) at this leverage, after the round trip's fees, if held 7 days at the 7-day average funding."
+          value={roc === null ? DASH : formatPercent(roc)}
+          tone={roc === null ? undefined : roc < 0 ? "negative" : "positive"}
+          note={`at ${formatLeverage(leverage)} · 7-day example`}
+        />
+        <Stat
+          label="Break-even"
+          tip="Days of average funding that pay back every fee to open and close."
+          value={amountUsd === null ? DASH : breakEven === null ? "Not at this funding" : formatDecimalDays(breakEven)}
+          note={amountUsd === null ? "Enter a valid size" : `at ${formatUsd(amountUsd)} per leg`}
+        />
+      </dl>
+
+      <p className="flex gap-2 text-[13px] text-muted-foreground">
+        <Activity aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" />
+        Funding changes every hour and can turn negative; these are estimates from the {basis === "now" ? "current rate" : `${basis} average`}, not a promise.
+      </p>
     </section>
   );
 }
 
-function Leg({ label, image, symbol }: { label: string; image: string; symbol: string }) {
+function Stat({ label, tip, value, note, tone }: { label: string; tip: string; value: string; note: string; tone?: "positive" | "negative" }) {
   return (
-    <span className="flex items-center gap-2.5">
-      <RemoteLogo src={image} size={36} className="size-9" />
-      <span className="flex flex-col">
-        <span className="text-xs font-normal text-muted-foreground">{label}</span>
-        <span className="text-3xl leading-none font-semibold max-sm:text-2xl">{symbol}</span>
-      </span>
-    </span>
-  );
-}
-
-function Detail({ label, note, children }: { label: string; note?: string; children: React.ReactNode }) {
-  return (
-    <div className="flex items-baseline justify-between gap-3">
-      <dt>
+    <div className="flex flex-col gap-0.5 p-4">
+      <dt className="inline-flex items-center gap-1.5 text-[13px] text-muted-foreground">
         {label}
-        {note && <span className="ml-1.5 text-xs text-muted-foreground">{note}</span>}
+        <InfoTip label={`About ${label}`}>{tip}</InfoTip>
       </dt>
-      <dd className="font-medium tabular-nums">{children}</dd>
+      <dd className={cn("text-2xl font-semibold tabular-nums", tone === "positive" && "text-positive", tone === "negative" && "text-destructive")}>{value}</dd>
+      <dd className="text-xs text-muted-foreground">{note}</dd>
     </div>
   );
 }
 
-/** The card's box while Earn loads, the same height as the loaded card. */
-export function MarketCardSkeleton() {
+/** Phoenix's open interest, volume and spread, and the spot token's exit liquidity on Solana. */
+export function MarketLiquidity({ row }: { row: SpotRow }) {
   return (
-    <div aria-hidden="true" className={cn(CARD, "flex h-[540px] flex-col gap-4 p-5")}>
-      <Skeleton className="h-4 w-24" />
-      <Skeleton className="h-12 w-72" />
-      <Skeleton className="h-4 w-80 max-w-full" />
-      <Skeleton className="h-64 w-full" />
+    <section aria-labelledby="market-liquidity-title" className={CARD}>
+      <h2 id="market-liquidity-title" className="border-b px-5 py-3 font-semibold max-sm:px-4">
+        Market liquidity
+      </h2>
+      <dl className="grid grid-cols-2 gap-4 p-5 text-sm max-sm:p-4 sm:grid-cols-4">
+        <Fact label="Open interest" source="Phoenix">
+          {formatCompactUsd(row.openInterestUsd)}
+        </Fact>
+        <Fact label="24h volume" source="Phoenix">
+          {formatCompactUsd(row.volume24hUsd)}
+        </Fact>
+        <Fact label="Spot exit liquidity" source="Top Solana pools, CoinGecko" missing="CoinGecko has no pool data for this token.">
+          {row.spotLiquidityUsd === null ? null : formatCompactUsd(row.spotLiquidityUsd)}
+        </Fact>
+        <Fact label="Phoenix spread" source="Phoenix book" missing="Phoenix's book doesn't report one right now.">
+          {row.spreadPercent === null ? null : formatPercent(row.spreadPercent / 100, { decimals: 3 })}
+        </Fact>
+      </dl>
+    </section>
+  );
+}
+
+function Fact({ label, source, missing, children }: { label: string; source: string; missing?: string; children: React.ReactNode }) {
+  return (
+    <div className="flex flex-col gap-0.5">
+      <dt className="text-[13px] text-muted-foreground">{label}</dt>
+      <dd className="text-lg font-semibold tabular-nums">{children ?? DASH}</dd>
+      <dd className="text-xs text-muted-foreground">{children === null && missing ? missing : source}</dd>
     </div>
+  );
+}
+
+/** What can go wrong: the risk grade and why, the flags, CoinGecko's median, the price basis, and that funding can flip. */
+export function MarketRisk({ row }: { row: SpotRow }) {
+  const { lasting, basis } = row.checks;
+  return (
+    <section aria-labelledby="market-risk-title" className={CARD}>
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b px-5 py-3 max-sm:px-4">
+        <h2 id="market-risk-title" className="font-semibold">
+          Risk
+        </h2>
+        <GradeBadge state={row} labels="risk" />
+      </div>
+      <div className="flex flex-col gap-4 p-5 text-sm max-sm:p-4">
+        <p className="text-pretty">
+          <b className="font-semibold">{riskLabel(row)}.</b> <span className="text-muted-foreground">{row.summary}</span>
+        </p>
+
+        {row.flags.length > 0 && (
+          <ul className="flex flex-col gap-1.5">
+            {row.flags.map((f) => (
+              <li key={f} className="flex gap-2">
+                <TriangleAlert aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-warning" />
+                {FLAG_TEXT[f]}
+              </li>
+            ))}
+          </ul>
+        )}
+
+        <dl className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <Fact label="CoinGecko median funding" source={lasting ? `${lastingLabel(row.lasting)} · across ${formatInteger(lasting.venues)} venues` : "CoinGecko"} missing="Under 3 ranked venues list this market.">
+            {lasting ? `${formatPercent(lasting.medianApr)} APR` : null}
+          </Fact>
+          <Fact label="Price basis (perp vs spot)" source={basis ? basisText(basis) : "CoinGecko"} missing="CoinGecko has no spot price to compare.">
+            {basis ? formatPercent(basis.basis, { signed: true, decimals: 2 }) : null}
+          </Fact>
+          <Fact label="Funding now" source="Phoenix, this hour">
+            {formatPercent(row.apr)} APR
+          </Fact>
+        </dl>
+
+        <RiskLine />
+        <p className="text-[13px] text-muted-foreground">
+          The short can be liquidated if the price rises far enough; the ticket shows where at your leverage. Funding can flip, and then the short pays
+          instead of earning.
+        </p>
+      </div>
+    </section>
   );
 }

@@ -7,10 +7,9 @@ import { InfoTip } from "@/components/earn/opportunity-parts";
 import { GradeBadge } from "@/components/grade-badge";
 import { nameList, sortLabel } from "@/components/scan/figures";
 import { GROSS_APR_NOTE, RouteDetails } from "@/components/scan/route-details";
-import { RATE_DECIMALS, detailsId, LegVenue, SortButton, venueOf, ViewRoutesButton, Warnings, type VenueLookup } from "@/components/scan/route-parts";
+import { RATE_DECIMALS, detailsId, LegVenue, SortButton, ViewRoutesButton, Warnings, type VenueLookup } from "@/components/scan/route-parts";
 import { ROW, TABLE, TD, TH, Tag, TwoLine } from "@/components/market-table";
 import { RemoteLogo } from "@/components/remote-logo";
-import { StarButton } from "@/components/scanner/parts";
 import { formatPercent } from "@/lib/math";
 import type { ScanCategory, ScanRowView, ScanSortKey } from "@/lib/scan-routes";
 
@@ -29,8 +28,6 @@ export type RouteTableProps = {
   /** The route chosen in each market's details, by market key; the best route otherwise. */
   selected: Readonly<Record<string, string>>;
   onSelect: (marketKey: string, routeKey: string) => void;
-  watched: readonly string[];
-  onStar: (assetKey: string) => void;
 };
 
 const SPREAD_TIP =
@@ -52,7 +49,7 @@ type Sortable = { label: string; dir: "asc" | "desc"; active: boolean; next: Sca
 function sortables(sort: ScanSortKey): Record<"market" | "spread" | "apr" | "risk", Sortable> {
   return {
     market: { label: "Market", dir: "asc", active: sort === "asset", next: "asset" },
-    spread: { label: "Spread / 8h", dir: "desc", active: sort === "spread", next: "spread" },
+    spread: { label: "Funding spread", dir: "desc", active: sort === "spread", next: "spread" },
     apr: {
       label: "Gross APR",
       dir: sort === "aprAsc" ? "asc" : "desc",
@@ -89,24 +86,24 @@ function SortHeader({ col, onSort, tip, align = "left" }: { col: Sortable; onSor
   );
 }
 
-/** Market, spread, Gross APR, both legs, risk and View routes: one line and a grey sub-line per cell, in the shared market-table look (stacked rows on phones). */
-export function RouteTable({ rows, venues, sort, onSort, expanded, onToggle, selected, onSelect, watched, onStar }: RouteTableProps) {
+/** Market, both legs, funding spread, Gross APR, risk and View routes: one line and a grey sub-line per cell, in the shared market-table look (stacked rows on phones). */
+export function RouteTable({ rows, venues, sort, onSort, expanded, onToggle, selected, onSelect }: RouteTableProps) {
   const cols = sortables(sort);
   const sourceTip = fundingSourceTip(venues);
   return (
     <div className="relative overflow-x-auto rounded-md border">
       <table className={TABLE}>
-        <caption className="sr-only">Hedge opportunities, one row per market with its best route, sorted by {sortLabel(sort)}.</caption>
+        <caption className="sr-only">Perp to perp routes, one row per market with its best route, sorted by {sortLabel(sort)}.</caption>
         <thead>
           <tr>
             <SortHeader col={cols.market} onSort={onSort} />
-            <SortHeader col={cols.spread} onSort={onSort} tip={SPREAD_TIP} align="right" />
-            <SortHeader col={cols.apr} onSort={onSort} tip={GROSS_APR_NOTE} align="right" />
             <PlainHeader label="Long venue" tip={sourceTip} />
             <PlainHeader label="Short venue" tip={sourceTip} />
+            <SortHeader col={cols.spread} onSort={onSort} tip={SPREAD_TIP} align="right" />
+            <SortHeader col={cols.apr} onSort={onSort} tip={GROSS_APR_NOTE} align="right" />
             <SortHeader col={cols.risk} onSort={onSort} tip={RISK_TIP} />
             <th scope="col" className={cn(TH, "text-right")}>
-              <span className="sr-only">Action</span>
+              Action
             </th>
           </tr>
         </thead>
@@ -115,46 +112,38 @@ export function RouteTable({ rows, venues, sort, onSort, expanded, onToggle, sel
             const { market, best } = row;
             const open = expanded.has(market.key);
             const id = detailsId("d", market.key);
-            const long = venueOf(venues, market.legs[best.long].venueId).name;
-            const short = venueOf(venues, market.legs[best.short].venueId).name;
             return (
               <Fragment key={market.key}>
                 <tr className={cn(ROW, open && "bg-muted/50")}>
                   <td className={cn(TD, "row-full max-w-[280px]")}>
-                    <span className="flex min-w-0 items-center gap-1">
-                      <StarButton starred={watched.includes(market.asset.key)} symbol={market.asset.symbol} onToggle={() => onStar(market.asset.key)} />
-                      <span className="flex min-w-0 flex-col">
-                        <span className="flex min-w-0 items-center gap-2">
-                          <RemoteLogo src={market.asset.image} size={24} />
-                          <span className="font-medium whitespace-nowrap" title={market.asset.name}>
-                            {market.asset.symbol} PERP
-                            <span className="sr-only"> ({market.asset.name})</span>
-                          </span>
-                          <Tag>{CATEGORY_TAG[market.category]}</Tag>
+                    <span className="flex min-w-0 flex-col">
+                      <span className="flex min-w-0 items-center gap-2">
+                        <RemoteLogo src={market.asset.image} size={24} />
+                        <span className="font-medium whitespace-nowrap" title={market.asset.name}>
+                          {market.asset.symbol} PERP
+                          <span className="sr-only"> ({market.asset.name})</span>
                         </span>
-                        <Warnings warnings={best.warnings} className="pl-8" />
+                        <Tag>{CATEGORY_TAG[market.category]}</Tag>
                       </span>
+                      <Warnings warnings={best.warnings} className="pl-8" />
                     </span>
-                  </td>
-                  <td data-label="Spread / 8h" className={cn(TD, "text-right whitespace-nowrap")}>
-                    <TwoLine
-                      main={formatPercent(best.spread8h, { signed: true, decimals: RATE_DECIMALS })}
-                      tone={toneOf(best.spread8h)}
-                      sub={
-                        <>
-                          {long} → {short}
-                        </>
-                      }
-                    />
-                  </td>
-                  <td data-label="Gross APR" className={cn(TD, "text-right whitespace-nowrap")}>
-                    <TwoLine main={formatPercent(best.grossApr, { signed: true, decimals: 1 })} tone={toneOf(best.grossApr)} sub="per leg" className="[&>span:first-child]:text-base [&>span:first-child]:font-semibold" />
                   </td>
                   <td data-label="Long venue" className={cn(TD, "max-w-[200px]")}>
                     <LegVenue leg={market.legs[best.long]} venues={venues} />
                   </td>
                   <td data-label="Short venue" className={cn(TD, "max-w-[200px]")}>
                     <LegVenue leg={market.legs[best.short]} venues={venues} />
+                  </td>
+                  <td data-label="Funding spread" className={cn(TD, "text-right whitespace-nowrap")}>
+                    <TwoLine main={formatPercent(best.spread8h, { signed: true, decimals: RATE_DECIMALS })} tone={toneOf(best.spread8h)} sub="short − long, per 8h" />
+                  </td>
+                  <td data-label="Gross APR" className={cn(TD, "text-right whitespace-nowrap")}>
+                    <TwoLine
+                      main={formatPercent(best.grossApr, { signed: true, decimals: 1 })}
+                      tone={toneOf(best.grossApr)}
+                      sub="per leg, before fees"
+                      className="[&>span:first-child]:text-base [&>span:first-child]:font-semibold"
+                    />
                   </td>
                   <td data-label="Risk" className={cn(TD, "whitespace-nowrap")}>
                     <GradeBadge state={best} labels="risk" />
@@ -166,13 +155,9 @@ export function RouteTable({ rows, venues, sort, onSort, expanded, onToggle, sel
                 {open && (
                   <tr id={id} className="border-t">
                     <td colSpan={7} className="row-full px-4 py-4">
-                      <RouteDetails
-                        row={row}
-                        venues={venues}
-                        selectedKey={selected[market.key]}
-                        onSelect={(routeKey) => onSelect(market.key, routeKey)}
-                        idPrefix="d"
-                      />
+                      <div className="animate-in duration-200 fade-in slide-in-from-top-1">
+                        <RouteDetails row={row} venues={venues} selectedKey={selected[market.key]} onSelect={(routeKey) => onSelect(market.key, routeKey)} idPrefix="d" />
+                      </div>
                     </td>
                   </tr>
                 )}

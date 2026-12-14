@@ -1,6 +1,5 @@
 "use client";
 
-import Link from "next/link";
 import { cn } from "cn";
 
 import { InfoTip } from "@/components/earn/opportunity-parts";
@@ -19,7 +18,6 @@ import {
   fundingAprFromHourlyRate,
   shareOf,
 } from "@/lib/math";
-import { earnHref } from "@/lib/overview-model";
 import { per8hRate, type Route, type ScanLeg, type ScanMarket, type ScanRowView } from "@/lib/scan-routes";
 
 const DASH = (
@@ -117,12 +115,12 @@ function RouteChoices({
               className={cn(
                 "relative grid min-h-11 cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-sm has-[:focus-visible]:ring-3 has-[:focus-visible]:ring-ring/50 max-md:grid-cols-[1rem_minmax(0,1fr)_minmax(0,1fr)] max-md:gap-y-1",
                 "md:grid-cols-[1rem_minmax(0,1fr)_minmax(0,1fr)_5.5rem_6.5rem_5rem]",
-                checked ? "bg-muted" : "hover:bg-muted/60"
+                checked ? "bg-primary/10" : "hover:bg-muted/60"
               )}
             >
               <input type="radio" name={name} value={route.key} checked={checked} onChange={() => onSelect(route.key)} className="sr-only" />
-              <span aria-hidden="true" className="inline-flex size-3.5 items-center justify-center rounded-full border border-foreground max-md:row-span-3">
-                {checked && <span className="size-1.5 rounded-full bg-foreground" />}
+              <span aria-hidden="true" className={cn("inline-flex size-3.5 items-center justify-center rounded-full border max-md:row-span-3", checked ? "border-primary" : "border-muted-foreground")}>
+                {checked && <span className="size-1.5 rounded-full bg-primary" />}
               </span>
               <span className="flex min-w-0 items-center gap-1.5">
                 <span className="text-xs text-muted-foreground md:sr-only">Long</span>
@@ -349,14 +347,6 @@ function SelectedRoute({ market, route, venues, titleId }: { market: ScanMarket;
         <TradeLink href={short.tradeUrl} srText={`short ${short.symbol} on ${shortVenue.name}`}>
           Short on {shortVenue.name}
         </TradeLink>
-        {short.venueId === "phoenix" && market.earnHedgeable && (
-          <Link
-            href={earnHref(market.asset.symbol)}
-            className="inline-flex min-h-11 items-center px-1 text-sm font-medium underline underline-offset-2 hover:text-muted-foreground focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none max-sm:basis-full"
-          >
-            Earn →
-          </Link>
-        )}
       </div>
     </section>
   );

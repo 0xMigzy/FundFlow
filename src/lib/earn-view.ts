@@ -7,6 +7,7 @@ import {
   formatDecimalDays,
   formatInteger,
   formatUsdFine,
+  fundingAprFromHourlyRate,
   hedgeReturn,
   holdNetUsd,
   rowReturn,
@@ -19,14 +20,10 @@ import type { Lasting, SpotRow } from "@/lib/scanner-model";
 // The example hold
 
 /**
- * The hold every row is listed and ranked by: the scanner lists the rows that
- * net above zero over it (scannerRows); the hold you pick only changes the
- * figures.
+ * The example hold every return is worked out over (7 days): an example,
+ * never a commitment or a filter.
  */
 export const EXAMPLE_HOLD_DAYS = 7;
-
-/** The holds Earn's scanner offers: Net APR spreads the round trip's fees over each. */
-export const HOLD_OPTIONS = [7, 30, 90] as const;
 
 // ---------------------------------------------------------------------------
 // The funding basis
@@ -56,18 +53,6 @@ const LASTING: Record<Lasting, string> = { marketWide: "Market-wide", aboveMost:
 /** "Will it last" in words (scanner-model.ts Lasting). */
 export function lastingLabel(lasting: Lasting): string {
   return LASTING[lasting];
-}
-
-/**
- * The scanner's rows: those that net above zero at the example hold, by risk
- * grade, then Net APR at `holdDays` (the hold changes the order of equal
- * grades and the figures, never which rows are listed).
- */
-export function scannerRows(rows: readonly SpotRow[], holdDays: number): SpotRow[] {
-  const netAt = new Map(rows.map((r) => [r.key, earnReturn(r, holdDays).netApr]));
-  return rows
-    .filter((r) => earnReturn(r, EXAMPLE_HOLD_DAYS).netApr > 0)
-    .sort((a, b) => riskRank(a) - riskRank(b) || netAt.get(b.key)! - netAt.get(a.key)! || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
 }
 
 // ---------------------------------------------------------------------------
@@ -159,12 +144,14 @@ export function breakEvenLabel(row: Pick<SpotRow, "breakEvenDays" | "avgHourlyRa
 // ---------------------------------------------------------------------------
 // Sorting
 
-export type EarnSortKey = "asset" | "roc" | "breakEven" | "risk";
+export type EarnSortKey = "asset" | "apr" | "roc" | "breakEven" | "risk";
 export type SortDir = "asc" | "desc";
 
 /** A row's figure for `key`; null sorts last either way. */
 function sortValue(row: SpotRow, key: Exclude<EarnSortKey, "asset">, holdDays: number): number | null {
   switch (key) {
+    case "apr":
+      return fundingAprOf(row);
     case "roc":
       return earnReturn(row, holdDays).returnOnCapital;
     case "breakEven":
@@ -256,4 +243,99 @@ export function holdExample(x: HoldExample): string {
   const payback =
     x.breakEvenDays !== null && Number.isFinite(x.breakEvenDays) ? `fees paid back in ${formatDecimalDays(x.breakEvenDays)}` : "fees not paid back at today's rate";
   return `Hold ${formatInteger(x.holdDays)} days: earn ${formatUsdFine(x.fundingUsd)} funding · fees ${formatUsdFine(x.feesUsd)} · net ${formatUsdFine(x.netUsd, { signed: true })} · ${payback}`;
+}
+
+// ---------------------------------------------------------------------------
+// Cash & carry (Scan's first tab, Overview's featured market)
+
+/**
+ * Cash & carry's default minimum funding APR: a filter on the funding basis
+ * (the 7-day average), never a return. A 5% funding APR on the short is not
+ * 5% on the capital the hedge ties up.
+ */
+export const CASH_CARRY_MIN_APR = 0.05;
+
+/** The row's funding APR on its funding basis (the 7-day average of Phoenix's hourly funding, or the current rate without history). */
+export function fundingAprOf(row: Pick<SpotRow, "avgHourlyRate">): number {
+  return fundingAprFromHourlyRate(row.avgHourlyRate);
+}
+
+/**
+ * Estimated net return on capital: yearly, after the round trip's fees, over
+ * the 7-day example hold (EXAMPLE_HOLD_DAYS) at `leverage`, on everything the
+ * hedge ties up (spot plus USDC margin). Null without capital.
+ */
+export function netRocOf(row: Pick<SpotRow, "avgHourlyRate" | "feesBps" | "stakingYield" | "capitalPerDollar">, leverage = 1): number | null {
+  return earnReturn(row, EXAMPLE_HOLD_DAYS, leverage).returnOnCapital;
+}
+
+/** Nothing flags the market right now: its Phoenix book isn't thin, funding hasn't flipped in a day, and its market is open. */
+export function isHedgeableRow(row: Pick<SpotRow, "flags">): boolean {
+  return row.flags.length === 0;
+}
+
+export type CarryCategory = "all" | "crypto" | "tradfi";
+/** "recommended": lower risk first, then the higher net return on capital. */
+export type CarrySortKey = EarnSortKey | "recommended";
+
+export type CarryFilters = {
+  query: string;
+  category: CarryCategory;
+  /** Minimum funding APR (fraction) on the funding basis. */
+  minApr: number;
+  watchOnly: boolean;
+  hedgeableOnly: boolean;
+};
+
+export const DEFAULT_CARRY_FILTERS: CarryFilters = { query: "", category: "all", minApr: CASH_CARRY_MIN_APR, watchOnly: false, hedgeableOnly: false };
+
+const byRowKey = (a: { key: string }, b: { key: string }) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0);
+
+/** Lower risk first, then the higher net return on capital at 1×; ties by row key. */
+function recommended(rows: readonly SpotRow[]): SpotRow[] {
+  const roc = new Map(rows.map((r) => [r.key, netRocOf(r) ?? -Infinity]));
+  return [...rows].sort((a, b) => riskRank(a) - riskRank(b) || roc.get(b.key)! - roc.get(a.key)! || byRowKey(a, b));
+}
+
+/**
+ * Cash & carry's table: rows whose funding APR is at least `minApr` and that
+ * match the search (symbol or name), category, watchlist (asset keys) and
+ * hedgeable-only filters, in `sort` order (figures at the 7-day example, 1×).
+ */
+export function carryRows(
+  rows: readonly SpotRow[],
+  filters: CarryFilters,
+  watchlist: readonly string[],
+  sort: { key: CarrySortKey; dir: SortDir }
+): SpotRow[] {
+  const q = filters.query.trim().toLowerCase();
+  const watched = new Set(watchlist);
+  const kept = rows.filter((r) => {
+    if (fundingAprOf(r) < filters.minApr) return false;
+    if (q && !r.asset.symbol.toLowerCase().includes(q) && !r.asset.name.toLowerCase().includes(q)) return false;
+    if (filters.category === "crypto" && r.asset.kind !== "coin") return false;
+    if (filters.category === "tradfi" && r.asset.kind !== "rwa") return false;
+    if (filters.watchOnly && !watched.has(r.asset.key)) return false;
+    if (filters.hedgeableOnly && !isHedgeableRow(r)) return false;
+    return true;
+  });
+  return sort.key === "recommended" ? recommended(kept) : sortRows(kept, sort.key, sort.dir, EXAMPLE_HOLD_DAYS);
+}
+
+/**
+ * Overview's featured Cash & carry market: among the markets at or above
+ * `minApr` that are open, haven't flipped funding in a day and net above zero
+ * over the 7-day example, the lowest risk, then the best net return on
+ * capital. A thin book doesn't rule a market out (its risk label says so).
+ * Null when none qualifies: Overview then says so instead of showing one.
+ */
+export function featuredRow(rows: readonly SpotRow[], minApr = CASH_CARRY_MIN_APR): SpotRow | null {
+  const eligible = rows.filter(
+    (r) =>
+      fundingAprOf(r) >= minApr &&
+      !r.flags.includes("marketClosed") &&
+      !r.flags.includes("fundingFlipped") &&
+      earnReturn(r, EXAMPLE_HOLD_DAYS).netApr > 0
+  );
+  return recommended(eligible)[0] ?? null;
 }

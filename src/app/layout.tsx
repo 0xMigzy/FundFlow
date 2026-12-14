@@ -21,11 +21,11 @@ const inter = Inter({
 
 export const metadata: Metadata = {
   title: {
-    default: "FundFlow · Passive income on Solana, without betting on price",
+    default: "FundFlow · Capture funding. Hedge your exposure.",
     template: "%s · FundFlow",
   },
   description:
-    "Earn funding on Solana with a price-neutral hedge: buy a coin on Jupiter and short it on Phoenix, two quick signatures, and collect the funding.",
+    "Discover funding opportunities, open price-neutral hedges and track your earnings — all in one place. Built on Solana.",
 };
 
 export const viewport: Viewport = {

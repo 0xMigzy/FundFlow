@@ -2,90 +2,50 @@
 
 import type { Plan } from "@/components/hedge/hedge-plan";
 import { leverageTone } from "@/components/hedge/hedge-choices";
-import { Leg, Row, Sub } from "@/components/hedge/two-step-dialog";
+import { Leg, Row, sol, Sub } from "@/components/hedge/transaction-dialog";
 import { failedChecks, hedgeChecks, NO_CHECK_INPUTS } from "@/lib/hedge-checks";
-import type { Liquidation, OpenShortQuote, OpenSpotQuote } from "@/lib/hedge";
-import type { CloseSpotQuote } from "@/lib/hedge-close";
-import { formatLeverage, formatPercent, formatTokenAmount, formatUnits, formatUsd, MAX_HEDGE_LEVERAGE, sumTokenUnits, valueUsd } from "@/lib/math";
+import type { Liquidation, OpenQuote } from "@/lib/hedge";
+import { formatLeverage, formatPercent, formatTokenAmount, formatUsd, MAX_HEDGE_LEVERAGE, sumTokenUnits } from "@/lib/math";
 import type { SpotRow } from "@/lib/scanner-model";
 
 const USDC_DECIMALS = 6;
-const SOL_DECIMALS = 9;
 const TOKEN_DECIMALS_SHOWN = 6;
 
-const usdc = (units: string) => formatUsd(sumTokenUnits([units], USDC_DECIMALS));
-const sol = (lamports: number) => `${formatUnits(BigInt(lamports), SOL_DECIMALS)} SOL`;
+export const usdc = (units: string) => formatUsd(sumTokenUnits([units], USDC_DECIMALS));
 
-/** What must be read (and at 3× or on a review row, ticked) before the wallet opens. */
+/** At 3×: the liquidation warning, ticked before the wallet opens. */
 export function Confirmations({
   leverage,
   liquidation,
   liquidationAck,
   onLiquidationAck,
-  review,
-  reviewAck,
-  onReviewAck,
 }: {
   leverage: number;
   liquidation: Liquidation;
   liquidationAck: boolean;
   onLiquidationAck: (v: boolean) => void;
-  review: string[];
-  reviewAck: boolean;
-  onReviewAck: (v: boolean) => void;
 }) {
-  const atMax = leverage >= MAX_HEDGE_LEVERAGE;
-  if (!atMax && review.length === 0) return null;
+  if (leverage < MAX_HEDGE_LEVERAGE) return null;
   return (
-    <div className="flex flex-col gap-2">
-      {atMax && (
-        <div role="note" className="flex flex-col gap-2 text-pretty">
-          <p className="text-destructive">
-            At {formatLeverage(leverage)} a rise of about {liquidation === null ? "a few percent" : formatPercent(liquidation.rise, { decimals: 0 })} liquidates
-            your short. Watch it in Portfolio.
-          </p>
-          <Tick checked={liquidationAck} onChange={onLiquidationAck}>
-            I understand
-          </Tick>
-        </div>
-      )}
-      {review.length > 0 && (
-        <div role="note" className="flex flex-col gap-2 text-pretty">
-          <b className="font-semibold">This market needs a closer look.</b>
-          <ul className="list-disc pl-5">
-            {review.map((r) => (
-              <li key={r}>{r}</li>
-            ))}
-          </ul>
-          <Tick checked={reviewAck} onChange={onReviewAck}>
-            I&apos;ve read why this market needs a closer look
-          </Tick>
-        </div>
-      )}
+    <div role="note" className="flex flex-col gap-2 text-pretty">
+      <p className="text-destructive">
+        At {formatLeverage(leverage)} a rise of about {liquidation === null ? "a few percent" : formatPercent(liquidation.rise, { decimals: 0 })} liquidates your
+        short. Watch it in Portfolio.
+      </p>
+      <label className="flex min-h-11 cursor-pointer items-center gap-2.5 font-medium text-foreground">
+        <input type="checkbox" checked={liquidationAck} onChange={(e) => onLiquidationAck(e.target.checked)} className="size-5 accent-primary" />
+        I understand
+      </label>
     </div>
   );
 }
 
-function Tick({ checked, onChange, children }: { checked: boolean; onChange: (v: boolean) => void; children: React.ReactNode }) {
-  return (
-    <label className="flex min-h-11 cursor-pointer items-center gap-2.5 font-medium text-foreground">
-      <input type="checkbox" checked={checked} onChange={(e) => onChange(e.target.checked)} className="size-5 accent-primary" />
-      {children}
-    </label>
-  );
-}
-
-function LiquidationLine({ leverage, liquidation }: { leverage: number; liquidation: Liquidation }) {
-  return (
-    <span className={leverageTone(leverage)}>
-      {formatLeverage(leverage)} leverage. Liquidation at{" "}
-      {liquidation === null ? "an unknown price" : `${formatUsd(liquidation.priceUsd)}, a ${formatPercent(liquidation.rise, { decimals: 0 })} price rise away`}.
-    </span>
-  );
-}
-
-/** Step 1's live quote, with what step 2 will do once it lands, and warnings against the live mark. */
-export function OpenSpotPreview({
+/**
+ * The open's live build: one transaction with three parts (the Jupiter buy, the
+ * Phoenix margin, the Phoenix short), how closely the spot covers the short, and
+ * warnings against the live mark.
+ */
+export function OpenPreview({
   row,
   p,
   quote,
@@ -93,13 +53,13 @@ export function OpenSpotPreview({
 }: {
   row: SpotRow;
   p: Plan;
-  quote: OpenSpotQuote;
+  quote: OpenQuote;
   children: React.ReactNode;
 }) {
   const symbol = row.asset.symbol;
-  const tokens = sumTokenUnits([quote.tokensOutUnits], quote.decimals);
-  const minTokens = sumTokenUnits([quote.minTokensOutUnits], quote.decimals);
-  const deposit = BigInt(quote.plannedDepositUnits);
+  const tokens = formatTokenAmount(sumTokenUnits([quote.tokensOutUnits], quote.decimals), TOKEN_DECIMALS_SHOWN);
+  const minTokens = formatTokenAmount(sumTokenUnits([quote.minTokensOutUnits], quote.decimals), TOKEN_DECIMALS_SHOWN);
+  const deposit = BigInt(quote.depositUnits);
   // The CoinGecko checks for this amount, against the live Phoenix mark.
   const warnings = failedChecks(
     hedgeChecks({
@@ -115,27 +75,46 @@ export function OpenSpotPreview({
   return (
     <div className="flex flex-col gap-3">
       <dl className="flex flex-col gap-2.5">
-        <Leg term="Step 1: buy on Jupiter">
-          ≈ {formatTokenAmount(tokens, TOKEN_DECIMALS_SHOWN)} {symbol} for {usdc(quote.usdcInUnits)} USDC
+        <Leg term="Buy on Jupiter">
+          ≈ {tokens} {symbol} for {usdc(quote.usdcInUnits)} USDC
           <Sub>
-            At least {formatTokenAmount(minTokens, TOKEN_DECIMALS_SHOWN)} {symbol}, or nothing happens.{" "}
-            {quote.route === "direct" ? "Straight from USDC to the token." : "Through more than one pool."}
+            At least {minTokens} {symbol}, or the whole transaction fails. Price impact{" "}
+            {formatPercent(quote.priceImpactPct, { decimals: 2 })}. {quote.route === "direct" ? "Straight from USDC to the token." : "Through more than one pool."}
           </Sub>
         </Leg>
-        <Leg term="Step 2: short on Phoenix">
-          The {symbol} you receive, ≈ {formatUsd(valueUsd(tokens, quote.markPriceUsd))} at {formatUsd(quote.markPriceUsd)}
+        <Leg term="Margin on Phoenix">
+          {deposit > BigInt(0) ? `Deposit ${usdc(quote.depositUnits)} USDC` : "Margin covered by idle USDC already on Phoenix"}
+          <Sub>Margin needed: {usdc(quote.marginUnits)} USDC.</Sub>
+        </Leg>
+        <Leg term="Short on Phoenix">
+          {quote.baseUnits} {quote.symbol}-PERP at ≈ {formatUsd(quote.markPriceUsd)}
           <Sub>
-            {deposit > BigInt(0) ? `${usdc(quote.plannedDepositUnits)} USDC deposited as margin. ` : "Your Phoenix margin already covers it. "}
-            <LiquidationLine leverage={quote.leverage} liquidation={quote.liquidation} /> Built with fresh prices once step 1 lands.
+            Fills completely at {formatUsd(quote.priceLimitUsd)} or better, or the whole transaction fails.{" "}
+            <span className={leverageTone(quote.leverage)}>
+              {formatLeverage(quote.leverage)} leverage. Liquidation at{" "}
+              {quote.liquidation === null
+                ? "an unknown price"
+                : `${formatUsd(quote.liquidation.priceUsd)}, a ${formatPercent(quote.liquidation.rise, { decimals: 0 })} price rise away`}
+              .
+            </span>
           </Sub>
         </Leg>
       </dl>
 
+      <p className="text-[13px] text-pretty">
+        <b className="font-semibold">Matched exposure.</b> Spot covers the short within {formatPercent(Math.abs(quote.mismatch), { decimals: 2 })} (worst case{" "}
+        {formatPercent(Math.abs(quote.worstMismatch), { decimals: 2 })} at the minimum output).
+        {quote.notionalUsd < p.amountUsd && (
+          <span className="text-muted-foreground">
+            {" "}
+            Each leg is {formatUsd(quote.notionalUsd)}: Phoenix trades whole lots of {quote.lotSize} {quote.symbol}.
+          </span>
+        )}
+      </p>
+
       <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5">
-        <Row term="You spend">
-          {formatUsd(sumTokenUnits([quote.usdcInUnits], USDC_DECIMALS) + sumTokenUnits([quote.plannedDepositUnits], USDC_DECIMALS))} USDC
-        </Row>
-        <Row term="Network fee, step 1">{sol(quote.networkFeeLamports)}</Row>
+        <Row term="You spend">{formatUsd(sumTokenUnits([quote.usdcInUnits, quote.depositUnits], USDC_DECIMALS))} USDC</Row>
+        <Row term="Network fee">{sol(quote.networkFeeLamports)}</Row>
       </dl>
 
       {warnings.length > 0 && (
@@ -156,56 +135,6 @@ export function OpenSpotPreview({
       )}
 
       {children}
-
-      <p className="text-[13px] text-muted-foreground">Each step is simulated before your wallet opens.</p>
-    </div>
-  );
-}
-
-/** The short still to open, from Portfolio: the token already bought, its margin and liquidation. */
-export function OpenShortPreview({ symbol, quote, children }: { symbol: string; quote: OpenShortQuote; children?: React.ReactNode }) {
-  const deposit = BigInt(quote.depositUnits);
-  return (
-    <div className="flex flex-col gap-3">
-      <dl className="flex flex-col gap-2.5">
-        <Leg term="Short on Phoenix">
-          {quote.baseUnits} {symbol} ≈ {formatUsd(valueUsd(Number(quote.baseUnits), quote.markPriceUsd))} at {formatUsd(quote.markPriceUsd)}
-          <Sub>
-            The {symbol} you hold, rounded down to Phoenix&apos;s lots. Fills completely at {formatUsd(quote.priceLimitUsd)} or better, or nothing
-            happens.
-          </Sub>
-        </Leg>
-        <Leg term="Margin on Phoenix">
-          {deposit > BigInt(0) ? `${usdc(quote.depositUnits)} USDC deposited` : "Your Phoenix margin already covers it"}
-          <Sub>
-            <LiquidationLine leverage={quote.leverage} liquidation={quote.liquidation} />
-          </Sub>
-        </Leg>
-      </dl>
-      <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5">
-        <Row term="Network fee">{sol(quote.networkFeeLamports)}</Row>
-      </dl>
-      {children}
-    </div>
-  );
-}
-
-/** The sale on Jupiter: the token still held, for USDC. */
-export function SellPreview({ symbol, quote }: { symbol: string; quote: CloseSpotQuote }) {
-  const tokens = sumTokenUnits([quote.tokensInUnits], quote.decimals);
-  return (
-    <div className="flex flex-col gap-3">
-      <dl className="flex flex-col gap-2.5">
-        <Leg term="Sell on Jupiter">
-          {formatTokenAmount(tokens, TOKEN_DECIMALS_SHOWN)} {symbol} for ≈ {usdc(quote.usdcOutUnits)} USDC
-          <Sub>
-            At least {usdc(quote.minUsdcOutUnits)}, or nothing happens. {quote.route === "direct" ? "Straight to USDC." : "Through more than one pool."}
-          </Sub>
-        </Leg>
-      </dl>
-      <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5">
-        <Row term="Network fee">{sol(quote.networkFeeLamports)}</Row>
-      </dl>
     </div>
   );
 }

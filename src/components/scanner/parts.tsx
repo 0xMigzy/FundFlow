@@ -49,23 +49,10 @@ export function SearchField({
   );
 }
 
-export function WatchlistToggle({ on, count, onChange }: { on: boolean; count: number; onChange: (on: boolean) => void }) {
-  return (
-    <button
-      type="button"
-      aria-pressed={on}
-      onClick={() => onChange(!on)}
-      className={cn(FIELD, "inline-flex items-center gap-1.5 px-3 text-sm font-medium", on && "bg-muted")}
-    >
-      <Star aria-hidden="true" className="size-[15px]" fill={on ? "currentColor" : "none"} />
-      Watchlist only <span className="font-normal text-muted-foreground">{count}</span>
-    </button>
-  );
-}
-
 // ---------------------------------------------------------------------------
 // Rows
 
+/** Watchlist star: amber when starred, with a short pop as it changes (none under reduced motion). */
 export function StarButton({ starred, symbol, onToggle }: { starred: boolean; symbol: string; onToggle: () => void }) {
   return (
     <button
@@ -74,11 +61,18 @@ export function StarButton({ starred, symbol, onToggle }: { starred: boolean; sy
       onClick={onToggle}
       // 28px to the eye, 44px to a finger.
       className={cn(
-        "relative inline-flex size-7 shrink-0 items-center justify-center rounded-md after:absolute after:-inset-2",
-        starred ? "text-warning" : "text-muted-foreground"
+        "relative inline-flex size-7 shrink-0 items-center justify-center rounded-md transition-[color,background-color,scale] duration-200 after:absolute after:-inset-2 hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none active:scale-90",
+        starred ? "text-warning" : "text-muted-foreground hover:text-foreground"
       )}
     >
-      <Star aria-hidden="true" className="size-4" fill={starred ? "currentColor" : "none"} strokeLinejoin="round" />
+      <Star
+        // Remounting on change replays the pop.
+        key={String(starred)}
+        aria-hidden="true"
+        className={cn("size-4 duration-200 animate-in", starred ? "zoom-in-50" : "zoom-in-90")}
+        fill={starred ? "currentColor" : "none"}
+        strokeLinejoin="round"
+      />
       <span className="sr-only">Watch {symbol}</span>
     </button>
   );
@@ -134,13 +128,5 @@ export function ScannerSkeleton() {
         </div>
       ))}
     </div>
-  );
-}
-
-export function EmptyResults({ children }: { children: React.ReactNode }) {
-  return (
-    <p className="rounded-md border border-dashed border-input p-5 text-center text-muted-foreground">
-      {children}
-    </p>
   );
 }

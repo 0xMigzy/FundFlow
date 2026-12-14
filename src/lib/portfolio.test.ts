@@ -2,7 +2,16 @@ import { describe, expect, it } from "vitest";
 import flatState from "./__fixtures__/hedge/phoenix-trader-state-flat.json";
 import traderState from "./__fixtures__/hedge/phoenix-trader-state-hedged.json";
 import type { HedgeClose, HedgeOpen } from "./hedge-records";
-import { buildPortfolio, idleMarginUnits, phoenixShort, type PortfolioInput } from "./portfolio";
+import {
+  buildClosedPositions,
+  buildPortfolio,
+  historyCsv,
+  idleMarginUnits,
+  phoenixShort,
+  positionHistory,
+  type HistoryRow,
+  type PortfolioInput,
+} from "./portfolio";
 
 // Recorded 9 Dec 2026, 14:25 UTC: the first live hedge's Phoenix trader state
 // (0.16 SOL short at $61.95, liquidation $183.27, $20.00613 portfolio value).
@@ -294,5 +303,151 @@ describe("phoenixShort", () => {
   // Recorded 9 Dec 2026 after the hedge closed: Phoenix leaves `positions` out of a flat subaccount.
   it("reads a flat Phoenix account as no short, not an error", () => {
     expect(phoenixShort(flatState, "SOL", 2)).toBeNull();
+  });
+});
+
+describe("closed positions", () => {
+  // The live hedge bought back at $62.08, its 0.1615 SOL sold for $10.01907.
+  const closed = { ...open, state: "closed" as const, closeSignature: "CLOSE" };
+  const close: HedgeClose = {
+    signature: "CLOSE",
+    wallet: WALLET,
+    symbol: "SOL",
+    closedAt: open.openedAt + 3 * 86_400,
+    spotUnits: "161500645",
+    spotProceedsUnits: "10019070",
+    withdrawnUnits: "9800000",
+    shortSize: "0.16",
+    shortExitUsd: 62.08,
+    feesUsd: 0.004,
+    networkFeeLamports: 9_100,
+    realisedFundingUsd: 0.0123,
+    spotSignature: "SALE",
+  };
+
+  it("realises both legs, the funding Phoenix settled and every fee, over the capital the position took", () => {
+    const [position] = buildClosedPositions([closed], [close]);
+    expect(position).toMatchObject({
+      symbol: "SOL",
+      status: "closed",
+      closeSignature: "CLOSE",
+      spotSignature: "SALE",
+      openSignatures: [open.signature],
+      shortSignatures: ["SHORT"],
+      openedAt: open.openedAt,
+      closedAt: close.closedAt,
+      heldSeconds: 3 * 86_400,
+      marginUsd: 10,
+      capitalUsd: 20,
+      fundingUsd: 0.0123,
+      fundingPending: false,
+    });
+    // $10.01907 back for $10 of spot
+    expect(position.spot).toEqual({ units: 0.161500645, costUsd: 10, proceedsUsd: 10.01907, pnlUsd: expect.closeTo(0.01907, 9) });
+    // Shorted 0.16 at $61.95, bought back at $62.08: −$0.0208
+    expect(position.short).toEqual({ size: 0.16, entryUsd: 61.95, exitUsd: 62.08, pnlUsd: expect.closeTo(-0.0208, 9) });
+    expect(position.feesUsd).toBeCloseTo(0.00794, 9);
+    // +0.01907 − 0.0208 + 0.0123 − 0.00794
+    expect(position.netPnlUsd).toBeCloseTo(0.00263, 9);
+    expect(position.netReturn).toBeCloseTo(0.00263 / 20, 12);
+    expect(position.leverage).toBeCloseTo(0.9912, 12);
+  });
+
+  it("leaves funding Phoenix hasn't indexed out of the net PnL, and says so", () => {
+    const [position] = buildClosedPositions([closed], [{ ...close, realisedFundingUsd: null }]);
+    expect(position.fundingUsd).toBeNull();
+    expect(position.fundingPending).toBe(true);
+    // +0.01907 − 0.0208 − 0.00794, funding unknown
+    expect(position.netPnlUsd).toBeCloseTo(-0.00967, 9);
+  });
+
+  it("groups the hedges one close bought back together: a loss with negative funding", () => {
+    const second = { ...closed, signature: "SECOND", shortSignature: "SECOND-SHORT", openedAt: open.openedAt + 3_600, spotUnits: "100000000", spotCostUnits: "6000000", marginUnits: "3000000", shortSize: "0.1", shortEntryUsd: 60, feesUsd: 0.002 };
+    const both: HedgeClose = { ...close, spotUnits: "261500645", spotProceedsUnits: "18278000", shortSize: "0.26", shortExitUsd: 70, feesUsd: 0.01, realisedFundingUsd: -0.05 };
+    const [position] = buildClosedPositions([closed, second], [both]);
+    expect(position.hedges).toBe(2);
+    expect(position.openSignatures).toEqual([open.signature, "SECOND"]);
+    expect(position.openedAt).toBe(open.openedAt);
+    // Spot: $18.278 for $16. Short: 0.16 × $61.95 + 0.1 × $60 = $15.912 at entry, 0.26 × $70 = $18.20 to buy back.
+    expect(position.spot.pnlUsd).toBeCloseTo(2.278, 9);
+    expect(position.short).toEqual({ size: 0.26, entryUsd: expect.closeTo(61.2, 9), exitUsd: 70, pnlUsd: expect.closeTo(-2.288, 9) });
+    expect(position.capitalUsd).toBe(29);
+    expect(position.leverage).toBeCloseTo(15.912 / 13, 12);
+    // +2.278 − 2.288 − 0.05 − (0.00394 + 0.002 + 0.01)
+    expect(position.netPnlUsd).toBeCloseTo(-0.07594, 9);
+    expect(position.netReturn).toBeCloseTo(-0.07594 / 29, 12);
+  });
+
+  it("shows spot sold back before any short as a position without a short leg or funding", () => {
+    const bought = { ...open, state: "soldBack" as const, marginUnits: "0", shortSize: "0", shortEntryUsd: 0, shortSignature: null, closeSignature: "SALE" };
+    const sale: HedgeClose = {
+      signature: "SALE", wallet: WALLET, symbol: "SOL", closedAt: NOW, spotUnits: "161500645", spotProceedsUnits: "9950000",
+      withdrawnUnits: "0", shortSize: "0", shortExitUsd: 0, feesUsd: 0.0003, networkFeeLamports: 5_000, realisedFundingUsd: 0, spotSignature: "SALE",
+    };
+    const [position] = buildClosedPositions([bought], [sale]);
+    expect(position).toMatchObject({ status: "soldBack", spotSignature: null, short: null, leverage: null, fundingUsd: 0, fundingPending: false, capitalUsd: 10 });
+    // $9.95 back for $10, minus $0.00424 of fees
+    expect(position.netPnlUsd).toBeCloseTo(-0.05424, 9);
+  });
+
+  it("leaves out shorts closed with their spot still held, and lists the newest close first", () => {
+    const later = { ...closed, signature: "LATER", closeSignature: "LATER-CLOSE" };
+    const laterClose = { ...close, signature: "LATER-CLOSE", closedAt: close.closedAt + 60 };
+    const keptClose = { ...close, signature: "KEPT-CLOSE", spotSignature: null };
+    expect(buildClosedPositions([closed, later], [close, laterClose, keptClose]).map((p) => p.closeSignature)).toEqual(["LATER-CLOSE", "CLOSE"]);
+    expect(buildClosedPositions([], [keptClose])).toEqual([]);
+  });
+
+  it("totals unrealised and realised PnL apart, funding from both, and the return over all capital", () => {
+    const view = buildPortfolio(input({ closed: [closed, { ...closed, signature: "B", closeSignature: "PENDING" }], closes: [close, { ...close, signature: "PENDING", realisedFundingUsd: null }] }));
+    // Open: spot +0.01304 + short +0.0096 − fees 0.00394
+    expect(view.unrealisedPnlUsd).toBeCloseTo(0.0187, 4);
+    expect(view.cards[0].pricePnlUsd).toBeCloseTo(0.02264, 5);
+    expect(view.cards[0].netReturn).toBeCloseTo(view.cards[0].netPnlUsd! / 20, 12);
+    // 0.00263 realised + −0.00967 with its funding pending
+    expect(view.realisedPnlUsd).toBeCloseTo(0.00263 - 0.00967, 9);
+    expect(view.realisedPending).toBe(1);
+    // Open funding 0 + realised 0.0123; the pending one counts nothing
+    expect(view.totalFundingUsd).toBeCloseTo(0.0123, 9);
+    expect(view.netReturn).toBeCloseTo((view.unrealisedPnlUsd! + view.realisedPnlUsd) / 60, 12);
+    expect(view.closedPositions).toHaveLength(2);
+  });
+
+  it("knows no unrealised PnL without a live price, nor any return then", () => {
+    const view = buildPortfolio(input({ spotPrices: {} }));
+    expect(view.unrealisedPnlUsd).toBeNull();
+    expect(view.netReturn).toBeNull();
+  });
+});
+
+describe("history export", () => {
+  const rows: HistoryRow[] = [
+    { kind: "funding", time: 1_796_828_400, symbol: "SOL", amountUsd: 0.000128, signature: null, source: "Phoenix", side: "short" },
+    { kind: "funding", time: 1_700_000_000, symbol: "SOL", amountUsd: 0.5, signature: null, source: "Phoenix", side: "short" },
+    { kind: "funding", time: 1_796_828_400, symbol: "BTC", amountUsd: 0.2, signature: null, source: "Phoenix", side: "short" },
+    {
+      kind: "opened", time: open.openedAt, symbol: "SOL", amountUsd: 10, signature: open.signature, shortSignature: "SHORT", source: "FundFlow",
+      spotToken: "SOL", spotUnits: 0.161500645, shortSize: 0.16, priceUsd: 61.95, feesUsd: 0.00394,
+    },
+    { kind: "soldBack", time: open.openedAt, symbol: "SOL", amountUsd: 9.95, signature: "OTHER", source: "FundFlow", spotToken: "SOL", spotUnits: 0.1, feesUsd: 0.0003 },
+  ];
+
+  it("keeps one position's opens, close and its market's funding while it was open", () => {
+    const mine = positionHistory(rows, { symbol: "SOL", openSignatures: [open.signature], closeSignature: null, openedAt: open.openedAt, closedAt: null });
+    expect(mine.map((r) => [r.kind, r.symbol, r.time])).toEqual([
+      ["funding", "SOL", 1_796_828_400],
+      ["opened", "SOL", open.openedAt],
+    ]);
+  });
+
+  it("writes a header and one row per entry, quoting what needs it", () => {
+    const csv = historyCsv([rows[0], rows[3], { ...rows[4], symbol: 'A,"B"' } as HistoryRow]);
+    expect(csv.split("\r\n")).toEqual([
+      "time_utc,type,market,amount_usd,fees_usd,funding_usd,spot_units,short_size,price_usd,source,transactions",
+      "2026-12-09T15:00:00.000Z,funding,SOL,0.000128,,,,,,Phoenix,",
+      `2026-12-09T14:17:29.000Z,opened,SOL,10,0.00394,,0.161500645,0.16,61.95,FundFlow,${open.signature} SHORT`,
+      `2026-12-09T14:17:29.000Z,soldBack,"A,""B""",9.95,0.0003,,0.1,,,FundFlow,OTHER`,
+      "",
+    ]);
   });
 });

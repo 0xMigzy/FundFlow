@@ -121,7 +121,6 @@ function scan(
     logos: {},
     medians: {},
     weeks: o.weeks ?? {},
-    earnKeys: new Set(),
     now,
   });
 }
@@ -442,8 +441,9 @@ describe("scanRows", () => {
     { weeks }
   );
   const selection = defaultSelection(data.venues);
-  const rows = (sort: ScanSortKey, filters: Partial<ScanFilters> = {}, watchlist: string[] = []) =>
-    scanRows(data.markets, { selection, filters: { ...DEFAULT_SCAN_FILTERS, hedgeableOnly: false, ...filters }, watchlist, sort });
+  // Every route, whatever its Gross APR, unless a test sets the minimum.
+  const rows = (sort: ScanSortKey, filters: Partial<ScanFilters> = {}) =>
+    scanRows(data.markets, { selection, filters: { ...DEFAULT_SCAN_FILTERS, hedgeableOnly: false, minApr: -Infinity, ...filters }, sort });
   const keys = (sort: ScanSortKey, filters?: Partial<ScanFilters>) => rows(sort, filters).map((r) => r.market.key);
 
   it("ranks hedgeable routes with grade A or B first by default, never a thin market for its high funding", () => {
@@ -469,7 +469,7 @@ describe("scanRows", () => {
       ungraded("FLIP", 0.0015, ["fundingFlipped", "limitedHistory"]),
       ungraded("CLEAN", 0.0005, ["limitedHistory"]),
     ];
-    const view = scanRows(markets, { selection, filters: DEFAULT_SCAN_FILTERS, watchlist: [], sort: "spread" });
+    const view = scanRows(markets, { selection, filters: DEFAULT_SCAN_FILTERS, sort: "spread" });
     expect(view.map((r) => r.market.key)).toEqual(["CLEAN", "WIDE", "FLIP"]);
   });
 
@@ -490,12 +490,41 @@ describe("scanRows", () => {
     expect(keys("asset")).toEqual(["coin:bitcoin", "coin:dogwifcoin"]);
   });
 
-  it("filters by route type, category, search (including venue symbols) and watchlist", () => {
+  it("filters by route type, category and search (including venue symbols)", () => {
     expect(rows("spread", { routeType: "cex-cex" })[0].routes.every((r) => r.type === "cex-cex")).toBe(true);
     expect(keys("spread", { category: "stocks" })).toEqual([]);
     expect(keys("spread", { query: " dogwif " })).toEqual(["coin:dogwifcoin"]);
     expect(keys("spread", { query: "btc_usdc_perp" })).toEqual(["coin:bitcoin"]);
-    expect(rows("spread", { watchOnly: true }, ["coin:dogwifcoin"]).map((r) => r.market.key)).toEqual(["coin:dogwifcoin"]);
+  });
+
+  it("lists only routes at or above the minimum Gross APR, 15% by default", () => {
+    expect(DEFAULT_SCAN_FILTERS.minApr).toBe(0.15);
+    const byDefault = scanRows(data.markets, { selection, filters: { ...DEFAULT_SCAN_FILTERS, hedgeableOnly: false }, sort: "aprAsc" });
+    expect(byDefault.length).toBeGreaterThan(0);
+    expect(byDefault.every((r) => r.routes.every((route) => route.grossApr >= 0.15))).toBe(true);
+    // BTC's Phoenix ↔ BULK route (8.76%) is under 15%, so it's gone; Phoenix ↔ Binance (78.84%) stays.
+    const btcRoutes = byDefault.find((r) => r.market.key === "coin:bitcoin")!.routes.map((r) => r.key);
+    expect(btcRoutes).not.toContain("coin:bitcoin|phoenix>bulk");
+    expect(btcRoutes).toContain("coin:bitcoin|phoenix>binance_futures");
+  });
+
+  it("picks each market's best route among those meeting the minimum, and drops markets with none", () => {
+    // Lowest Gross APR first: without a minimum BTC's best is the 0% route; at 50% it's the lowest route paying 50% or more.
+    expect(rows("aprAsc")[0].best.grossApr).toBe(0);
+    const atHalf = rows("aprAsc", { minApr: 0.5 }).find((r) => r.market.key === "coin:bitcoin")!;
+    expect(atHalf.best.grossApr).toBeGreaterThanOrEqual(0.5);
+    expect(atHalf.best).toBe(atHalf.routes[0]);
+    expect(Math.min(...atHalf.routes.map((r) => r.grossApr))).toBe(atHalf.best.grossApr);
+    // A minimum no route meets lists nothing.
+    expect(rows("spread", { minApr: 1_000 })).toEqual([]);
+  });
+
+  it("never lists a negative spread under a positive minimum", () => {
+    const btc = data.markets.find((m) => m.key === "coin:bitcoin")!;
+    const negative: ScanMarket = { ...btc, routes: btc.routes.map((r) => ({ ...r, spread8h: -0.0002, grossApr: -0.0002 * 1095 })) };
+    expect(scanRows([negative], { selection, filters: { ...DEFAULT_SCAN_FILTERS, hedgeableOnly: false, minApr: 0.0001 }, sort: "spread" })).toEqual([]);
+    expect(scanRows([negative], { selection, filters: { ...DEFAULT_SCAN_FILTERS, hedgeableOnly: false, minApr: 0 }, sort: "spread" })).toEqual([]);
+    expect(scanRows([negative], { selection, filters: { ...DEFAULT_SCAN_FILTERS, hedgeableOnly: false, minApr: -1 }, sort: "spread" })).toHaveLength(1);
   });
 
   it("keeps rows already shown in place on a background refresh", () => {

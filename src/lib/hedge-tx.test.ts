@@ -27,10 +27,10 @@ import {
   jupiterLookupTables,
   jupiterSwapInstructions,
   MAX_TRANSACTION_ACCOUNTS,
-  MAX_TRANSACTION_BYTES,
   parseJupiterBuild,
   sizeProblem,
 } from "./hedge-tx";
+import { MAX_TRANSACTION_BYTES } from "./math";
 
 // Recorded 9 Dec 2026 for a public, activated Phoenix trader: Jupiter /build for
 // 10 USDC → SOL (maxAccounts 32), the Phoenix SDK's $10 deposit + 0.16 SOL short,
@@ -42,13 +42,14 @@ const OUR_TABLE = address("BnouXqk6UVhXXESoMY6UxHXrSzXYaqP7xokguFaCfJXu");
 const phoenix = phoenixJson.instructions.map(instructionFromJson);
 const ourTable = { [OUR_TABLE]: lutJson.addresses.map((a) => address(a)) } as Record<Address, Address[]>;
 
-function assemble(build: unknown, tables: Record<Address, Address[]>, computeUnitLimit = 1_400_000, extra: Instruction[] = []) {
+function assemble(build: unknown, tables: Record<Address, Address[]>, computeUnitLimit = 1_400_000, extra: Instruction[] = [], phoenixFirst = false) {
   const jupiter = parseJupiterBuild(build);
   return assembleHedge({
     payer: PAYER,
     blockhash: jupiter.blockhash,
     swap: jupiterSwapInstructions(jupiter),
     phoenix: [...phoenix, ...extra],
+    phoenixFirst,
     computeUnitLimit,
     computeUnitPrice: computeUnitPriceOf(jupiter),
     loadedAccountsDataLimit: 14_784_146,
@@ -140,10 +141,36 @@ describe("assembleHedge", () => {
       blockhash: parseJupiterBuild(solBuildJson).blockhash.blockhash,
       bytes: tx.bytes,
       accounts: tx.accounts,
+      staticAccounts: tx.staticAccounts,
+      lookupAccounts: tx.lookupAccounts,
       computeUnitLimit: 362_842,
       computeUnitPriceMicroLamports: 16_247,
       loadedAccountsDataLimit: 14_784_146,
     });
+  });
+
+  it("counts the accounts written inline and those loaded from lookup tables", () => {
+    const tx = assemble(solBuildJson, ourTable, 362_842);
+    if (!tx.ok) throw new Error("expected a transaction");
+    const decoded = getTransactionDecoder().decode(getBase64Encoder().encode(tx.transaction));
+    const message = getCompiledTransactionMessageDecoder().decode(decoded.messageBytes);
+    if (message.version !== 0) throw new Error("expected v0");
+    expect(tx.staticAccounts).toBe(message.staticAccounts.length);
+    const loaded = (message.addressTableLookups ?? []).reduce((n, l) => n + l.readonlyIndexes.length + l.writableIndexes.length, 0);
+    expect(tx.lookupAccounts).toBe(loaded);
+    expect(tx.staticAccounts + tx.lookupAccounts).toBe(tx.accounts);
+  });
+
+  it("puts Phoenix's instructions before the swap for a close", () => {
+    const tx = assemble(solBuildJson, ourTable, 362_842, [], true);
+    if (!tx.ok) throw new Error("expected a transaction");
+    expect(tx.legs).toEqual(["compute", "compute", "compute", "short", "short", "short", "short", "spot", "spot", "spot"]);
+    const decoded = getTransactionDecoder().decode(getBase64Encoder().encode(tx.transaction));
+    const message = getCompiledTransactionMessageDecoder().decode(decoded.messageBytes);
+    if (message.version !== 0) throw new Error("expected v0");
+    const programAt = (i: number) => message.staticAccounts[message.instructions[i].programAddressIndex];
+    expect(programAt(3)).toBe(phoenix[0].programAddress);
+    expect(programAt(message.instructions.length - 2)).toBe(JUP);
   });
 
   it("needs FundFlow's table: with Jupiter's tables alone the same hedge is bigger", () => {

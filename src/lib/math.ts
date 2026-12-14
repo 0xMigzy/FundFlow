@@ -279,22 +279,16 @@ export function baseUnitsForUsd(amountUsd: number, priceUsd: number, lotDecimals
 }
 
 /**
- * The short covering `spotUnits` raw units of a token (`spotDecimals`), in the
- * perp's base units: the token amount ÷ the contract's multiplier (kBONK holds
- * 1,000 BONK), rounded down to whole lots of 10^-lotDecimals so the short is
- * never larger than the spot; "0" when under one lot. Exact: integer maths only.
+ * How far a hedge's spot leg is from covering its short, as a share of the
+ * short: (spot coins − short × contract multiplier) ÷ (short × multiplier).
+ * Positive: more spot than short; 0: matched. `spotUnits` raw with
+ * `spotDecimals`; `baseUnits` the short in the perp's base units ("0.16").
  */
-export function perpBaseUnitsFromSpot(input: { spotUnits: bigint; spotDecimals: number; multiplier: number; lotDecimals: number }): string {
-  const { spotUnits, spotDecimals, multiplier, lotDecimals } = input;
-  const perContract = BigInt(multiplier) * 10n ** BigInt(spotDecimals);
-  if (lotDecimals <= 0) {
-    const lot = 10n ** BigInt(-lotDecimals);
-    return (((spotUnits / perContract) / lot) * lot).toString();
-  }
-  const lots = (spotUnits * 10n ** BigInt(lotDecimals)) / perContract;
-  if (lots === 0n) return "0";
-  const padded = lots.toString().padStart(lotDecimals + 1, "0");
-  return `${padded.slice(0, -lotDecimals)}.${padded.slice(-lotDecimals)}`;
+export function hedgeMismatch(input: { spotUnits: bigint; spotDecimals: number; baseUnits: string; multiplier: number }): number {
+  const shortCoins = Number(input.baseUnits) * input.multiplier;
+  if (!(shortCoins > 0)) return 0;
+  const spotCoins = Number(input.spotUnits) / 10 ** input.spotDecimals;
+  return (spotCoins - shortCoins) / shortCoins;
 }
 
 /** One lot in base units: 10^-lotDecimals ("0.01", "1", "100"). */
@@ -342,6 +336,15 @@ export function networkFeeLamports(input: {
   return LAMPORTS_PER_SIGNATURE * input.signatures + priority;
 }
 
+/** Solana's packet limit for a v0 transaction, signatures included: the hard limit. */
+export const MAX_TRANSACTION_BYTES = 1_232;
+/**
+ * The most a hedge may take of those bytes. The rest is room for checks the
+ * wallet adds before signing: Phantom appends Lighthouse assertions to the
+ * transaction, and a transaction left without that room is flagged as
+ * possibly malicious ("Request blocked") instead of being simulated.
+ */
+export const HEDGE_TARGET_BYTES = 1_100;
 /** Solana's per-transaction compute maximum. */
 export const MAX_COMPUTE_UNITS = 1_400_000;
 

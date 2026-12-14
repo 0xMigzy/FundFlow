@@ -2,27 +2,53 @@
 
 import { useId } from "react";
 import { useWallet } from "@solana/wallet-adapter-react";
-import { PenLine, TrendingDown, TrendingUp } from "lucide-react";
+import { TrendingDown, TrendingUp } from "lucide-react";
+import { cn } from "cn";
 
-import { ticketFees } from "@/components/earn/figures";
+import { costAt, ticketFees } from "@/components/earn/figures";
 import { InfoTip } from "@/components/earn/opportunity-parts";
 import { parseCollateral, parseQuote, useDebounced, useJson } from "@/components/earn/use-json";
-import { EarnButton, ONE_CLICK_READY } from "@/components/hedge/earn-button";
+import { ONE_CLICK_READY, ReviewHedgeButton } from "@/components/hedge/earn-button";
 import { LeverageChoice } from "@/components/hedge/hedge-choices";
 import { plan } from "@/components/hedge/hedge-plan";
 import type { Activation } from "@/components/hedge/use-phoenix-activation";
 import { RemoteLogo } from "@/components/remote-logo";
 import { TradeLink } from "@/components/scanner/parts";
 import { useWalletBalances } from "@/components/wallet/use-wallet-balances";
-import { EXAMPLE_HOLD_DAYS } from "@/lib/earn-view";
-import { formatPercent, formatTokenAmount, formatUsd, formatUsdFine, sumTokenUnits } from "@/lib/math";
+import { EXAMPLE_HOLD_DAYS, rowEstimates } from "@/lib/earn-view";
+import { ATOMIC_NOTE, NETWORK_FEE_NOTE } from "@/lib/hedge-flow";
+import {
+  formatDecimalDays,
+  formatInteger,
+  formatPercent,
+  formatTokenAmount,
+  formatUsd,
+  formatUsdFine,
+  sumTokenUnits,
+} from "@/lib/math";
 import type { SpotRow } from "@/lib/scanner-model";
 
-/** A new amount re-quotes the swap once typing pauses this long. */
+/** A new size re-quotes the swap once typing pauses this long. */
 const REQUOTE_AFTER_MS = 600;
 const TOKEN_DECIMALS_SHOWN = 6;
+/** /api/quote's ceiling on a quote. */
+const MAX_QUOTE_USD = 1_000_000;
+export const QUICK_SIZES = [500, 1_000, 5_000, 10_000] as const;
+const DASH = "—";
 
-/** The Earn ticket: amount and leverage, what each leg does, the costs and the wallet, then the one main button. */
+/** A figure that briefly highlights when its value changes (never counts up). */
+function Flash({ children, className }: { children: string; className?: string }) {
+  return (
+    <span key={children} className={cn("tabular-nums duration-200 animate-in fade-in-50", className)}>
+      {children}
+    </span>
+  );
+}
+
+/**
+ * The hedge ticket: size per leg, leverage, both legs from a live Jupiter quote, capital, fees,
+ * the 7-day example and slippage, then Review hedge. Wallet only needed for the wallet figures and the review.
+ */
 export function Ticket({
   row,
   amountText,
@@ -31,17 +57,20 @@ export function Ticket({
   leverage,
   onLeverage,
   activation,
-  onEarn,
+  slippageBps,
+  onReview,
 }: {
   row: SpotRow;
   amountText: string;
-  /** The parsed amount; null while the text isn't a valid amount. */
+  /** The parsed size per leg; null while the text isn't a valid amount. */
   amountUsd: number | null;
   onAmount: (text: string) => void;
   leverage: number;
   onLeverage: (leverage: number) => void;
   activation: Activation;
-  onEarn: () => void;
+  /** The build's slippage tolerance (hedge-tx.ts HEDGE_SLIPPAGE_BPS, passed from the server page). */
+  slippageBps: number;
+  onReview: () => void;
 }) {
   const ids = useId();
   const symbol = row.asset.symbol;
@@ -50,22 +79,34 @@ export function Ticket({
   const balances = useWalletBalances(publicKey);
   const collateral = useJson(wallet ? `/api/phoenix/collateral?wallet=${wallet}` : null, parseCollateral);
   const quotedUsd = useDebounced(amountUsd, REQUOTE_AFTER_MS);
-  const quote = useJson(quotedUsd === null ? null : `/api/quote?symbol=${encodeURIComponent(row.symbol)}&amountUsd=${quotedUsd}`, parseQuote);
-  // A quote counts only for the amount on screen.
+  const quotable = quotedUsd !== null && quotedUsd <= MAX_QUOTE_USD;
+  const quote = useJson(quotable ? `/api/quote?symbol=${encodeURIComponent(row.symbol)}&amountUsd=${quotedUsd}` : null, parseQuote);
+  // A quote counts only for the size on screen.
   const q = quote.status === "ready" && quotedUsd === amountUsd ? quote.data : null;
 
   const size = amountUsd ?? 0;
   const p = plan(row, { amountUsd: size, holdDays: EXAMPLE_HOLD_DAYS, leverage });
   const idleMarginUsd = collateral.status === "ready" ? collateral.data.idleMarginUsd : null;
   const fees = ticketFees(row, size, leverage, q?.priceImpactPct ?? null, idleMarginUsd);
-  const tokens = q ? formatTokenAmount(sumTokenUnits([q.tokensOut], q.decimals), TOKEN_DECIMALS_SHOWN) : null;
-  const pending = amountUsd !== null && q === null && quote.status !== "error";
+  const example = rowEstimates(row, size, EXAMPLE_HOLD_DAYS, leverage);
+  const breakEven = costAt(row, size).breakEvenDays;
+  const tokens = q ? `${formatTokenAmount(sumTokenUnits([q.tokensOut], q.decimals), TOKEN_DECIMALS_SHOWN)} ${symbol}` : null;
+  const quoting = amountUsd !== null && q === null && (quote.status === "loading" || quotedUsd !== amountUsd);
+  const quoteMissing =
+    amountUsd === null
+      ? "Enter a valid size"
+      : amountUsd > MAX_QUOTE_USD
+        ? `Jupiter quotes up to ${formatUsd(MAX_QUOTE_USD)}`
+        : quoting
+          ? "Quoting on Jupiter…"
+          : "Jupiter isn't quoting right now";
+  const v = (text: string) => (amountUsd === null ? DASH : text);
 
   return (
-    <section aria-labelledby={`${ids}-title`} className="flex flex-col gap-4 rounded-lg border bg-card p-5 max-sm:p-4 lg:sticky lg:top-24">
+    <section aria-labelledby={`${ids}-title`} className="flex flex-col gap-5 rounded-lg border bg-card p-5 max-sm:p-4">
       <div className="flex items-center justify-between gap-3">
         <h2 id={`${ids}-title`} className="text-lg font-semibold">
-          Earn
+          Hedge ticket
         </h2>
         <span className="inline-flex items-center gap-1.5 rounded-md border px-2 py-0.5 text-sm font-medium">
           <RemoteLogo src={row.asset.image} size={16} />
@@ -73,14 +114,17 @@ export function Ticket({
         </span>
       </div>
 
+      <p className="-mt-2 text-[13px] text-muted-foreground">Standard hedge · USDC margin</p>
+
       <div className="flex flex-col gap-1.5">
         <label htmlFor={`${ids}-amount`} className="text-[13px] text-muted-foreground">
-          Amount
+          Size per leg
         </label>
         <div className="relative">
           <input
             id={`${ids}-amount`}
             inputMode="decimal"
+            autoComplete="off"
             value={amountText}
             onChange={(e) => onAmount(e.target.value)}
             aria-invalid={amountUsd === null}
@@ -93,100 +137,153 @@ export function Ticket({
         </div>
         {amountUsd === null && (
           <p id={`${ids}-amount-error`} className="text-[13px] text-destructive">
-            Enter an amount up to $10,000,000.
+            Enter an amount above $0, up to $10,000,000.
           </p>
         )}
+        <div role="group" aria-label="Quick sizes" className="grid grid-cols-4 gap-1.5">
+          {QUICK_SIZES.map((s) => (
+            <button
+              key={s}
+              type="button"
+              aria-pressed={amountUsd === s}
+              onClick={() => onAmount(formatInteger(s))}
+              className="inline-flex min-h-9 items-center justify-center rounded-md border px-2 text-sm font-medium tabular-nums outline-none transition-colors duration-200 hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50 aria-pressed:border-primary aria-pressed:bg-primary/10 max-sm:min-h-11"
+            >
+              {formatUsd(s)}
+            </button>
+          ))}
+        </div>
       </div>
 
       <LeverageChoice value={leverage} marketMax={p.marketMax} onChange={onLeverage} liquidation={p.liquidation} />
 
-      <dl className="flex flex-col gap-1.5 text-sm" aria-busy={pending}>
-        <div className="flex items-center justify-between gap-3">
-          <dt className="inline-flex items-center gap-1.5 text-positive">
-            <TrendingUp aria-hidden="true" className="size-4" />
-            Buy spot
-          </dt>
-          <dd className="font-medium tabular-nums">{tokens ? `${tokens} ${symbol}` : "—"}</dd>
-        </div>
-        <div className="flex items-center justify-between gap-3">
-          <dt className="inline-flex items-center gap-1.5 text-destructive">
-            <TrendingDown aria-hidden="true" className="size-4" />
-            Short perp
-          </dt>
-          <dd className="font-medium tabular-nums">{tokens ? `${tokens} ${symbol}` : "—"}</dd>
-        </div>
-      </dl>
+      <div className="flex flex-col gap-2" aria-busy={quoting}>
+        <h3 className="text-[13px] text-muted-foreground">The two legs</h3>
+        <dl className="flex flex-col gap-2 rounded-md border p-3 text-sm">
+          <div className="flex items-start gap-2">
+            <TrendingUp aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-positive" />
+            <dt className="sr-only">Leg 1</dt>
+            <dd className="font-medium">
+              Buy <Flash>{tokens ? `≈ ${tokens}` : `${DASH} ${symbol}`}</Flash> on Jupiter
+              {!tokens && <span className="block text-xs font-normal text-muted-foreground">{quoteMissing}</span>}
+            </dd>
+          </div>
+          <div className="flex items-start gap-2">
+            <TrendingDown aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-destructive" />
+            <dt className="sr-only">Leg 2</dt>
+            <dd className="font-medium">
+              Short <Flash>{tokens ? `≈ ${tokens}` : `${DASH} ${symbol}`}</Flash> on Phoenix, in whole lots
+            </dd>
+          </div>
+          <p className="text-xs text-muted-foreground text-pretty">
+            Short {symbol}-PERP on Phoenix (whole lots, rounded down) and buy the same notional of {symbol} on Jupiter.{" "}
+            {ATOMIC_NOTE}
+          </p>
+        </dl>
+      </div>
 
       <dl className="flex flex-col divide-y rounded-md border text-[13px]">
-        <FeeRow label="Phoenix taker fee" tip="Phoenix's taker fee to open and later close the short, with its spread.">
-          {formatUsdFine(fees.perpFeesUsd)}
-        </FeeRow>
-        <FeeRow label="Swap price impact" tip="How far your buy moves the price on Jupiter, from a live quote at this amount.">
-          {q?.priceImpactPct == null ? "—" : formatPercent(q.priceImpactPct, { decimals: 2 })}
-        </FeeRow>
-        <FeeRow label="Est. entry cost" tip="Getting in: half of Phoenix's round trip plus the swap's price impact. Network fees come on top.">
-          {fees.entryCostUsd === null ? "—" : formatUsdFine(fees.entryCostUsd)}
-        </FeeRow>
-        <FeeRow label="Est. short margin" tip="USDC held on Phoenix as margin for the short: the amount divided by the leverage.">
-          {formatUsd(fees.marginUsd)}
-        </FeeRow>
-        <FeeRow label="Liquidation distance" tip="How far the price must rise before Phoenix liquidates the short, from its mark price.">
-          {p.liquidation ? formatPercent(p.liquidation.rise, { decimals: 0 }) : "—"}
-        </FeeRow>
+        <Line label="Required capital" tip="Everything the hedge ties up: the spot buy plus the short's USDC margin (size ÷ leverage).">
+          <Flash className="font-semibold">{v(formatUsd(fees.capitalUsd))}</Flash>
+          <Sub>{v(`${formatUsd(size)} spot + ${formatUsd(fees.marginUsd)} margin`)}</Sub>
+        </Line>
+        {wallet && (
+          <>
+            <Line label="Wallet USDC needed" tip="The spot plus whatever margin free Phoenix collateral doesn't already cover.">
+              <Flash>{v(formatUsd(fees.walletNeededUsd))}</Flash>
+            </Line>
+            <Line label="Wallet USDC available">
+              {balances.status === "ready" ? formatUsd(balances.usdc) : balances.status === "error" ? "Couldn't read" : "Reading…"}
+            </Line>
+            <Line label="Free Phoenix collateral">
+              {collateral.status === "ready" ? (idleMarginUsd === null ? "Not reported" : formatUsd(idleMarginUsd)) : collateral.status === "error" ? "Couldn't read" : "Reading…"}
+            </Line>
+          </>
+        )}
       </dl>
 
-      <div className="flex flex-col gap-1.5 border-t pt-4 text-sm">
-        <WalletRow label="Wallet USDC needed">{amountUsd === null ? "—" : formatUsd(fees.walletNeededUsd)}</WalletRow>
-        <WalletRow label="Wallet USDC available">{balances.status === "ready" ? formatUsd(balances.usdc) : "—"}</WalletRow>
-        <WalletRow label="Free Phoenix collateral">
-          {idleMarginUsd === null ? "—" : formatUsd(idleMarginUsd)}
-        </WalletRow>
-        <p className="mt-1 text-[13px] text-muted-foreground">
-          Your wallet&apos;s USDC buys the spot. The short&apos;s margin comes from free Phoenix collateral first, then your wallet.
-        </p>
-      </div>
+      <section aria-labelledby={`${ids}-fees`} className="flex flex-col gap-2">
+        <h3 id={`${ids}-fees`} className="text-[13px] text-muted-foreground">
+          Estimated fees
+        </h3>
+        <dl className="flex flex-col divide-y rounded-md border text-[13px]">
+          <Line label="Phoenix taker, in and out" tip="Phoenix's taker fee to open and later close the short, with its spread.">
+            <Flash>{v(formatUsdFine(fees.perpFeesUsd))}</Flash>
+          </Line>
+          <Line label="Jupiter round trip" tip="Buying and later selling the spot on Jupiter, from FundFlow's hourly $1,000 round-trip quotes.">
+            <Flash>{v(formatUsdFine(fees.spotFeesUsd))}</Flash>
+          </Line>
+          <Line label="Total trading fees">
+            <Flash className="font-semibold">{v(formatUsdFine(fees.feesUsd))}</Flash>
+          </Line>
+          <Line label="Live price impact" tip="How far this buy moves Jupiter's price, from a live quote at this size. Part of the round trip above.">
+            {q?.priceImpactPct == null || amountUsd === null ? (
+              DASH
+            ) : (
+              <Flash>{formatPercent(q.priceImpactPct, { signed: true, decimals: 2 })}</Flash>
+            )}
+          </Line>
+          <Line label="Slippage tolerance" tip="The most the swap and the short may slip when built; past it the transaction fails and nothing happens.">
+            {formatPercent(slippageBps / 10_000, { decimals: 2 })}
+          </Line>
+          <p className="px-3 py-2 text-xs text-muted-foreground text-pretty">
+            Solana&apos;s network fee comes on top, in SOL, and is shown before you sign. {NETWORK_FEE_NOTE}
+          </p>
+        </dl>
+      </section>
 
-      <div role="note" className="flex gap-3 rounded-md border p-3">
-        <PenLine aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
-        <div className="text-[13px]">
-          <p className="font-medium">Two signatures</p>
-          <p className="text-muted-foreground">Buy on Jupiter, then short on Phoenix. Checked with CoinGecko data before you sign.</p>
-        </div>
-      </div>
+      <section aria-labelledby={`${ids}-example`} className="flex flex-col gap-2">
+        <h3 id={`${ids}-example`} className="text-[13px] text-muted-foreground">
+          Example: held {formatInteger(EXAMPLE_HOLD_DAYS)} days at the 7-day average funding
+        </h3>
+        <dl className="flex flex-col divide-y rounded-md border text-[13px]">
+          <Line label="Funding income">
+            <Flash className={example.fundingUsd < 0 ? "text-destructive" : undefined}>{v(formatUsdFine(example.fundingUsd, { signed: true }))}</Flash>
+          </Line>
+          <Line label="Trading fees">
+            <Flash>{v(formatUsdFine(-example.feesUsd, { signed: true }))}</Flash>
+          </Line>
+          <Line label="Est. net profit">
+            <Flash className={cn("font-semibold", example.netUsd < 0 ? "text-destructive" : "text-positive")}>
+              {v(formatUsdFine(example.netUsd, { signed: true }))}
+            </Flash>
+          </Line>
+          <Line label="Est. net ROC (annualised)" tip="The example's net profit on the required capital, as a yearly rate.">
+            <Flash className={cn("font-semibold", example.returnOnCapital !== null && example.returnOnCapital < 0 ? "text-destructive" : "text-positive")}>
+              {amountUsd === null || example.returnOnCapital === null ? DASH : formatPercent(example.returnOnCapital)}
+            </Flash>
+          </Line>
+          <Line label="Break-even">
+            <Flash>{amountUsd === null ? DASH : breakEven === null ? "Not at this funding" : formatDecimalDays(breakEven)}</Flash>
+          </Line>
+          <p className="px-3 py-2 text-xs text-muted-foreground">Not a lock-up: you can close any time. Funding changes every hour and can flip.</p>
+        </dl>
+      </section>
 
       {ONE_CLICK_READY ? (
-        <EarnButton symbol={symbol} activation={activation} onEarn={onEarn} disabled={amountUsd === null} />
+        <ReviewHedgeButton symbol={symbol} activation={activation} onReview={onReview} disabled={amountUsd === null} />
       ) : (
         <TradeLink href={row.marketUrl} srText={`short ${symbol} on Phoenix`}>
           Trade on Phoenix
         </TradeLink>
       )}
+      <p className="-mt-2 text-center text-xs text-muted-foreground">No wallet needed to explore. Reviewing runs live checks before anything is signed.</p>
     </section>
   );
 }
 
-function FeeRow({ label, tip, children }: { label: string; tip: string; children: React.ReactNode }) {
+function Line({ label, tip, children }: { label: string; tip?: string; children: React.ReactNode }) {
   return (
-    <div className="flex min-h-10 items-center justify-between gap-3 px-3">
+    <div className="flex min-h-10 items-center justify-between gap-3 px-3 py-1.5">
       <dt className="inline-flex items-center gap-1.5">
         {label}
-        <InfoTip label={`About ${label.toLowerCase()}`}>{tip}</InfoTip>
+        {tip && <InfoTip label={`About ${label.toLowerCase()}`}>{tip}</InfoTip>}
       </dt>
-      <dd className="font-medium tabular-nums">{children}</dd>
+      <dd className="flex flex-col items-end text-right font-medium tabular-nums">{children}</dd>
     </div>
   );
 }
 
-function WalletRow({ label, children }: { label: string; children: React.ReactNode }) {
-  return (
-    <div className="flex items-center justify-between gap-3">
-      <span className="text-muted-foreground">{label}</span>
-      <span className="font-medium tabular-nums">{children}</span>
-    </div>
-  );
-}
-
-/** The ticket's box while Earn loads, the same height as the loaded ticket. */
-export function TicketSkeleton() {
-  return <div aria-hidden="true" className="h-[760px] rounded-lg border bg-card" />;
+function Sub({ children }: { children: React.ReactNode }) {
+  return <span className="text-xs font-normal text-muted-foreground">{children}</span>;
 }

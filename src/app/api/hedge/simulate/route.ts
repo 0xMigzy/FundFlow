@@ -18,9 +18,10 @@ import { fetchPhoenixFunding, liveRateKey } from "@/lib/solana-funding";
 import { DEFAULT_LEVERAGE } from "@/lib/venues";
 
 // POST /api/hedge/simulate { transaction, legs, hedge?, flow?, step?, quotedAt? }
-// → the last check before the wallet opens, for each step's transaction. The
+// → the last check before the wallet opens, on the transaction just rebuilt
+// fresh on Sign (open, close or withdraw: one transaction each). The
 // transaction must need only the wallet's signature and fit Solana's size
-// limits. `hedge` (sent for the opening steps: the quote's symbol, size and
+// limits. `hedge` (sent when opening: the quote's symbol, notional and
 // leverage) re-reads Phoenix's leverage limit first and refuses with kind
 // "leverageChanged" when it dropped below the quote's leverage, and re-reads
 // Phoenix's funding and refuses with kind "fundingChanged" when it no longer
@@ -96,8 +97,12 @@ export async function POST(request: Request) {
         event: "hedge.check",
         flow: flow ?? null,
         step: step ?? null,
+        signatures: inspected.signers,
         bytes: inspected.bytes,
         accounts: inspected.accounts,
+        staticAccounts: inspected.staticAccounts,
+        lookupAccounts: inspected.lookupAccounts,
+        cuLimit: inspected.computeUnitLimit,
         quoteAgeMs: quotedAt === undefined ? null : Date.now() - quotedAt,
         ...fields,
       })
@@ -136,10 +141,10 @@ export async function POST(request: Request) {
     log({ blockhashValid, simulation: simulationCode(simulation.err), reason: "expired" });
     return json({ ok: false, expired: true, reason: "expired", message: "The quote expired." });
   }
-  const closing = flow === "close" || flow === "withdraw" || step === "closeShort" || step === "closeSpot" || step === "withdraw";
+  const closing = flow === "close" || flow === "withdraw" || step === "close" || step === "withdraw";
   const verdict = explainSimulation(simulation, legs, { closing });
   if (verdict.ok) {
-    log({ blockhashValid, simulation: "ok" });
+    log({ blockhashValid, simulation: "ok", unitsConsumed: verdict.unitsConsumed });
     return json(verdict);
   }
   const excludeDex = verdict.failedProgram ? await jupiterDexLabel(verdict.failedProgram) : null;

@@ -288,29 +288,6 @@ export function topSpotRow(rows: readonly SpotRow[], kind: ScannerAsset["kind"])
 }
 
 // ---------------------------------------------------------------------------
-// Filters
-
-export type MarketType = "crypto" | "tradfi" | "all";
-
-export type RowFilters = {
-  query: string;
-  marketType: MarketType;
-  /** Starred asset keys when "Watchlist only" is on; null when it's off. */
-  watchlist: readonly string[] | null;
-};
-
-export function filterRows<T extends { asset: ScannerAsset }>(rows: readonly T[], f: RowFilters): T[] {
-  const q = f.query.trim().toLowerCase();
-  return rows.filter((r) => {
-    if (q && !r.asset.symbol.toLowerCase().includes(q) && !r.asset.name.toLowerCase().includes(q)) return false;
-    if (f.marketType === "crypto" && r.asset.kind !== "coin") return false;
-    if (f.marketType === "tradfi" && r.asset.kind !== "rwa") return false;
-    if (f.watchlist && !f.watchlist.includes(r.asset.key)) return false;
-    return true;
-  });
-}
-
-// ---------------------------------------------------------------------------
 // Tokenized stocks
 
 /** The xStocks token (on Solana) for a real-world asset symbol: NVDA → NVDAx. */

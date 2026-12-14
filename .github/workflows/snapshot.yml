@@ -13,7 +13,7 @@ permissions:
 jobs:
   snapshot:
     runs-on: ubuntu-latest
-    # The route tops up 7-day funding history before answering (up to ~80 s).
+    # The route answers at once (202) and runs the snapshot after responding.
     timeout-minutes: 5
     steps:
       - run: |

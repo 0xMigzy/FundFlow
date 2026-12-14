@@ -41,7 +41,7 @@ const FOCUS =
 const ariaChecked = (state: GroupState): boolean | "mixed" =>
   state === "all" ? true : state === "none" ? false : "mixed";
 
-/** The 16px box of a checkbox drawn by a button: ticked (dark fill), empty, or mixed (a dash). */
+/** The 16px box of a checkbox drawn by a button: ticked or mixed (a dash) in purple, or empty. */
 export function CheckBox({
   checked,
   className,
@@ -55,7 +55,7 @@ export function CheckBox({
       className={cn(
         "inline-flex size-4 shrink-0 items-center justify-center rounded-[4px] border",
         checked
-          ? "border-foreground bg-foreground text-background"
+          ? "border-primary bg-primary text-primary-foreground"
           : "border-input bg-card",
         className,
       )}

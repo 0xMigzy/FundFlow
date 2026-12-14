@@ -1,27 +1,23 @@
-// Recording a landed step of a hedge (POST /api/hedges): read from the chain
-// and Phoenix's record of the fill, never from the request beyond which step
-// and market it is (and, for the short, the leverage it was built at).
+// Recording a landed hedge transaction (POST /api/hedges): read from the chain
+// and Phoenix's record of the fill, never from the request beyond what it does
+// and which market it is (and, for an open, the leverage it was built at).
 import "server-only";
 
 import type { Client } from "@libsql/client";
-import { isAddress } from "@solana/kit";
+import { isAddress, type Address } from "@solana/kit";
 import { z } from "zod";
 
 import { SOL_DECIMALS, WRAPPED_SOL_MINT } from "@/lib/hedge";
 import {
+  atomicHedgeClose,
+  atomicHedgeOpen,
   findPhoenixFill,
   hedgeState,
   loadHedges,
   migrateHedges,
-  reservedMarginUnits,
+  saveHedgeClose,
   saveHedgeOpen,
-  saveShortClose,
-  saveShortOpen,
   saveSpotSale,
-  shortCloseFromTransaction,
-  shortOpenFromTransaction,
-  spotBuyFromTransaction,
-  spotOnlyHedge,
   spotSaleFromTransaction,
   withdrawalFromTransaction,
   type HedgeState,
@@ -31,7 +27,7 @@ import { fetchTraderFills, fundingOfPositionClosedAt } from "@/lib/phoenix-sdk";
 import { spotMintFor } from "@/lib/portfolio-data";
 import { PlainError, rpcCall } from "@/lib/solana-rpc";
 
-export const RECORD_STEPS = ["openSpot", "openShort", "closeShort", "closeSpot", "withdraw"] as const;
+export const RECORD_STEPS = ["open", "close", "withdraw"] as const;
 export type RecordStep = (typeof RECORD_STEPS)[number];
 
 const decimalsSchema = z.object({
@@ -50,15 +46,15 @@ const landedSchema = z.object({ transaction: z.object({ message: z.object({ acco
 const solPriceUsd = async () => (await fetchJupiterPrices([WRAPPED_SOL_MINT]))[WRAPPED_SOL_MINT] ?? 0;
 
 /**
- * Records one landed step of the fee payer's hedge on `symbol` (upper case):
- * - openSpot: the buy, as a hedge waiting for its short (spotOnly);
- * - openShort: Phoenix's sell fill opens the wallet's oldest spotOnly hedge on
- *   the market, its margin the short's notional ÷ `leverage` (the deposit when
- *   absent);
- * - closeShort: Phoenix's buy-back fill moves the market's open hedges to closing;
- * - closeSpot: the sale closes the closing hedges, else sells back the spotOnly ones;
+ * Records one landed transaction of the fee payer on `symbol` (upper case):
+ * - open: the swap's coins and Phoenix's sell fill, one signature, as an open
+ *   hedge, its margin the short's notional ÷ `leverage` (the deposit when absent);
+ * - close: Phoenix's buy-back fill, the withdrawal and the sale close the
+ *   market's open hedges; with none open, a sale alone closes what earlier
+ *   two-signature records left without a short;
  * - withdraw: checks it is the wallet's Phoenix withdrawal; nothing is stored.
- * "pending" while the RPC or Phoenix's history doesn't show it yet.
+ * Saved again, the same signature changes nothing. "pending" while the RPC or
+ * Phoenix's history doesn't show it yet.
  */
 export async function recordHedgeStep(
   db: Client,
@@ -81,47 +77,43 @@ export async function recordHedgeStep(
   }
   await migrateHedges(db);
 
-  if (step === "openSpot") {
+  if (step === "open") {
     const recorded = await hedgeState(db, signature);
     if (recorded) return recorded;
     const spotMint = await spotMintFor(symbol);
     if (!spotMint) throw new PlainError(`FundFlow doesn't hedge ${symbol} with a spot token right now.`);
+    const fill = await phoenixFill(wallet, signature, symbol);
+    if (!fill) return "pending";
     const [spotDecimals, solPrice] = await Promise.all([mintDecimals(spotMint), solPriceUsd()]);
-    await saveHedgeOpen(db, spotOnlyHedge(spotBuyFromTransaction(transaction, spotMint, solPrice), { symbol, spotMint, spotDecimals }));
-    return "spotOnly";
+    await saveHedgeOpen(db, atomicHedgeOpen({ transaction, fill, solPriceUsd: solPrice, spot: { symbol, spotMint, spotDecimals }, leverage: input.leverage }));
+    return "open";
   }
 
-  if (step === "closeSpot") {
-    const hedges = await loadHedges(db, wallet);
+  const hedges = await loadHedges(db, wallet);
+  const open = hedges.open.filter((h) => h.symbol === symbol);
+  const done = hedges.closes.find((c) => c.signature === signature || c.spotSignature === signature);
+  if (done) return done.shortSize === "0" ? "soldBack" : "closed";
+  if (open.length === 0) {
+    // A sale alone: what an earlier two-signature hedge left without its short.
     const held = [...hedges.closing, ...hedges.spotOnly].find((h) => h.symbol === symbol);
-    if (!held) {
-      // Already recorded: its close carries this sale.
-      const sold = hedges.closes.find((c) => c.spotSignature === signature);
-      if (sold) return sold.signature === signature ? "soldBack" : "closed";
-      throw new PlainError(`No ${symbol} waiting to be sold in FundFlow's records.`);
-    }
-    const sale = spotSaleFromTransaction(transaction, held.spotMint, await solPriceUsd());
-    const state = await saveSpotSale(db, sale, symbol);
+    if (!held) throw new PlainError(`No open ${symbol} hedge to close in FundFlow's records.`);
+    const state = await saveSpotSale(db, spotSaleFromTransaction(transaction, held.spotMint, await solPriceUsd()), symbol);
     if (!state) throw new PlainError(`No ${symbol} waiting to be sold in FundFlow's records.`);
     return state;
   }
-
-  const fill = findPhoenixFill(await fetchTraderFills(wallet), signature);
+  const fill = await phoenixFill(wallet, signature, symbol);
   if (!fill) return "pending";
-  if (fill.symbol.toUpperCase() !== symbol) throw new PlainError(`This transaction traded ${fill.symbol.toUpperCase()} on Phoenix, not ${symbol}.`);
-  const solPrice = await solPriceUsd();
-
-  if (step === "openShort") {
-    const short = shortOpenFromTransaction({ transaction, fill, solPriceUsd: solPrice });
-    const state = await saveShortOpen(db, short, reservedMarginUnits(short, input.leverage));
-    if (!state) throw new PlainError(`No ${symbol} bought without its short in FundFlow's records.`);
-    return state;
-  }
-
-  const short = shortCloseFromTransaction({ transaction, fill, solPriceUsd: solPrice });
+  const close = atomicHedgeClose({ transaction, fill, solPriceUsd: await solPriceUsd(), spotMint: open[0].spotMint });
   // Phoenix may not have marked the position closed yet; loadPortfolio fills it in later.
-  const realisedFundingUsd = await fundingOfPositionClosedAt(wallet, symbol, short.tradedAt);
-  const state = await saveShortClose(db, short, realisedFundingUsd);
+  const realisedFundingUsd = await fundingOfPositionClosedAt(wallet, symbol, close.short.tradedAt);
+  const state = await saveHedgeClose(db, close, realisedFundingUsd);
   if (!state) throw new PlainError(`No open ${symbol} hedge to close in FundFlow's records.`);
   return state;
+}
+
+/** Phoenix's fill for `signature` on `symbol`; null until Phoenix's history shows it. */
+async function phoenixFill(wallet: Address, signature: string, symbol: string) {
+  const fill = findPhoenixFill(await fetchTraderFills(wallet), signature);
+  if (fill && fill.symbol.toUpperCase() !== symbol) throw new PlainError(`This transaction traded ${fill.symbol.toUpperCase()} on Phoenix, not ${symbol}.`);
+  return fill;
 }

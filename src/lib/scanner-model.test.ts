@@ -4,14 +4,12 @@ import type { IntervalTicker } from "./funding-intervals";
 import { toMarkets } from "./overview-model";
 import {
   buildSpotRows,
-  filterRows,
   isSpotLegVerified,
   lastingOf,
   marketCategory,
   SPOT_PRICE_MAX_DEVIATION,
   topSpotRow,
   xstockCoinId,
-  type RowFilters,
 } from "./scanner-model";
 import { SPOT_QUOTE_MAX_AGE_SECONDS, type SpotQuote } from "./spot-quotes";
 import { earnReturn, EXAMPLE_HOLD_DAYS } from "./earn-view";
@@ -287,25 +285,6 @@ describe("topSpotRow", () => {
 
   it("is null when there is no row of that kind", () => {
     expect(topSpotRow(rows.filter((r) => r.asset.kind === "coin"), "rwa")).toBeNull();
-  });
-});
-
-describe("filterRows", () => {
-  const all: RowFilters = { query: "", marketType: "all", watchlist: null };
-
-  it("searches symbol and name, ignoring case", () => {
-    expect(filterRows(rows, { ...all, query: "jupit" }).map((r) => r.asset.symbol)).toEqual(["JUP"]);
-    expect(filterRows(rows, { ...all, query: "nvda" })).toHaveLength(1);
-  });
-
-  it("splits crypto from TradFi", () => {
-    expect(filterRows(rows, { ...all, marketType: "tradfi" }).map((r) => r.asset.symbol)).toEqual(["NVDA"]);
-    expect(filterRows(rows, { ...all, marketType: "crypto" }).map((r) => r.asset.symbol)).toEqual(["JUP"]);
-  });
-
-  it("keeps only starred coins when watchlist-only is on", () => {
-    expect(filterRows(rows, { ...all, watchlist: ["rwa:nvidia"] }).map((r) => r.asset.symbol)).toEqual(["NVDA"]);
-    expect(filterRows(rows, { ...all, watchlist: [] })).toEqual([]);
   });
 });
 

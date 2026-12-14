@@ -24,7 +24,14 @@ import {
   phoenixLotDecimals,
   phoenixMarket,
 } from "@/lib/phoenix-sdk";
-import { buildPortfolio, type HedgeCard, type HistoryRow, type PortfolioView, type UnhedgedSpot } from "@/lib/portfolio";
+import {
+  buildPortfolio,
+  type ClosedPosition,
+  type HedgeCard,
+  type HistoryRow,
+  type PortfolioView,
+  type UnhedgedSpot,
+} from "@/lib/portfolio";
 import { rpcCall } from "@/lib/solana-rpc";
 
 const HOUR = 3_600;
@@ -53,9 +60,10 @@ export async function spotMintFor(symbol: string): Promise<string | null> {
 /** A row with its market's coin logo from CoinGecko; null when CoinGecko has none for it. */
 export type WithLogo<T> = T & { logoUrl: string | null };
 
-/** /api/portfolio's body: the portfolio with each position, unhedged token and history row's logo. */
-export type PortfolioPayload = Omit<PortfolioView, "cards" | "unhedged" | "history"> & {
+/** /api/portfolio's body: the portfolio with each position (open and closed), unhedged token and history row's logo. */
+export type PortfolioPayload = Omit<PortfolioView, "cards" | "closedPositions" | "unhedged" | "history"> & {
   cards: WithLogo<HedgeCard>[];
+  closedPositions: WithLogo<ClosedPosition>[];
   unhedged: WithLogo<UnhedgedSpot>[];
   history: WithLogo<HistoryRow>[];
 };
@@ -100,7 +108,13 @@ export async function loadPortfolio(db: Client, wallet: Address, nowSeconds: num
     snapshots,
     now: nowSeconds,
   });
-  return { ...view, cards: view.cards.map(withLogo), unhedged: view.unhedged.map(withLogo), history: view.history.map(withLogo) };
+  return {
+    ...view,
+    cards: view.cards.map(withLogo),
+    closedPositions: view.closedPositions.map(withLogo),
+    unhedged: view.unhedged.map(withLogo),
+    history: view.history.map(withLogo),
+  };
 }
 
 /** Closes recorded before Phoenix indexed the closed position get its funding once it has. */

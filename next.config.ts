@@ -17,6 +17,14 @@ const nextConfig: NextConfig = {
       { source: "/venues", destination: "/scan", permanent: true },
     ];
   },
+  // Portfolio's share card draws the coin's CoinGecko logo on a canvas: the
+  // image optimizer serves it same-origin so the canvas stays exportable.
+  images: {
+    remotePatterns: [
+      { protocol: "https", hostname: "coin-images.coingecko.com", pathname: "/coins/images/**" },
+      { protocol: "https", hostname: "assets.coingecko.com", pathname: "/coins/images/**" },
+    ],
+  },
   partialPrefetching: true,
   turbopack: {
     rules: {

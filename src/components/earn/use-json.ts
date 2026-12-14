@@ -2,6 +2,8 @@
 
 import { useEffect, useState } from "react";
 
+import type { EarnData } from "@/lib/earn-view";
+
 export type JsonState<T> = { status: "idle" } | { status: "loading" } | { status: "error" } | { status: "ready"; data: T };
 
 /**
@@ -73,4 +75,10 @@ export function parseQuote(body: unknown): SpotQuote | null {
 /** /api/phoenix/collateral's idle margin (null: Phoenix doesn't report it); null for an unusable body. */
 export function parseCollateral(body: unknown): { idleMarginUsd: number | null } | null {
   return isObject(body) && numOrNull(body.idleMarginUsd) ? { idleMarginUsd: body.idleMarginUsd } : null;
+}
+
+/** /api/earn's body (earn-view.ts EarnData), or null. */
+export function parseEarnData(body: unknown): EarnData | null {
+  if (!isObject(body) || typeof body.fetchedAt !== "number" || !Array.isArray(body.rows) || !isObject(body.freshness)) return null;
+  return body as EarnData;
 }

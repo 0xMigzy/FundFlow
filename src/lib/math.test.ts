@@ -21,7 +21,7 @@ import {
   MAX_LOADED_ACCOUNTS_DATA_BYTES,
   formatMinutes,
   formatUsdFine,
-  perpBaseUnitsFromSpot,
+  hedgeMismatch,
   computeUnitPriceFromRecent,
   MIN_COMPUTE_UNIT_PRICE,
   lotSize,
@@ -324,16 +324,14 @@ describe("one-click hedge", () => {
     expect(usdToUnits(0.0000001, 6)).toBe(0n);
   });
 
-  it("sizes the short from the spot received: ÷ the contract multiplier, rounded down to the lot", () => {
-    // 0.164612832 SOL received; SOL lots are 0.01.
-    expect(perpBaseUnitsFromSpot({ spotUnits: 164_612_832n, spotDecimals: 9, multiplier: 1, lotDecimals: 2 })).toBe("0.16");
-    // 1,234,567.89012 BONK is 1,234.56789012 kBONK: whole lots, or lots of 10.
-    expect(perpBaseUnitsFromSpot({ spotUnits: 123_456_789_012n, spotDecimals: 5, multiplier: 1000, lotDecimals: 0 })).toBe("1234");
-    expect(perpBaseUnitsFromSpot({ spotUnits: 123_456_789_012n, spotDecimals: 5, multiplier: 1000, lotDecimals: -1 })).toBe("1230");
-    expect(perpBaseUnitsFromSpot({ spotUnits: 123_456_789_012n, spotDecimals: 5, multiplier: 1000, lotDecimals: 1 })).toBe("1234.5");
-    // Under one lot, and a size that would round up in floating point.
-    expect(perpBaseUnitsFromSpot({ spotUnits: 9_999_999n, spotDecimals: 9, multiplier: 1, lotDecimals: 2 })).toBe("0");
-    expect(perpBaseUnitsFromSpot({ spotUnits: 569_999_999n, spotDecimals: 9, multiplier: 1, lotDecimals: 2 })).toBe("0.56");
+  it("measures how far the spot leg is from covering the short, contract multipliers included", () => {
+    // 0.164612832 SOL against a 0.16 SOL short: 2.88% more spot than short.
+    expect(hedgeMismatch({ spotUnits: 164_612_832n, spotDecimals: 9, baseUnits: "0.16", multiplier: 1 })).toBeCloseTo(0.0288302, 6);
+    // 1,234,000 BONK (5 decimals) against 1,234 kBONK: matched.
+    expect(hedgeMismatch({ spotUnits: 123_400_000_000n, spotDecimals: 5, baseUnits: "1234", multiplier: 1000 })).toBe(0);
+    // Less spot than short is negative.
+    expect(hedgeMismatch({ spotUnits: 99_000_000n, spotDecimals: 9, baseUnits: "0.1", multiplier: 1 })).toBeCloseTo(-0.01, 10);
+    expect(hedgeMismatch({ spotUnits: 1n, spotDecimals: 9, baseUnits: "0", multiplier: 1 })).toBe(0);
   });
 
   it("sizes the short in whole Phoenix lots, never above the dollar amount", () => {

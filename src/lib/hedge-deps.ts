@@ -141,8 +141,8 @@ export const walletSchema = z
 /** A hedge's leverage: 1×, 2× or 3× (MAX_HEDGE_LEVERAGE). */
 export const leverageSchema = z.number().int().min(1).max(MAX_HEDGE_LEVERAGE);
 
-/** The steps of a hedge, as requests and logs name them. */
-export const stepSchema = z.enum(["openSpot", "openShort", "closeShort", "closeSpot", "withdraw"]);
+/** What a transaction does, as requests and logs name it: open a hedge, close one, or withdraw idle margin. */
+export const stepSchema = z.enum(["open", "close", "withdraw"]);
 
 /** The simulation's error as one short code for logs: "ok", "custom:<code>", or Solana's error name. */
 export function simulationCode(err: unknown): string {
@@ -157,7 +157,7 @@ export function simulationCode(err: unknown): string {
   return typeof err === "object" ? (Object.keys(err)[0] ?? "error") : "error";
 }
 
-/** What a step's builder returns: its transaction with a quote, or a refusal. */
+/** What a builder returns: its transaction with a quote, or a refusal. */
 type StepOutcome = { ok: true; transaction: string; quote: object } | HedgeFailure;
 
 /**
@@ -196,8 +196,12 @@ export function buildLog() {
           kind: result.ok ? undefined : result.kind,
           reason: result.ok ? undefined : result.reason,
           route: result.ok && "route" in result.quote ? result.quote.route : undefined,
+          signatures: tx?.signers ?? null,
           bytes: tx?.bytes ?? null,
           accounts: tx?.accounts ?? null,
+          staticAccounts: tx?.staticAccounts ?? null,
+          lookupAccounts: tx?.lookupAccounts ?? null,
+          unitsConsumed: result.ok && "unitsConsumed" in result.quote ? result.quote.unitsConsumed : undefined,
           cuLimit: tx?.computeUnitLimit ?? null,
           cuPriceMicroLamports: tx?.computeUnitPriceMicroLamports ?? null,
           loadedDataLimit: tx?.loadedAccountsDataLimit ?? null,
@@ -211,7 +215,7 @@ export function buildLog() {
 }
 
 /**
- * Jupiter, Phoenix, Solana and FundFlow's hedge records for building a step.
+ * Jupiter, Phoenix, Solana and FundFlow's hedge records for building a transaction.
  * Failures a person can act on come out as PlainError. Records are read once
  * per deps (one request).
  */
@@ -299,7 +303,7 @@ export function serverHedgeDeps(db: Client): HedgeDeps {
 const json = (body: unknown, status = 200) => Response.json(body, { status, headers: { "cache-control": "no-store" } });
 
 /**
- * A step's POST handler: per-client rate limit (HEDGE_RATE_LIMIT, one count
+ * A build route's POST handler: per-client rate limit (HEDGE_RATE_LIMIT, one count
  * per step), the body checked against `body` (400 with `usage` otherwise),
  * FundFlow's records required (503), then `build` with the server's deps,
  * logged as one `hedge.build` line. A PlainError is the step's plain refusal
@@ -328,7 +332,7 @@ export function hedgeStepRoute<T>(input: { step: HedgeStep; body: z.ZodType<T>; 
       log.write(input.step, { ok: false, kind: "unavailable" });
       if (error instanceof PlainError) return json({ ok: false, kind: "unavailable", message: error.message });
       console.error(`Hedge ${input.step} build failed:`, error instanceof Error ? error.message : error);
-      return json({ ok: false, kind: "unavailable", message: "Couldn't build this step right now. Try again in a moment." }, 502);
+      return json({ ok: false, kind: "unavailable", message: "Couldn't build the transaction right now. Try again in a moment." }, 502);
     }
   };
 }

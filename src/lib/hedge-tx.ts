@@ -1,7 +1,9 @@
-// A hedge step's transaction: Jupiter's swap instructions or the Phoenix SDK's
-// instructions (never both), compiled as one v0 transaction with lookup tables
-// and an explicit compute budget. Pure: no network, so it runs the same in
-// tests and the routes. Research and limits: docs/research/atomic-hedges.md.
+// A hedge's transaction: Jupiter's swap instructions and the Phoenix SDK's
+// instructions compiled as ONE v0 transaction with lookup tables and an
+// explicit compute budget, so both legs land together or not at all (opening:
+// swap, then deposit + short; closing: buy-back + withdrawal, then the swap).
+// A withdrawal of idle margin is Phoenix alone. Pure: no network, so it runs
+// the same in tests and the routes. Research and limits: docs/research/atomic-hedges.md.
 import {
   AccountRole,
   address,
@@ -26,17 +28,8 @@ import {
 import { decodeProgramError } from "@ellipsis-labs/rise";
 import { z } from "zod";
 
-import { formatInteger } from "@/lib/math";
+import { formatInteger, MAX_TRANSACTION_BYTES } from "@/lib/math";
 
-/** Solana's packet limit for a v0 transaction, signatures included: the hard limit. */
-export const MAX_TRANSACTION_BYTES = 1_232;
-/**
- * The most a hedge may take of those bytes. The rest is room for checks the
- * wallet adds before signing: Phantom appends Lighthouse assertions to the
- * transaction, and a transaction left without that room is flagged as
- * possibly malicious ("Request blocked") instead of being simulated.
- */
-export const HEDGE_TARGET_BYTES = 1_100;
 /** Accounts one transaction may lock. */
 export const MAX_TRANSACTION_ACCOUNTS = 64;
 /** Price the swap and the short may slip before the transaction fails: 1%. */
@@ -201,37 +194,43 @@ function computeBudget(limit: number, microLamports: number, loadedAccountsDataL
 export type Leg = "compute" | "spot" | "short";
 
 export type AssembledHedge =
-  | { ok: true; transaction: string; bytes: number; accounts: number; legs: Leg[] }
+  | {
+      ok: true;
+      transaction: string;
+      bytes: number;
+      /** Every account the transaction locks: static plus loaded from lookup tables. */
+      accounts: number;
+      /** Accounts written inline in the message (the wallet included). */
+      staticAccounts: number;
+      /** Accounts loaded from address lookup tables. */
+      lookupAccounts: number;
+      legs: Leg[];
+    }
   | { ok: false; message: string; accounts: number; bytes: number | null };
 
 /**
- * Compiles the compute budget + Jupiter swap instructions (`swap`) and/or
+ * Compiles the compute budget, the Jupiter swap instructions (`swap`) and the
  * Phoenix instructions (`phoenix`) into one unsigned v0 transaction (base64,
  * with an empty signature for the wallet), or says why it can't go to the
- * wallet: over 64 locked accounts, over 1,232 bytes, or a signer besides the wallet.
+ * wallet: over 64 locked accounts, over 1,232 bytes, or a signer besides the
+ * wallet. The swap runs first unless `phoenixFirst` (closing: buy back, then sell).
  */
 export function assembleHedge(input: {
   payer: Address;
   blockhash: { blockhash: Blockhash; lastValidBlockHeight: bigint };
   swap: Instruction[];
   phoenix: Instruction[];
+  phoenixFirst?: boolean;
   computeUnitLimit: number;
   computeUnitPrice: number;
   loadedAccountsDataLimit: number;
   lookupTables: Record<Address, Address[]>;
 }): AssembledHedge {
-  const instructions = [
-    ...computeBudget(input.computeUnitLimit, input.computeUnitPrice, input.loadedAccountsDataLimit),
-    ...input.swap,
-    ...input.phoenix,
-  ];
-  const legs: Leg[] = [
-    "compute",
-    "compute",
-    "compute",
-    ...input.swap.map((): Leg => "spot"),
-    ...input.phoenix.map((): Leg => "short"),
-  ];
+  const spot = input.swap.map((ix) => ({ ix, leg: "spot" as Leg }));
+  const short = input.phoenix.map((ix) => ({ ix, leg: "short" as Leg }));
+  const ordered = input.phoenixFirst ? [...short, ...spot] : [...spot, ...short];
+  const instructions = [...computeBudget(input.computeUnitLimit, input.computeUnitPrice, input.loadedAccountsDataLimit), ...ordered.map((o) => o.ix)];
+  const legs: Leg[] = ["compute", "compute", "compute", ...ordered.map((o) => o.leg)];
   const message = compressTransactionMessageUsingAddressLookupTables(
     pipe(
       createTransactionMessage({ version: 0 }),
@@ -259,7 +258,18 @@ export function assembleHedge(input: {
   const bytes = getTransactionEncoder().encode(transaction).length;
   const tooBig = sizeProblem({ bytes, accounts: accounts.size });
   if (tooBig) return { ok: false, message: tooBig, accounts: accounts.size, bytes };
-  return { ok: true, transaction: getBase64EncodedWireTransaction(transaction), bytes, accounts: accounts.size, legs };
+  const compiled = getCompiledTransactionMessageDecoder().decode(transaction.messageBytes);
+  const lookupAccounts =
+    compiled.version === 0 ? (compiled.addressTableLookups ?? []).reduce((n, l) => n + l.writableIndexes.length + l.readonlyIndexes.length, 0) : 0;
+  return {
+    ok: true,
+    transaction: getBase64EncodedWireTransaction(transaction),
+    bytes,
+    accounts: accounts.size,
+    staticAccounts: compiled.staticAccounts.length,
+    lookupAccounts,
+    legs,
+  };
 }
 
 export type InspectedTransaction = {
@@ -271,6 +281,10 @@ export type InspectedTransaction = {
   bytes: number;
   /** Accounts it locks: inline plus loaded from lookup tables. */
   accounts: number;
+  /** Accounts written inline in the message. */
+  staticAccounts: number;
+  /** Accounts loaded from address lookup tables. */
+  lookupAccounts: number;
   /** Its compute budget instructions' values, null when one is absent. */
   computeUnitLimit: number | null;
   computeUnitPriceMicroLamports: number | null;
@@ -293,13 +307,16 @@ export function inspectTransaction(transactionBase64: string): InspectedTransact
     if (data[0] === 3 && data.length >= 9) budget[3] = Number(view.getBigUint64(1, true));
   }
   const lookups = message.addressTableLookups ?? [];
+  const lookupAccounts = lookups.reduce((n, l) => n + l.writableIndexes.length + l.readonlyIndexes.length, 0);
   return {
     payer: message.staticAccounts[0],
     signers: message.header.numSignerAccounts,
     instructions: message.instructions.length,
     blockhash: message.lifetimeToken,
     bytes: wire.length,
-    accounts: message.staticAccounts.length + lookups.reduce((n, l) => n + l.writableIndexes.length + l.readonlyIndexes.length, 0),
+    accounts: message.staticAccounts.length + lookupAccounts,
+    staticAccounts: message.staticAccounts.length,
+    lookupAccounts,
     computeUnitLimit: budget[2] ?? null,
     computeUnitPriceMicroLamports: budget[3] ?? null,
     loadedAccountsDataLimit: budget[4] ?? null,
@@ -446,7 +463,7 @@ export function explainSimulation(result: SimulationResult, legs: readonly Leg[]
     }
     if (PHOENIX_ERRORS[code]) return failure("other", PHOENIX_ERRORS[code]);
     const reason = phoenixReason(code);
-    if (reason) return failure("other", `Phoenix rejected the short: ${reason}.`);
+    if (reason) return failure("other", `Phoenix rejected the ${closing ? "buy-back" : "short"}: ${reason}.`);
   }
   if (leg === "spot") {
     const pool = failedPool(result.logs);

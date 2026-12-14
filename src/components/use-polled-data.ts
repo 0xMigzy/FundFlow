@@ -26,11 +26,52 @@ export function initialNeedsFetch(hasInitial: boolean, fetchedAtMs: number | nul
 }
 
 /**
+ * The last good payload per URL, shared by every page polling it (Overview,
+ * Scan and Earn all read /api/earn): a page opened again starts from it when
+ * it's newer than the server's, instead of flashing older figures.
+ */
+const latest = new Map<string, unknown>();
+/** Background requests in flight per URL: pages polling the same URL share one. */
+const inFlightByUrl = new Map<string, Promise<unknown>>();
+
+/** GET `url` as JSON, refusing a non-2xx answer. */
+async function getJson(url: string, signal?: AbortSignal): Promise<unknown> {
+  const res = await fetch(url, { signal, cache: "no-store" });
+  const body: unknown = await res.json();
+  if (!res.ok) throw new Error(`${url} unavailable`);
+  return body;
+}
+
+/** One background request per URL at a time; its answer becomes the URL's latest. */
+function sharedPoll(url: string): Promise<unknown> {
+  let request = inFlightByUrl.get(url);
+  if (!request) {
+    request = getJson(url)
+      .then((body) => {
+        latest.set(url, body);
+        return body;
+      })
+      .finally(() => inFlightByUrl.delete(url));
+    inFlightByUrl.set(url, request);
+  }
+  return request;
+}
+
+/** The server's payload, or the URL's latest when that's newer (by `fetchedAt`; without it, only when there's no payload). */
+function startingData<T>(url: string, initial: T | null, fetchedAt?: (data: T) => number): T | null {
+  const cached = latest.get(url) as T | undefined;
+  if (cached === undefined) return initial;
+  if (initial === null) return cached;
+  return fetchedAt && fetchedAt(cached) > fetchedAt(initial) ? cached : initial;
+}
+
+/**
  * JSON from `url`, polled every `intervalMs` while the tab is visible and
  * refetched on return, one request at a time (a manual refresh replaces a
- * background one), keeping the last good payload when a refresh fails. Data
- * only changes on a successful response. With `fetchedAt`, an initial payload
- * older than one interval is refetched on mount instead of after a wait.
+ * background one; pages on the same URL share background requests), keeping
+ * the last good payload when a refresh fails. Data only changes on a
+ * successful response. With `fetchedAt`, an initial payload older than one
+ * interval is refetched on mount instead of after a wait.
  */
 export function usePolledData<T>(
   url: string,
@@ -38,7 +79,7 @@ export function usePolledData<T>(
   intervalMs: number,
   fetchedAt?: (data: T) => number
 ): PolledState<T> & { refresh: () => void } {
-  const [state, setState] = useState<PolledState<T>>({ data: initial, error: null, refreshing: false, manualCount: 0 });
+  const [state, setState] = useState<PolledState<T>>(() => ({ data: startingData(url, initial, fetchedAt), error: null, refreshing: false, manualCount: 0 }));
   const inFlight = useRef<{ controller: AbortController; manual: boolean } | null>(null);
 
   const load = useCallback(
@@ -53,9 +94,10 @@ export function usePolledData<T>(
       inFlight.current = { controller, manual };
       if (manual) setState((s) => ({ ...s, refreshing: true }));
       try {
-        const res = await fetch(url, { signal: controller.signal, cache: "no-store" });
-        const body: unknown = await res.json();
-        if (!res.ok) throw new Error(`${url} unavailable`);
+        // A manual refresh always asks again; a background poll joins one already on its way.
+        const body = manual ? await getJson(url, controller.signal) : await sharedPoll(url);
+        if (controller.signal.aborted) return;
+        if (manual) latest.set(url, body);
         setState((s) => ({ data: body as T, error: null, refreshing: false, manualCount: s.manualCount + (manual ? 1 : 0) }));
       } catch {
         if (controller.signal.aborted) return;
@@ -86,8 +128,9 @@ export function usePolledData<T>(
       start();
     };
     if (!document.hidden) start();
-    // Without a server payload, or with one older than an interval, fetch at once (after mount, so the effect itself sets no state).
-    const stale = initialNeedsFetch(initial !== null, initial !== null && fetchedAt ? fetchedAt(initial) : null, Date.now(), intervalMs);
+    // Without a payload, or with one older than an interval, fetch at once (after mount, so the effect itself sets no state).
+    const shown = startingData(url, initial, fetchedAt);
+    const stale = initialNeedsFetch(shown !== null, shown !== null && fetchedAt ? fetchedAt(shown) : null, Date.now(), intervalMs);
     const first = stale ? setTimeout(() => void load(false), 0) : undefined;
     document.addEventListener("visibilitychange", onVisibility);
     return () => {
@@ -111,11 +154,15 @@ const listeners = new Set<() => void>();
 let clock: ReturnType<typeof setInterval> | undefined;
 function subscribe(listener: () => void) {
   listeners.add(listener);
-  now = Date.now();
-  clock ??= setInterval(() => {
+  // Only a stopped clock restarts from now: moving it for a later subscriber
+  // would change every earlier one's snapshot without telling them.
+  if (!clock) {
     now = Date.now();
-    for (const l of listeners) l();
-  }, 5_000);
+    clock = setInterval(() => {
+      now = Date.now();
+      for (const l of listeners) l();
+    }, 5_000);
+  }
   return () => {
     listeners.delete(listener);
     if (listeners.size === 0) {

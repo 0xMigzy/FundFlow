@@ -1,6 +1,6 @@
 "use client";
 
-import type { Built, FlowName, HedgeStep } from "@/lib/hedge-flow";
+import type { FlowBuild } from "@/lib/hedge-flow";
 
 export type HedgeAttemptEvent =
   | "walletOpened"
@@ -11,39 +11,29 @@ export type HedgeAttemptEvent =
   | "rejected"
   | "signedTooLate"
   | "sendFailed"
+  | "sendUncertain"
   | "sendExpired";
 
 const ERROR_MAX = 300;
 
-const count = (quote: unknown, key: "bytes" | "accounts"): number | undefined => {
-  if (typeof quote !== "object" || quote === null || !(key in quote)) return undefined;
-  const value = (quote as Record<string, unknown>)[key];
-  return typeof value === "number" ? value : undefined;
-};
-
 /**
- * What happened to one signature of a hedge, to the console and /api/hedge/log.
- * Only sizes, timings, the signature and a short error: never the transaction or a key.
+ * What happened to a hedge's transaction (open, close or withdraw), to the console and /api/hedge/log.
+ * Only sizes, timings, the signature and a short error: never the transaction, a wallet or a key.
  */
-export function logHedgeAttempt(entry: {
-  flow: FlowName;
-  step: HedgeStep;
-  event: HedgeAttemptEvent;
-  build: Built<unknown>;
-  signature?: string;
-  error?: unknown;
-}): void {
-  const { flow, step, event, build, signature, error } = entry;
+export function logHedgeAttempt(entry: { event: HedgeAttemptEvent; build: FlowBuild; signature?: string; error?: unknown }): void {
+  const { event, build, signature, error } = entry;
+  const { bytes, accounts, staticAccounts, lookupAccounts } = build.quote;
   const message = error === undefined ? undefined : (error instanceof Error ? error.message : String(error)).slice(0, ERROR_MAX);
   const line = {
-    flow,
-    step,
+    flow: build.flow,
     event,
     quoteAgeMs: Math.max(0, Date.now() - build.quotedAt),
     ...(signature ? { signature } : {}),
     ...(message ? { error: message } : {}),
-    ...(count(build.quote, "bytes") !== undefined ? { bytes: count(build.quote, "bytes") } : {}),
-    ...(count(build.quote, "accounts") !== undefined ? { accounts: count(build.quote, "accounts") } : {}),
+    bytes,
+    accounts,
+    staticAccounts,
+    lookupAccounts,
   };
   console.info("hedge.attempt", line);
   try {

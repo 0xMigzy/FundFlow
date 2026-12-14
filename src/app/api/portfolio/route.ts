@@ -6,7 +6,8 @@ import { LOOKUP_RATE_LIMIT } from "@/lib/rate-limit";
 import { routeRateLimiter } from "@/lib/route-rate-limit";
 
 // GET /api/portfolio?wallet=… → the wallet's open hedges paired with its
-// Phoenix account, totals, history and equity series (src/lib/portfolio.ts).
+// Phoenix account, its closed positions, totals (unrealised and realised),
+// history and equity series (src/lib/portfolio.ts).
 
 const rateLimit = routeRateLimiter(LOOKUP_RATE_LIMIT, "portfolio");
 

@@ -2,37 +2,46 @@ import type { Metadata } from "next";
 import { Suspense } from "react";
 import { connection } from "next/server";
 
-import { ScanHeader } from "@/components/scan/scan-header";
+import { PageView } from "@/components/page-view";
+import { parseScanTab } from "@/components/scan/figures";
+import { ScanSkeleton } from "@/components/scan/scan-header";
 import { ScanView } from "@/components/scan/scan-view";
-import { ScannerSkeleton } from "@/components/scanner/parts";
+import type { EarnData } from "@/lib/earn-view";
+import { getEarnData } from "@/lib/market-data";
 import { getScanWire } from "@/lib/scan-data";
 import type { ScanWire } from "@/lib/scan-routes";
 
 export const metadata: Metadata = { title: "Scan" };
 
-export default function ScanPage() {
+type SearchParams = Promise<Record<string, string | string[] | undefined>>;
+
+export default function ScanPage({ searchParams }: { searchParams: SearchParams }) {
   return (
-    <Suspense
-      fallback={
-        <div className="mx-auto flex w-full max-w-[1200px] flex-col gap-5">
-          <ScanHeader />
-          <ScannerSkeleton />
-        </div>
-      }
-    >
-      <ScanResults />
-    </Suspense>
+    <PageView>
+      <Suspense fallback={<ScanSkeleton />}>
+        <ScanResults searchParams={searchParams} />
+      </Suspense>
+    </PageView>
   );
 }
 
-async function ScanResults() {
+/** Logs a source that failed and lets the page render without it: the client retries and shows Try again if that fails too. */
+function unavailable(label: string) {
+  return (error: unknown) => {
+    console.error(`${label} unavailable:`, error instanceof Error ? error.message : error);
+    return null;
+  };
+}
+
+async function ScanResults({ searchParams }: { searchParams: SearchParams }) {
   await connection();
-  let data: ScanWire | null = null;
-  try {
-    data = await getScanWire();
-  } catch (error) {
-    // The page still renders; the client retries and shows the error panel with Try again if that fails too.
-    console.error("Scan data unavailable:", error instanceof Error ? error.message : error);
-  }
-  return <ScanView initial={data} />;
+  // `/scan?tab=carry` or `/scan?tab=perp` opens that tab (Overview's links).
+  const { tab } = await searchParams;
+  const initialTab = parseScanTab(tab);
+  const [scan, earn] = await Promise.all([
+    getScanWire().catch(unavailable("Scan data")) as Promise<ScanWire | null>,
+    getEarnData().catch(unavailable("Cash & carry data")) as Promise<EarnData | null>,
+  ]);
+  // Keyed by the tab so following another `?tab=` link while on Scan opens that tab.
+  return <ScanView key={initialTab ?? ""} initialScan={scan} initialEarn={earn} initialTab={initialTab} />;
 }

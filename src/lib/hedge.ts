@@ -1,42 +1,46 @@
-// One-click Phoenix hedge in two signatures, each a single-protocol v0
-// transaction the wallet signs alone. Opening: buy the coin with USDC on
-// Jupiter (buildOpenSpot), then, once that landed, deposit USDC margin on
-// Phoenix and short what was actually bought (buildOpenShort). Closing
-// (src/lib/hedge-close.ts): buy the short back on Phoenix and withdraw, then
-// sell the coin on Jupiter. Everything outside (Jupiter, Phoenix, the RPC,
-// FundFlow's records) comes in as `deps`, so the steps run the same on
-// recorded responses in tests.
+// One-click Phoenix hedge as ONE v0 transaction and ONE wallet signature.
+// Opening (buildOpen): Jupiter swaps USDC for the coin, Phoenix takes a USDC
+// deposit (none when idle margin already covers it) and a market short that
+// must fill completely within 1% of the mark. Closing (src/lib/hedge-close.ts):
+// a reduce-only buy-back that must fill completely, the withdrawal of the
+// hedge's margin and result, then the Jupiter sale of the coin. If any
+// instruction fails, Solana reverts every one of them (only the network fee
+// is spent). Everything outside (Jupiter, Phoenix, the RPC, FundFlow's records)
+// comes in as `deps`, so the builds run the same on recorded responses in tests.
+//
+// Matched exposure: the short is the size entered at Phoenix's mark, rounded
+// down to whole lots, and the swap buys that notional of spot, so the coins
+// bought cover the short within the basis and the swap's slippage. A route
+// whose quote is more than MAX_HEDGE_MISMATCH off the short is refused (kind
+// "mismatch"); the swap's minimum output bounds the rest on-chain, and the
+// short's full-fill requirement means it can't fill partially.
 //
 // What is revalidated server-side before the wallet opens, never taken from
 // Earn's cached table:
-// - POST /api/hedge/open/spot (buildOpenSpot):
-//   1. no earlier buy on this market still waiting for its short or its sale
-//      (kind "unhedged": the wallet finishes or undoes that first);
-//   2. the wallet's Phoenix activation;
-//   3. Phoenix's market read now: mark price, lot size (the smallest short)
+// - POST /api/hedge (buildOpen):
+//   1. FundFlow's Phoenix lookup table and the wallet's Phoenix activation;
+//   2. Phoenix's market read now: mark price, lot size (the smallest short)
 //      and leverage tiers; the leverage against the tier for this size and
 //      the 3× ceiling (kind "leverage");
-//   4. Phoenix's current funding rate (kind "fundingChanged"): it must still
+//   3. Phoenix's current funding rate (kind "fundingChanged"): it must still
 //      pay shorts. How long the fees take to pay back is never a refusal;
-//   5. exit liquidity of the token, pool reserves via CoinGecko at most 10
+//   4. exit liquidity of the token, pool reserves via CoinGecko at most 10
 //      minutes old (kind "exitLiquidity"): the size must stay within
 //      MAX_EXIT_LIQUIDITY_SHARE; unknown liquidity is not refused, as on Earn;
-//   6. funds for both steps: USDC for the swap plus the margin step 2 deposits
-//      (size ÷ leverage, less idle USDC already on Phoenix), SOL for both fees,
-//      new token accounts and the wallet's minimum;
-//   7. a fresh Jupiter route, direct first (pickRoute), with its slippage
-//      minimum (HEDGE_SLIPPAGE_BPS), within HEDGE_TARGET_BYTES, simulated
-//      (a pool failing inside the swap: built once more without its DEX), and
-//      compute limits set from the simulation.
-// - POST /api/hedge/open/short (buildOpenShort): the size from the wallet's
-//   oldest recorded buy without a short (the tokens it received), Phoenix's
-//   leverage tiers and funding read again, the deposit (needed margin less
-//   idle USDC), the short's price limit 1% under the mark, then the same size,
-//   funds and simulation checks.
-// - POST /api/hedge/simulate, right before signing: Phoenix's leverage limit
-//   read again (kind "leverageChanged"), Phoenix's funding read again (kind
-//   "fundingChanged"), the transaction's own blockhash checked still valid,
-//   and the exact transaction simulated once more.
+//   5. the deposit (the short's margin less idle USDC already on Phoenix), the
+//      wallet's USDC for the swap and the deposit, SOL for the fee, new token
+//      accounts and the wallet's minimum;
+//   6. a fresh Jupiter route, direct first, at the largest MAX_ACCOUNTS_STEPS
+//      size whose whole transaction fits HEDGE_TARGET_BYTES (room for the
+//      wallet's own checks), with its slippage minimum (HEDGE_SLIPPAGE_BPS)
+//      and the spot it buys matching the short (kind "mismatch");
+//   7. a simulation of the exact transaction (a pool failing inside the swap:
+//      built once more without its DEX), then compute and loaded-data limits
+//      set from what it used.
+// - POST /api/hedge/simulate, right before signing (after a fresh rebuild on
+//   Sign): Phoenix's leverage limit and funding read again (kinds
+//   "leverageChanged", "fundingChanged"), the transaction's own blockhash
+//   checked still valid, and the exact transaction simulated once more.
 import { AccountRole, type Address, type Blockhash, type Instruction } from "@solana/kit";
 
 import { MAX_EXIT_LIQUIDITY_SHARE } from "@/lib/hedge-checks";
@@ -47,7 +51,6 @@ import {
   computeUnitPriceOf,
   explainSimulation,
   HEDGE_SLIPPAGE_BPS,
-  HEDGE_TARGET_BYTES,
   isDirectRoute,
   jupiterLookupTables,
   jupiterSwapInstructions,
@@ -69,6 +72,7 @@ import {
   formatUnits,
   formatUsd,
   fundingAprFromHourlyRate,
+  hedgeMismatch,
   leverageLimitsFrom,
   liquidationPriceUsd,
   liquidationRise,
@@ -77,12 +81,14 @@ import {
   maintenanceMarginFraction,
   MAX_COMPUTE_UNITS,
   MAX_LOADED_ACCOUNTS_DATA_BYTES,
+  HEDGE_TARGET_BYTES,
   maxLeverageAt,
+  MIN_COMPUTE_UNIT_PRICE,
   networkFeeLamports,
-  perpBaseUnitsFromSpot,
   sellPriceLimitUsd,
   shortfallUnits,
   usdToUnits,
+  valueUsd,
 } from "@/lib/math";
 import { contractMultiplier } from "@/lib/scan-routes";
 import { USDC_MINT } from "@/lib/wallet";
@@ -91,10 +97,13 @@ import { USDC_MINT } from "@/lib/wallet";
 export const QUOTE_TTL_MS = 30_000;
 /**
  * Jupiter route sizes to ask for, largest first: the first route that swaps
- * straight from one token to the other (isDirectRoute) and fits
- * HEDGE_TARGET_BYTES is built; with none direct, the first that fits.
+ * straight from one token to the other (isDirectRoute) and whose whole
+ * transaction, Phoenix instructions included, fits HEDGE_TARGET_BYTES is
+ * built; with none direct, the first that fits.
  */
-export const MAX_ACCOUNTS_STEPS = [20, 16, 12] as const;
+export const MAX_ACCOUNTS_STEPS = [32, 24, 16, 12] as const;
+/** How far the coins a quote buys may be from the short they hedge (2%): wider and the hedge isn't price-neutral. */
+export const MAX_HEDGE_MISMATCH = 0.02;
 /** Rent for a token account (165 bytes) and the minimum a wallet must keep after fees. */
 const TOKEN_ACCOUNT_RENT_LAMPORTS = BigInt(2_039_280);
 const WALLET_MINIMUM_LAMPORTS = BigInt(890_880);
@@ -109,11 +118,16 @@ export type StepBlockhash = { blockhash: Blockhash; lastValidBlockHeight: bigint
 /** A recorded hedge, as the builders read it (src/lib/hedge-records.ts). */
 export type RecordedHedge = Pick<HedgeOpen, "spotMint" | "spotDecimals" | "spotUnits" | "marginUnits" | "shortSize" | "openedAt">;
 
-/** The wallet's recorded hedges on one market, by state; `spotOnly` oldest first. */
+/**
+ * The wallet's recorded hedges on one market, by state. `spotOnly` and
+ * `closing` only exist in records from the earlier two-signature flow (a buy
+ * without its short, a short closed with its coin unsold); nothing new
+ * creates them, but a close still sells what they hold.
+ */
 export type MarketHedges = { open: RecordedHedge[]; spotOnly: RecordedHedge[]; closing: RecordedHedge[] };
 
 export type HedgeDeps = {
-  /** FundFlow's Phoenix lookup table (NEXT_PUBLIC_PHOENIX_LUT), or null when it isn't set up: Phoenix steps are built without it. */
+  /** FundFlow's Phoenix lookup table (NEXT_PUBLIC_PHOENIX_LUT), or null when it isn't set up: hedges need it to fit one transaction. */
   lookupTable(): Promise<Table | null>;
   traderActivated(wallet: Address): Promise<boolean>;
   /** Phoenix's market read now (leverage tiers included). */
@@ -146,9 +160,9 @@ export type HedgeDeps = {
   phoenixBuyBackInstructions(input: { authority: Address; symbol: string; baseUnits: string; priceLimitUsd: number; withdrawUnits: bigint }): Promise<Instruction[]>;
   /** A fee-free withdrawal of `withdrawUnits` USDC from Phoenix to the wallet. */
   phoenixWithdrawInstructions(input: { authority: Address; withdrawUnits: bigint }): Promise<Instruction[]>;
-  /** A blockhash for a Phoenix step (Jupiter's builds carry their own). */
+  /** A blockhash for a Phoenix-only transaction (Jupiter's builds carry their own). */
   latestBlockhash(): Promise<StepBlockhash>;
-  /** Priority fee for a Phoenix step writing `accounts`, micro-lamports per compute unit. */
+  /** Priority fee for a Phoenix-only transaction writing `accounts`, micro-lamports per compute unit. */
   computeUnitPrice(accounts: Address[]): Promise<number>;
   /** The addresses that don't exist on-chain yet. */
   missingAccounts(addresses: Address[]): Promise<Address[]>;
@@ -169,38 +183,50 @@ export type PhoenixMarket = {
   maintenanceBps: number | null;
 };
 
-/** The step a transaction is: the two of opening, the two of closing, or a withdrawal of idle margin. */
-export type HedgeStep = "openSpot" | "openShort" | "closeShort" | "closeSpot" | "withdraw";
+/** What a transaction does: open a hedge, close one, or withdraw idle margin. */
+export type HedgeStep = "open" | "close" | "withdraw";
 
 /** Where a short is liquidated (price, and rise from the mark: 0.18 = 18%); null when Phoenix doesn't publish its maintenance. */
 export type Liquidation = { priceUsd: number; rise: number } | null;
 
-/** What every step's preview shows about the transaction itself. */
-export type TransactionQuote = { networkFeeLamports: number; computeUnitLimit: number; bytes: number; accounts: number };
+/** What every preview shows about the transaction itself: fee, compute, size and accounts (static, and loaded from lookup tables). */
+export type TransactionQuote = {
+  networkFeeLamports: number;
+  computeUnitLimit: number;
+  /** Compute units the simulation used. */
+  unitsConsumed: number;
+  bytes: number;
+  accounts: number;
+  staticAccounts: number;
+  lookupAccounts: number;
+};
 
 /** Raw amounts as strings so they survive JSON. `route`: whether Jupiter swaps straight from one token to the other. */
-export type OpenSpotQuote = TransactionQuote & {
+export type OpenQuote = TransactionQuote & {
   symbol: string;
   mint: string;
   decimals: number;
+  /** The swap: USDC in, coins out, and the fewest coins it may return (else the whole transaction fails). */
   usdcInUnits: string;
   tokensOutUnits: string;
   minTokensOutUnits: string;
+  priceImpactPct: number;
   route: Route;
-  markPriceUsd: number;
-  leverage: number;
-  /** USDC step 2 is expected to deposit: the margin less idle USDC already on Phoenix. */
-  plannedDepositUnits: string;
-  liquidation: Liquidation;
-};
-
-export type OpenShortQuote = TransactionQuote & {
-  symbol: string;
-  /** The short, rounded down to whole lots. */
+  /** The short, in whole lots of `lotSize`, and the coins per contract (1,000 for kBONK). */
   baseUnits: string;
+  lotSize: string;
+  multiplier: number;
   markPriceUsd: number;
+  /** The lowest price the short may fill at; it fills completely or the transaction fails. */
   priceLimitUsd: number;
+  /** The short's size at the mark: what each leg is worth. */
+  notionalUsd: number;
+  /** USDC margin the short needs (notional ÷ leverage) and what the transaction deposits (less idle USDC already on Phoenix). */
+  marginUnits: string;
   depositUnits: string;
+  /** Coins bought vs the short (math.ts hedgeMismatch): at the quote, and at the swap's minimum output. */
+  mismatch: number;
+  worstMismatch: number;
   leverage: number;
   liquidation: Liquidation;
 };
@@ -210,7 +236,7 @@ export type Route = "direct" | "multiHop";
 export type HedgeFailureKind =
   | "unavailable"
   | "notActivated"
-  | "unhedged"
+  | "mismatch"
   | "tooSmall"
   | "funds"
   | "tooLarge"
@@ -227,7 +253,7 @@ export type HedgeFailureKind =
  */
 export type HedgeFailure = { ok: false; kind: HedgeFailureKind; message: string; reason?: SimulationReason; excludeDex?: string };
 
-/** One step's unsigned transaction. `quotedAt`: server time (ms) its prices were read (Jupiter's route, or Phoenix's mark). */
+/** One transaction, unsigned. `quotedAt`: server time (ms) its prices were read (Jupiter's route, or Phoenix's mark). */
 export type StepBuild<Q> =
   | { ok: true; transaction: string; legs: Leg[]; lastValidBlockHeight: string; expiresAt: number; quotedAt: number; quote: Q }
   | HedgeFailure;
@@ -311,66 +337,93 @@ export function unitsShort(have: bigint, need: bigint, decimals: number, token: 
 /** Raw spot units the records hold in total. */
 export const recordedSpotUnits = (hedges: readonly RecordedHedge[]) => hedges.reduce((s, h) => s + BigInt(h.spotUnits), BigInt(0));
 
-/** Refuses a new hedge while an earlier one on the market is half done (kind "unhedged"): bought without a short, or the short closed and the coin not sold. */
-export function unhedgedRefusal(symbol: string, hedges: MarketHedges): HedgeFailure | null {
-  const waiting = hedges.spotOnly.length > 0 ? hedges.spotOnly : hedges.closing;
-  if (waiting.length === 0) return null;
-  const held = `${formatUnits(recordedSpotUnits(waiting), waiting[0].spotDecimals)} ${symbol}`;
-  return fail(
-    "unhedged",
-    hedges.spotOnly.length > 0
-      ? `You hold ${held} without a short. Short it or sell it back before you start another.`
-      : `Your ${symbol} short is closed and you still hold ${held}. Sell it or keep it before you start another.`
-  );
+/**
+ * Refuses a swap quote whose coins are more than MAX_HEDGE_MISMATCH off the
+ * short (kind "mismatch"), with the expected and worst-case (the swap's
+ * minimum output) mismatch otherwise (math.ts hedgeMismatch).
+ */
+export function matchedExposure(input: {
+  symbol: string;
+  tokensOut: bigint;
+  minTokensOut: bigint;
+  spotDecimals: number;
+  baseUnits: string;
+  multiplier: number;
+}): { expected: number; worst: number } | HedgeFailure {
+  const of = (spotUnits: bigint) => hedgeMismatch({ spotUnits, spotDecimals: input.spotDecimals, baseUnits: input.baseUnits, multiplier: input.multiplier });
+  const expected = of(input.tokensOut);
+  const worst = of(input.minTokensOut);
+  if (Math.abs(expected) > MAX_HEDGE_MISMATCH) {
+    return fail(
+      "mismatch",
+      `Jupiter's quote buys ${formatPercent(Math.abs(expected), { decimals: 1 })} ${expected < 0 ? "less" : "more"} ${input.symbol} than the short covers, so the hedge wouldn't be price-neutral. Try again in a moment.`
+    );
+  }
+  return { expected, worst };
 }
 
 // ---------------------------------------------------------------------------
-// Opening, step 1: buy on Jupiter
+// Opening: swap, deposit and short in one transaction
 
 /** `excludeDexes`: Jupiter DEX labels the route must avoid (a pool that failed before). */
-export type OpenSpotRequest = { wallet: Address; symbol: string; mint: string; amountUsd: number; leverage: number; excludeDexes?: readonly string[] };
+export type OpenRequest = { wallet: Address; symbol: string; mint: string; amountUsd: number; leverage: number; excludeDexes?: readonly string[] };
 
-export async function buildOpenSpot(req: OpenSpotRequest, deps: HedgeDeps): Promise<StepBuild<OpenSpotQuote>> {
+export async function buildOpen(req: OpenRequest, deps: HedgeDeps): Promise<StepBuild<OpenQuote>> {
   const { wallet, symbol, mint, amountUsd, leverage } = req;
-  const pending = unhedgedRefusal(symbol, await deps.hedges(wallet, symbol));
-  if (pending) return pending;
+  const table = await deps.lookupTable();
+  if (!table) return fail("unavailable", "One-click hedges aren't set up yet.");
   if (!(await deps.traderActivated(wallet))) return fail("notActivated", "Activate on Phoenix first.");
 
   const market = await deps.market(symbol);
   const { markPriceUsd, lotDecimals } = market;
-  // The short step 2 is expected to open; it is sized then from the tokens actually received.
+  // The short: the size entered at the mark, in whole lots. The swap buys the same notional of spot.
   const baseUnits = baseUnitsForUsd(amountUsd, markPriceUsd, lotDecimals);
   if (baseUnits === "0") {
     const lot = lotSize(lotDecimals);
     return fail("tooSmall", `Phoenix's smallest ${symbol} short is ${lot} ${symbol} (about ${formatUsd(Number(lot) * markPriceUsd)}). Enter a larger size.`);
   }
-  const allowed = leverageAllowed({ symbol, leverage, notionalUsd: amountUsd, market });
+  const notionalUsd = valueUsd(Number(baseUnits), markPriceUsd);
+  const allowed = leverageAllowed({ symbol, leverage, notionalUsd, market });
   if ("ok" in allowed) return allowed;
   const [funding, liquidityUsd] = await Promise.all([fundingCheck(symbol, deps), deps.exitLiquidityUsd(mint)]);
-  const refusal = funding ?? exitLiquidityRefusal({ token: symbol, amountUsd, liquidityUsd });
+  const refusal = funding ?? exitLiquidityRefusal({ token: symbol, amountUsd: notionalUsd, liquidityUsd });
   if (refusal) return refusal;
 
-  const spotUnits = usdToUnits(amountUsd, USDC_DECIMALS);
+  const spotUnits = usdToUnits(notionalUsd, USDC_DECIMALS);
+  const marginUnits = usdToUnits(notionalUsd / leverage, USDC_DECIMALS);
   const [balances, decimals, idle] = await Promise.all([deps.walletBalances(wallet), deps.spotDecimals(mint), deps.idleMarginUnits(wallet)]);
-  // Step 2's deposit: the short's margin (size ÷ leverage) less idle USDC already on Phoenix.
-  const plannedDepositUnits = shortfallUnits(idle ?? BigInt(0), usdToUnits(amountUsd / leverage, USDC_DECIMALS));
+  // The deposit: the short's margin less idle USDC already on Phoenix (none when idle covers it).
+  const depositUnits = shortfallUnits(idle ?? BigInt(0), marginUnits);
+  const priceLimitUsd = sellPriceLimitUsd(markPriceUsd, HEDGE_SLIPPAGE_BPS);
+  const phoenix = await deps.phoenixShortInstructions({ authority: wallet, symbol, baseUnits, priceLimitUsd, depositUnits });
+  const multiplier = contractMultiplier(symbol);
+  const exposureOf = (jupiter: JupiterBuild) =>
+    matchedExposure({ symbol, tokensOut: jupiter.outAmount, minTokensOut: jupiter.minOutAmount, spotDecimals: decimals, baseUnits, multiplier });
 
-  const built = await buildJupiterStep({
+  const built = await buildAtomic({
     wallet,
+    table,
+    phoenix,
+    phoenixFirst: false,
     inputMint: USDC_MINT,
     outputMint: mint,
     amountUnits: spotUnits,
     excludeDexes: req.excludeDexes,
     closing: false,
-    // Both steps' funds now, so step 2 doesn't fail for lack of them: its deposit and its fee (priced like this one's).
-    shortfalls: ({ lamports, feeLamports }) => [
-      ...unitsShort(balances.usdcUnits, spotUnits + plannedDepositUnits, USDC_DECIMALS, "USDC"),
-      ...unitsShort(BigInt(balances.lamports), lamports + feeLamports, SOL_DECIMALS, "SOL"),
+    accept: (jupiter) => {
+      const checked = exposureOf(jupiter);
+      return "ok" in checked ? checked : null;
+    },
+    shortfalls: ({ lamports }) => [
+      ...unitsShort(balances.usdcUnits, spotUnits + depositUnits, USDC_DECIMALS, "USDC"),
+      ...unitsShort(BigInt(balances.lamports), lamports, SOL_DECIMALS, "SOL"),
     ],
     deps,
   });
   if (!built.ok) return built;
   const { jupiter } = built;
+  const exposure = exposureOf(jupiter);
+  if ("ok" in exposure) return exposure;
   return {
     ...stepResult(built, built.quotedAt, deps),
     quote: {
@@ -380,72 +433,18 @@ export async function buildOpenSpot(req: OpenSpotRequest, deps: HedgeDeps): Prom
       usdcInUnits: jupiter.inAmount.toString(),
       tokensOutUnits: jupiter.outAmount.toString(),
       minTokensOutUnits: jupiter.minOutAmount.toString(),
+      priceImpactPct: jupiter.priceImpactPct,
       route: built.route,
-      markPriceUsd,
-      leverage,
-      plannedDepositUnits: plannedDepositUnits.toString(),
-      liquidation: liquidationAt(market, leverage, baseUnits),
-      ...transactionQuote(built),
-    },
-  };
-}
-
-// ---------------------------------------------------------------------------
-// Opening, step 2: short on Phoenix
-
-export type OpenShortRequest = { wallet: Address; symbol: string; leverage: number };
-
-/**
- * Shorts what the wallet's oldest recorded buy without a short received (in
- * the perp's base units: ÷ the contract multiplier, rounded down to the lot),
- * depositing the margin it needs beyond idle USDC already on Phoenix.
- */
-export async function buildOpenShort(req: OpenShortRequest, deps: HedgeDeps): Promise<StepBuild<OpenShortQuote>> {
-  const { wallet, symbol, leverage } = req;
-  const [spot] = (await deps.hedges(wallet, symbol)).spotOnly;
-  if (!spot) return fail("unavailable", `There's no ${symbol} bought without a short to hedge.`);
-
-  const market = await deps.market(symbol);
-  const quotedAt = deps.now();
-  const { markPriceUsd, lotDecimals } = market;
-  const baseUnits = perpBaseUnitsFromSpot({
-    spotUnits: BigInt(spot.spotUnits),
-    spotDecimals: spot.spotDecimals,
-    multiplier: contractMultiplier(symbol),
-    lotDecimals,
-  });
-  if (baseUnits === "0") {
-    return fail("tooSmall", `Phoenix's smallest ${symbol} short is ${lotSize(lotDecimals)} ${symbol}, more than the coin you bought. Sell it back to USDC instead.`);
-  }
-  const notionalUsd = Number(baseUnits) * markPriceUsd;
-  const allowed = leverageAllowed({ symbol, leverage, notionalUsd, market });
-  if ("ok" in allowed) return allowed;
-  const funding = await fundingCheck(symbol, deps);
-  if (funding) return funding;
-
-  const [balances, idle] = await Promise.all([deps.walletBalances(wallet), deps.idleMarginUnits(wallet)]);
-  const depositUnits = shortfallUnits(idle ?? BigInt(0), usdToUnits(notionalUsd / leverage, USDC_DECIMALS));
-  const priceLimitUsd = sellPriceLimitUsd(markPriceUsd, HEDGE_SLIPPAGE_BPS);
-  const instructions = await deps.phoenixShortInstructions({ authority: wallet, symbol, baseUnits, priceLimitUsd, depositUnits });
-  const built = await buildPhoenixStep({
-    wallet,
-    instructions,
-    closing: false,
-    shortfalls: ({ lamports }) => [
-      ...unitsShort(balances.usdcUnits, depositUnits, USDC_DECIMALS, "USDC"),
-      ...unitsShort(BigInt(balances.lamports), lamports, SOL_DECIMALS, "SOL"),
-    ],
-    deps,
-  });
-  if (!built.ok) return built;
-  return {
-    ...stepResult(built, quotedAt, deps),
-    quote: {
-      symbol,
       baseUnits,
+      lotSize: lotSize(lotDecimals),
+      multiplier,
       markPriceUsd,
       priceLimitUsd,
+      notionalUsd,
+      marginUnits: marginUnits.toString(),
       depositUnits: depositUnits.toString(),
+      mismatch: exposure.expected,
+      worstMismatch: exposure.worst,
       leverage,
       liquidation: liquidationAt(market, leverage, baseUnits),
       ...transactionQuote(built),
@@ -454,7 +453,7 @@ export async function buildOpenShort(req: OpenShortRequest, deps: HedgeDeps): Pr
 }
 
 // ---------------------------------------------------------------------------
-// Shared: one step's transaction, checked
+// Shared: one transaction, checked
 
 /** A transaction that passed every check, ready for the wallet. */
 export type CheckedBuild = {
@@ -465,20 +464,24 @@ export type CheckedBuild = {
   lastValidBlockHeight: bigint;
   bytes: number;
   accounts: number;
+  staticAccounts: number;
+  lookupAccounts: number;
+  /** Compute units the simulation used. */
+  unitsConsumed: number;
   computeUnitLimit: number;
   networkFeeLamports: number;
 };
 
 /**
- * Lamports a step's transaction needs from the wallet: `lamports` = its fee at
- * the full compute limit + new token accounts + the wallet's minimum balance;
+ * Lamports a transaction needs from the wallet: `lamports` = its fee at the
+ * full compute limit + new token accounts + the wallet's minimum balance;
  * `feeLamports` = that fee alone.
  */
 export type LamportsNeeded = { lamports: bigint; feeLamports: bigint };
 
-type StepDeps = Pick<HedgeDeps, "missingAccounts" | "simulate" | "dexLabel">;
+type CheckDeps = Pick<HedgeDeps, "missingAccounts" | "simulate" | "dexLabel">;
 
-/** The step's response from a checked build: expiry QUOTE_TTL_MS from now. */
+/** The build's response from a checked build: expiry QUOTE_TTL_MS from now. */
 export function stepResult(built: CheckedBuild, quotedAt: number, deps: Pick<HedgeDeps, "now">) {
   return {
     ok: true as const,
@@ -493,78 +496,97 @@ export function stepResult(built: CheckedBuild, quotedAt: number, deps: Pick<Hed
 export const transactionQuote = (built: CheckedBuild): TransactionQuote => ({
   networkFeeLamports: built.networkFeeLamports,
   computeUnitLimit: built.computeUnitLimit,
+  unitsConsumed: built.unitsConsumed,
   bytes: built.bytes,
   accounts: built.accounts,
+  staticAccounts: built.staticAccounts,
+  lookupAccounts: built.lookupAccounts,
 });
 
 /** `quotedAt`: when the Jupiter route in the transaction was fetched (deps.now()). */
-export type JupiterStep = CheckedBuild & { jupiter: JupiterBuild; route: Route; quotedAt: number };
+export type AtomicBuild = CheckedBuild & { jupiter: JupiterBuild; route: Route; quotedAt: number };
 
-/**
- * A Jupiter swap as one transaction, with every check: a route that fits
- * HEDGE_TARGET_BYTES (pickRoute: direct first), enough funds (`shortfalls`),
- * a passing simulation, then limits from what it used. Every route avoids
- * `excludeDexes`; when a pool inside the swap fails the simulation, the build
- * runs once more without that pool's DEX, and only a second failure is
- * returned (with `excludeDex`). `closing`: the swap sells a hedge's coin (explainSimulation).
- */
-export async function buildJupiterStep(input: {
+export type AtomicInput = {
   wallet: Address;
+  /** FundFlow's Phoenix lookup table; null only for a swap alone (no Phoenix instructions). */
+  table: Table | null;
+  /** The Phoenix instructions that go in the same transaction (none: a swap alone). */
+  phoenix: Instruction[];
+  /** Closing: the buy-back and withdrawal run before the sale. */
+  phoenixFirst: boolean;
   inputMint: string;
   outputMint: string;
   amountUnits: bigint;
   excludeDexes?: readonly string[];
   closing: boolean;
+  /** Refuses a route's quote (opening: its coins must match the short); null accepts it. */
+  accept?: (jupiter: JupiterBuild) => HedgeFailure | null;
   shortfalls: (needed: LamportsNeeded) => string[];
-  deps: StepDeps & Pick<HedgeDeps, "jupiterBuild" | "now">;
-}): Promise<JupiterStep | HedgeFailure> {
+  deps: CheckDeps & Pick<HedgeDeps, "jupiterBuild" | "now">;
+};
+
+/**
+ * A Jupiter swap and `phoenix` as one transaction, with every check: a route
+ * whose whole transaction fits HEDGE_TARGET_BYTES (pickRoute: direct first,
+ * then fewer accounts), enough funds (`shortfalls`), a passing simulation,
+ * then limits from what it used. Every route avoids `excludeDexes`; when a
+ * pool inside the swap fails the simulation, the build runs once more without
+ * that pool's DEX, and only a second failure is returned (with `excludeDex`).
+ */
+export async function buildAtomic(input: AtomicInput): Promise<AtomicBuild | HedgeFailure> {
   const excluded = input.excludeDexes ?? [];
-  const first = await jupiterStepWithout(input, excluded);
+  const first = await atomicWithout(input, excluded);
   if (first.ok || first.reason !== "routeFailed" || !first.excludeDex || excluded.includes(first.excludeDex)) return first;
-  return jupiterStepWithout(input, [...excluded, first.excludeDex]);
+  return atomicWithout(input, [...excluded, first.excludeDex]);
 }
 
-async function jupiterStepWithout(input: Parameters<typeof buildJupiterStep>[0], excludeDexes: readonly string[]): Promise<JupiterStep | HedgeFailure> {
-  const { wallet, deps } = input;
-  const build = (maxAccounts: number) =>
-    deps.jupiterBuild({ inputMint: input.inputMint, outputMint: input.outputMint, amountUnits: input.amountUnits, taker: wallet, maxAccounts, excludeDexes });
-  const picked = await pickRoute(wallet, input.inputMint, input.outputMint, build, deps);
+async function atomicWithout(input: AtomicInput, excludeDexes: readonly string[]): Promise<AtomicBuild | HedgeFailure> {
+  const picked = await pickRoute(input, excludeDexes);
   if (!picked.ok) return picked;
-  const checked = await check(wallet, picked.parts, picked.assembled, input.shortfalls, input.closing, deps);
+  const checked = await check(input.wallet, picked.parts, picked.assembled, input.shortfalls, input.closing, input.deps);
   return checked.ok ? { ...checked, jupiter: picked.jupiter, route: picked.route, quotedAt: picked.quotedAt } : checked;
 }
 
+type Picked = { ok: true; parts: Parts; jupiter: JupiterBuild; assembled: AssembledHedge; quotedAt: number; route: Route };
+
 /**
  * Jupiter's route for the swap: asks at each MAX_ACCOUNTS_STEPS size and takes
- * the first direct route (isDirectRoute) that fits HEDGE_TARGET_BYTES; when
- * none is direct, the first that fits. Refuses (kind "tooLarge") when none fits.
+ * the first direct route (isDirectRoute) whose transaction, Phoenix
+ * instructions included, fits HEDGE_TARGET_BYTES; when none is direct, the
+ * first that fits. A quote `accept` refuses ends the search with its reason.
+ * Refuses (kind "tooLarge") when none fits.
  */
-async function pickRoute(
-  wallet: Address,
-  inputMint: string,
-  outputMint: string,
-  jupiterBuild: (maxAccounts: number) => Promise<unknown>,
-  deps: Pick<HedgeDeps, "now">
-): Promise<{ ok: true; parts: Parts; jupiter: JupiterBuild; assembled: AssembledHedge; quotedAt: number; route: Route } | HedgeFailure> {
-  type Picked = { ok: true; parts: Parts; jupiter: JupiterBuild; assembled: AssembledHedge; quotedAt: number; route: Route };
+async function pickRoute(input: AtomicInput, excludeDexes: readonly string[]): Promise<Picked | HedgeFailure> {
+  const { wallet, deps } = input;
   let multiHop: Picked | null = null;
   let smallest: number | null = null;
   let refusal: string | null = null;
   for (const maxAccounts of MAX_ACCOUNTS_STEPS) {
-    const json = await jupiterBuild(maxAccounts);
+    const json = await deps.jupiterBuild({
+      inputMint: input.inputMint,
+      outputMint: input.outputMint,
+      amountUnits: input.amountUnits,
+      taker: wallet,
+      maxAccounts,
+      excludeDexes,
+    });
     const quotedAt = deps.now();
     const jupiter = parseJupiterBuild(json);
+    const rejected = input.accept?.(jupiter);
+    if (rejected) return rejected;
     const parts: Parts = {
       swap: jupiterSwapInstructions(jupiter),
-      phoenix: [],
+      phoenix: input.phoenix,
+      phoenixFirst: input.phoenixFirst,
       blockhash: jupiter.blockhash,
-      computeUnitPrice: computeUnitPriceOf(jupiter),
-      lookupTables: jupiterLookupTables(jupiter),
+      // Jupiter's priority price for its route, never under FundFlow's floor: a 0 would leave the hedge waiting behind every paying transaction.
+      computeUnitPrice: Math.max(MIN_COMPUTE_UNIT_PRICE, computeUnitPriceOf(jupiter)),
+      lookupTables: { ...jupiterLookupTables(jupiter), ...(input.table ? { [input.table.address]: input.table.addresses } : {}) },
     };
     // The compute budget's values don't change its size, so this is the final transaction's size.
     const assembled = assemble(wallet, parts, MAX_COMPUTE_UNITS, MAX_LOADED_ACCOUNTS_DATA_BYTES);
     if (assembled.ok && assembled.bytes <= HEDGE_TARGET_BYTES) {
-      const direct = isDirectRoute(jupiter, inputMint, outputMint);
+      const direct = isDirectRoute(jupiter, input.inputMint, input.outputMint);
       const picked: Picked = { ok: true, parts, jupiter, assembled, quotedAt, route: direct ? "direct" : "multiHop" };
       if (direct) return picked;
       multiHop ??= picked;
@@ -577,30 +599,31 @@ async function pickRoute(
   return fail(
     "tooLarge",
     smallest !== null
-      ? `No swap route leaves room in the transaction for your wallet's safety checks (${formatInteger(smallest)} of ${formatInteger(HEDGE_TARGET_BYTES)} bytes).`
-      : (refusal ?? "No swap route fits a Solana transaction.")
+      ? `No swap route leaves room in one transaction for your wallet's safety checks (${formatInteger(smallest)} of ${formatInteger(HEDGE_TARGET_BYTES)} bytes).`
+      : (refusal ?? "No swap route fits one Solana transaction.")
   );
 }
 
 /**
- * Phoenix instructions as one transaction, with every check: within
- * HEDGE_TARGET_BYTES (FundFlow's lookup table when set up), enough funds
- * (`shortfalls`), a passing simulation, then limits from what it used. The
- * priority fee is what recently landed writing the same accounts.
- * `closing`: it closes a hedge or withdraws (explainSimulation).
+ * Phoenix instructions alone as one transaction (a withdrawal of idle margin),
+ * with every check: within HEDGE_TARGET_BYTES (FundFlow's lookup table when
+ * set up), enough funds (`shortfalls`), a passing simulation, then limits
+ * from what it used. The priority fee is what recently landed writing the
+ * same accounts.
  */
 export async function buildPhoenixStep(input: {
   wallet: Address;
   instructions: Instruction[];
   closing: boolean;
   shortfalls: (needed: LamportsNeeded) => string[];
-  deps: StepDeps & Pick<HedgeDeps, "lookupTable" | "latestBlockhash" | "computeUnitPrice">;
+  deps: CheckDeps & Pick<HedgeDeps, "lookupTable" | "latestBlockhash" | "computeUnitPrice">;
 }): Promise<CheckedBuild | HedgeFailure> {
   const { wallet, instructions, deps } = input;
   const [table, blockhash, computeUnitPrice] = await Promise.all([deps.lookupTable(), deps.latestBlockhash(), deps.computeUnitPrice(writableAccounts(instructions))]);
   const parts: Parts = {
     swap: [],
     phoenix: instructions,
+    phoenixFirst: true,
     blockhash,
     computeUnitPrice,
     lookupTables: table ? { [table.address]: table.addresses } : {},
@@ -629,7 +652,7 @@ async function check(
   assembled: AssembledHedge,
   shortfalls: (needed: LamportsNeeded) => string[],
   closing: boolean,
-  deps: StepDeps
+  deps: CheckDeps
 ): Promise<CheckedBuild | HedgeFailure> {
   if (!assembled.ok) return fail("tooLarge", assembled.message);
   const price = parts.computeUnitPrice;
@@ -645,7 +668,7 @@ async function check(
     return { ...fail(verdict.expired ? "expired" : "simulation", verdict.message), reason: verdict.reason, ...(excludeDex ? { excludeDex } : {}) };
   }
 
-  // Compute and loaded account data: 15% over the simulation. The price is Jupiter's for a swap, recent fees for Phoenix.
+  // Compute and loaded account data: 15% over the simulation. The price is Jupiter's when there's a swap, recent fees for Phoenix alone.
   const computeUnitLimit = computeUnitLimitFor(verdict.unitsConsumed);
   const loadedAccountsDataLimit = loadedAccountsDataLimitFor(verdict.loadedAccountsDataSize);
   const final = assemble(wallet, parts, computeUnitLimit, loadedAccountsDataLimit);
@@ -657,6 +680,9 @@ async function check(
     lastValidBlockHeight: parts.blockhash.lastValidBlockHeight,
     bytes: final.bytes,
     accounts: final.accounts,
+    staticAccounts: final.staticAccounts,
+    lookupAccounts: final.lookupAccounts,
+    unitsConsumed: verdict.unitsConsumed,
     computeUnitLimit,
     networkFeeLamports: networkFeeLamports({ signatures: 1, computeUnitPriceMicroLamports: price, computeUnitLimit }),
   };
@@ -665,6 +691,7 @@ async function check(
 type Parts = {
   swap: Instruction[];
   phoenix: Instruction[];
+  phoenixFirst: boolean;
   blockhash: StepBlockhash;
   computeUnitPrice: number;
   lookupTables: Record<Address, Address[]>;

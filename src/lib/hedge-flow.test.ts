@@ -11,88 +11,89 @@ import {
   EXPIRED_NOTICE,
   hedgeFlow,
   isExpiredSendError,
+  isPreflightRefusal,
   isWalletRejection,
   MAX_EXCLUDED_DEXES,
+  NOT_LANDED_MESSAGE,
   parseBuildResponse,
   parseSimulationCheck,
   recordRequest,
-  REVERTED_MESSAGE,
+  revertedMessage,
   SIGNED_TOO_LATE_NOTICE,
   signedTooLate,
   startFlow,
-  stepStatuses,
-  unhedgedMessage,
   WALLET_NOT_OPENED,
   withExcludedDex,
+  type FlowBuild,
   type FlowEvent,
   type FlowState,
-  type StepBuild,
 } from "./hedge-flow";
 
 const WALLET = "7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU";
 const SIG_1 = "5wHu1qwD7q5ifaN5nwdcDqNFo53GJqa7nLp2BeeEpcHCusb4GzARz4GjgzsEHMkBMgCJMGa6GSQ1VG96Exv8kt2W";
 const SIG_2 = "3QkTq8mJ1d5bBpY8xpGxVwkpcsTGh7ZbD2zU1oCQx3xGmN7r2iHkL9tE4vW6sAaFbYcRdUeJfKgPhQnMoSpLrTuV";
 const params = { symbol: "SOL", amountUsd: 1_000, leverage: 2 };
-const tx = { networkFeeLamports: 10_000, computeUnitLimit: 200_000, bytes: 900, accounts: 30 };
-const frame = { ok: true as const, transaction: "AQ==", legs: [], lastValidBlockHeight: "400000000", expiresAt: 31_000, quotedAt: 1_000 };
+const tx = { networkFeeLamports: 10_000, computeUnitLimit: 400_000, unitsConsumed: 310_000, bytes: 1_040, accounts: 48, staticAccounts: 14, lookupAccounts: 34 };
+const frame = { ok: true as const, transaction: "AQ==", lastValidBlockHeight: "400000000", expiresAt: 31_000, quotedAt: 1_000 };
 
-const openSpot: StepBuild = {
+// $1,000 at a $200 mark: 4.99 SOL-PERP in whole lots of 0.01, and the swap buys that $998 of spot.
+const open: FlowBuild = {
   ...frame,
-  step: "openSpot",
-  legs: ["compute", "spot"],
+  flow: "open",
+  legs: ["compute", "spot", "short"],
   quote: {
     ...tx,
     symbol: "SOL",
     mint: "So11111111111111111111111111111111111111112",
     decimals: 9,
-    usdcInUnits: "1000000000",
-    tokensOutUnits: "5000000000",
-    minTokensOutUnits: "4975000000",
+    usdcInUnits: "998000000",
+    tokensOutUnits: "4990000000",
+    minTokensOutUnits: "4940100000",
+    priceImpactPct: 0.0004,
     route: "direct",
+    baseUnits: "4.99",
+    lotSize: "0.01",
+    multiplier: 1,
     markPriceUsd: 200,
+    priceLimitUsd: 198,
+    notionalUsd: 998,
+    marginUnits: "499000000",
+    depositUnits: "499000000",
+    mismatch: 0,
+    worstMismatch: -0.01,
     leverage: 2,
-    plannedDepositUnits: "500000000",
     liquidation: { priceUsd: 294, rise: 0.47 },
   },
 };
-const openShort: StepBuild = {
+const close: FlowBuild = {
   ...frame,
-  step: "openShort",
-  legs: ["compute", "short"],
-  quote: { ...tx, symbol: "SOL", baseUnits: "4.99", markPriceUsd: 200.5, priceLimitUsd: 198.5, depositUnits: "500000000", leverage: 2, liquidation: null },
-};
-const closeShort: StepBuild = {
-  ...frame,
-  step: "closeShort",
-  legs: ["compute", "short"],
-  quote: { ...tx, symbol: "SOL", baseUnits: "4.99", markPriceUsd: 201, priceLimitUsd: 203, withdrawUnits: "490000000" },
-};
-const closeSpot: StepBuild = {
-  ...frame,
-  step: "closeSpot",
-  legs: ["compute", "spot"],
+  flow: "close",
+  legs: ["compute", "short", "spot"],
   quote: {
     ...tx,
     symbol: "SOL",
+    kind: "hedge",
     mint: "So11111111111111111111111111111111111111112",
     decimals: 9,
-    tokensInUnits: "5000000000",
-    usdcOutUnits: "1004000000",
-    minUsdcOutUnits: "999000000",
+    baseUnits: "4.99",
+    markPriceUsd: 201,
+    priceLimitUsd: 203,
+    withdrawUnits: "490000000",
+    tokensInUnits: "4990000000",
+    usdcOutUnits: "1002000000",
+    minUsdcOutUnits: "992000000",
     route: "direct",
+    mismatch: 0,
   },
 };
+const withdraw: FlowBuild = { ...frame, flow: "withdraw", legs: ["compute", "short"], quote: { ...tx, withdrawUnits: "120000000" } };
 
 const run = (state: FlowState, ...events: FlowEvent[]) => events.reduce(hedgeFlow, state);
-/** A step from its build to recorded: Sign → fresh build → check → wallet → sent → landed → recorded. */
-const signThrough = (build: StepBuild, signature: string): FlowEvent[] => [
-  { type: "quoted", result: build },
-  { type: "checked" },
-  { type: "sent", signature },
-  { type: "landed" },
-  { type: "recorded" },
-];
+/** Preview → Sign → fresh build → last check passed: the wallet is open. */
+const toSigning = (build: FlowBuild): FlowEvent[] => [{ type: "quoted", result: build }, { type: "sign" }, { type: "quoted", result: build }, { type: "checked" }];
 const routeFailed = { type: "checkFailed", expired: false, message: "Pool route failed.", reason: "routeFailed", excludeDex: "Whirlpool" } as const;
+/** A build route's JSON body: the flow tag is the client's, not the server's. */
+const wire = (build: FlowBuild): unknown => JSON.parse(JSON.stringify({ ...build, flow: undefined }));
 
 describe("wallet and send errors", () => {
   it("recognises a rejected signature, whatever the wallet calls it", () => {
@@ -108,38 +109,46 @@ describe("wallet and send errors", () => {
     expect(isExpiredSendError(new Error("Signature has expired: block height exceeded."))).toBe(true);
     expect(isExpiredSendError(new Error("Transaction simulation failed: Error processing Instruction 8"))).toBe(false);
   });
+
+  it("tells a preflight refusal (nothing sent) from a network error (maybe sent)", () => {
+    expect(isPreflightRefusal(new Error("failed to send transaction: Transaction simulation failed: Error processing Instruction 4"))).toBe(true);
+    expect(isPreflightRefusal(new Error("Preflight check failed"))).toBe(true);
+    expect(isPreflightRefusal(new TypeError("Failed to fetch"))).toBe(false);
+    expect(isPreflightRefusal(new Error("502 Bad Gateway"))).toBe(false);
+  });
 });
 
 describe("parseBuildResponse", () => {
-  it("accepts a step's build and a plain refusal", () => {
-    const { step, ...body } = openSpot;
-    expect(parseBuildResponse(step, JSON.parse(JSON.stringify(body)))).toEqual(openSpot);
+  it("accepts its flow's build and a plain refusal", () => {
+    expect(parseBuildResponse("open", wire(open))).toEqual(open);
     const funds = { ok: false, kind: "funds", message: "You need 15 more USDC." };
-    expect(parseBuildResponse("openSpot", funds)).toEqual(funds);
+    expect(parseBuildResponse("open", funds)).toEqual(funds);
   });
 
-  it("refuses another step's quote, so a short is never previewed as a buy", () => {
-    expect(parseBuildResponse("openSpot", openShort)).toBeNull();
-    expect(parseBuildResponse("openShort", openShort)).toMatchObject({ step: "openShort" });
+  it("refuses another flow's quote, so a close is never previewed as an open", () => {
+    expect(parseBuildResponse("close", wire(open))).toBeNull();
+    expect(parseBuildResponse("open", wire(close))).toBeNull();
+    expect(parseBuildResponse("withdraw", wire(open))).toBeNull();
+    expect(parseBuildResponse("close", wire(close))).toMatchObject({ flow: "close" });
   });
 
   it("falls back to one quote lifetime before expiry only when quotedAt is missing", () => {
-    const older = { ...closeSpot, quotedAt: undefined };
-    expect(parseBuildResponse("closeSpot", older)).toMatchObject({ quotedAt: closeSpot.expiresAt - 30_000 });
-    expect(parseBuildResponse("closeSpot", { ...older, quotedAt: "soon" })).toBeNull();
+    const older = { ...(wire(withdraw) as object), quotedAt: undefined };
+    expect(parseBuildResponse("withdraw", older)).toMatchObject({ quotedAt: withdraw.expiresAt - 30_000 });
+    expect(parseBuildResponse("withdraw", { ...older, quotedAt: "soon" })).toBeNull();
   });
 
   it("refuses anything else, such as an error page or a bare error", () => {
-    expect(parseBuildResponse("openSpot", null)).toBeNull();
-    expect(parseBuildResponse("openSpot", { error: "Too many requests" })).toBeNull();
-    expect(parseBuildResponse("openSpot", { ok: true, transaction: 1 })).toBeNull();
-    expect(parseBuildResponse("openSpot", { ok: false, kind: "funds" })).toBeNull();
+    expect(parseBuildResponse("open", null)).toBeNull();
+    expect(parseBuildResponse("open", { error: "Too many requests" })).toBeNull();
+    expect(parseBuildResponse("open", { ok: true, transaction: 1 })).toBeNull();
+    expect(parseBuildResponse("open", { ok: false, kind: "funds" })).toBeNull();
   });
 });
 
 describe("parseSimulationCheck", () => {
   it("reads /api/hedge/simulate's verdict", () => {
-    expect(parseSimulationCheck({ ok: true, unitsConsumed: 284_452, loadedAccountsDataSize: 12_320_121 })).toEqual({ ok: true });
+    expect(parseSimulationCheck({ ok: true, unitsConsumed: 284_452 })).toEqual({ ok: true });
     expect(parseSimulationCheck({ ok: false, expired: true, message: "The quote expired." })).toEqual({
       ok: false,
       expired: true,
@@ -173,131 +182,109 @@ describe("confirmationOutcome", () => {
   });
 });
 
-describe("opening: buy, then short", () => {
-  it("runs both signatures and records each with its own step", () => {
-    let s = run(startFlow("open"), { type: "quoted", result: openSpot });
-    expect(s).toMatchObject({ step: "openSpot", phase: "preview" });
+describe("opening a hedge: one transaction, one signature", () => {
+  it("quotes, previews, rebuilds on Sign, checks, signs, confirms and records once", () => {
+    const quoting = startFlow("open");
+    expect(buildRequest(quoting, WALLET, params)).toEqual({ endpoint: "/api/hedge", body: { wallet: WALLET, symbol: "SOL", amountUsd: 1_000, leverage: 2 } });
+    let s = hedgeFlow(quoting, { type: "quoted", result: open });
+    expect(s.phase).toBe("preview");
+    expect(buildRequest(s, WALLET, params)).toBeNull();
     s = hedgeFlow(s, { type: "sign" });
     expect(s.phase).toBe("refreshing");
-    s = run(s, { type: "quoted", result: openSpot }, { type: "checked" }, { type: "sent", signature: SIG_1 }, { type: "landed" });
-    expect(recordRequest(s)).toEqual({ signature: SIG_1, step: "openSpot", symbol: "SOL" });
+    // Sign builds a fresh transaction: the preview's is never signed.
+    expect(buildRequest(s, WALLET, params)?.endpoint).toBe("/api/hedge");
+    s = hedgeFlow(s, { type: "quoted", result: open });
+    expect(s.phase).toBe("checking");
+    s = hedgeFlow(s, { type: "checked" });
+    expect(s.phase).toBe("signing");
+    s = hedgeFlow(s, { type: "sent", signature: SIG_1 });
+    expect(s).toMatchObject({ phase: "confirming", signature: SIG_1, submitted: [SIG_1] });
+    s = hedgeFlow(s, { type: "landed" });
+    expect(s).toMatchObject({ phase: "recording", stalled: false });
+    expect(recordRequest(s)).toEqual({ signature: SIG_1, step: "open", symbol: "SOL", leverage: 2 });
     s = hedgeFlow(s, { type: "recorded" });
-    // Step 2 builds without a preview: the person already agreed to both.
-    expect(s).toMatchObject({ step: "openShort", phase: "refreshing" });
-    s = run(s, { type: "quoted", result: openShort }, { type: "checked" }, { type: "sent", signature: SIG_2 }, { type: "landed" });
-    expect(recordRequest(s)).toEqual({ signature: SIG_2, step: "openShort", symbol: "SOL", leverage: 2 });
-    s = hedgeFlow(s, { type: "recorded" });
-    expect(s.phase).toBe("done");
-    expect(s.landed.map((l) => [l.step, l.signature])).toEqual([
-      ["openSpot", SIG_1],
-      ["openShort", SIG_2],
-    ]);
-    expect(stepStatuses(s, "SOL").map((x) => `Step ${x.position} of ${x.of}: ${x.title} · ${x.status}`)).toEqual([
-      "Step 1 of 2: Buy SOL on Jupiter · Done",
-      "Step 2 of 2: Short SOL on Phoenix · Done",
-    ]);
+    expect(s).toMatchObject({ phase: "done", signature: SIG_1 });
   });
 
-  it("builds step 2 only once step 1 is recorded", () => {
-    const recording = run(startFlow("open"), { type: "quoted", result: openSpot }, { type: "sign" }, ...signThrough(openSpot, SIG_1).slice(0, 4));
-    expect(recording).toMatchObject({ step: "openSpot", phase: "recording" });
-    expect(buildRequest(recording, WALLET, params)).toBeNull();
-    // A step-2 build arriving early is ignored.
-    expect(hedgeFlow(recording, { type: "quoted", result: openShort })).toBe(recording);
-    // FundFlow can't see it yet: still no step 2, and Try again records again.
+  it("goes back to the preview with nothing sent when the wallet is declined", () => {
+    const signing = run(startFlow("open"), ...toSigning(open));
+    expect(hedgeFlow(signing, { type: "rejected" })).toMatchObject({ phase: "preview", notice: CANCELLED_MESSAGE, submitted: [] });
+  });
+
+  it("checks the open's notional and leverage against Phoenix's live limits", () => {
+    const checking = run(startFlow("open"), { type: "quoted", result: open }, { type: "sign" }, { type: "quoted", result: open });
+    expect(checkRequest(checking)).toEqual({
+      transaction: "AQ==",
+      legs: ["compute", "spot", "short"],
+      flow: "open",
+      step: "open",
+      quotedAt: 1_000,
+      hedge: { symbol: "SOL", amountUsd: 998, leverage: 2 },
+    });
+    expect(checkRequest(hedgeFlow(checking, { type: "checked" }))).toBeNull();
+  });
+
+  it("says a reverted transaction executed neither leg", () => {
+    const confirming = run(startFlow("open"), ...toSigning(open), { type: "sent", signature: SIG_1 });
+    const failed = hedgeFlow(confirming, { type: "reverted" });
+    expect(failed).toMatchObject({ phase: "failed", signature: SIG_1, message: revertedMessage("open") });
+    expect(revertedMessage("open")).toMatch(/neither leg executed/);
+    expect(revertedMessage("withdraw")).not.toMatch(/leg/);
+    expect(hedgeFlow(failed, { type: "requote" }).phase).toBe("quoting");
+  });
+
+  it("waits for FundFlow to see it, and Try again records again", () => {
+    const recording = run(startFlow("open"), ...toSigning(open), { type: "sent", signature: SIG_1 }, { type: "landed" });
     const stalled = hedgeFlow(recording, { type: "recordStalled" });
-    expect(buildRequest(stalled, WALLET, params)).toBeNull();
     expect(recordRequest(stalled)).toBeNull();
     expect(recordRequest(hedgeFlow(stalled, { type: "retryRecord" }))).toMatchObject({ signature: SIG_1 });
-    const recorded = hedgeFlow(recording, { type: "recorded" });
-    expect(buildRequest(recorded, WALLET, params)).toEqual({ endpoint: "/api/hedge/open/short", body: { wallet: WALLET, symbol: "SOL", leverage: 2 } });
-  });
-
-  it("asks for the buy with its size and leverage, and re-checks live limits for both steps", () => {
-    expect(buildRequest(startFlow("open"), WALLET, params)).toEqual({
-      endpoint: "/api/hedge/open/spot",
-      body: { wallet: WALLET, symbol: "SOL", amountUsd: 1_000, leverage: 2 },
-    });
-    const checking = run(startFlow("open", "openSpot", true), { type: "quoted", result: openSpot });
-    expect(checkRequest(checking)).toMatchObject({ flow: "open", step: "openSpot", hedge: { symbol: "SOL", amountUsd: 1_000, leverage: 2 } });
-    const short = run(startFlow("open", "openShort", true), { type: "quoted", result: openShort });
-    expect(checkRequest(short)).toMatchObject({ step: "openShort", hedge: { symbol: "SOL", amountUsd: 4.99 * 200.5, leverage: 2 } });
-  });
-
-  const afterBuy = run(startFlow("open"), { type: "quoted", result: openSpot }, { type: "sign" }, ...signThrough(openSpot, SIG_1));
-
-  it("offers Retry short or Sell back to USDC when step 2 is declined in the wallet", () => {
-    const declined = run(afterBuy, { type: "quoted", result: openShort }, { type: "checked" }, { type: "rejected" });
-    expect(declined).toMatchObject({ step: "openShort", phase: "recovery", message: CANCELLED_MESSAGE });
-    expect(unhedgedMessage("spotOnly", "5 SOL")).toBe("You hold 5 SOL without a short. Price moves now affect you.");
-
-    const retried = hedgeFlow(declined, { type: "recover", action: "retryShort" });
-    expect(retried).toMatchObject({ step: "openShort", phase: "refreshing" });
-    expect(run(retried, ...signThrough(openShort, SIG_2)).phase).toBe("done");
-
-    const sellBack = hedgeFlow(declined, { type: "recover", action: "sellBack" });
-    expect(sellBack).toMatchObject({ step: "closeSpot", phase: "refreshing" });
-    expect(buildRequest(sellBack, WALLET, params)).toEqual({ endpoint: "/api/hedge/close/spot", body: { wallet: WALLET, symbol: "SOL" } });
-    const sold = run(sellBack, ...signThrough(closeSpot, SIG_2));
-    expect(sold.phase).toBe("done");
-    expect(stepStatuses(sold, "SOL").map((x) => x.title)).toEqual(["Buy SOL on Jupiter", "Sell SOL on Jupiter"]);
-  });
-
-  it("goes to the recovery, not back to step 1, when step 2 fails anywhere", () => {
-    const building = { type: "quoted", result: { ok: false, kind: "funds", message: "Not enough SOL." } } as const;
-    expect(hedgeFlow(afterBuy, building)).toMatchObject({ phase: "recovery", message: "Not enough SOL." });
-    const checking = hedgeFlow(afterBuy, { type: "quoted", result: openShort });
-    expect(hedgeFlow(checking, routeFailed)).toMatchObject({ phase: "recovery", message: `Pool route failed. ${WALLET_NOT_OPENED}` });
-    const confirming = run(checking, { type: "checked" }, { type: "sent", signature: SIG_2 });
-    expect(hedgeFlow(confirming, { type: "reverted" })).toMatchObject({ phase: "recovery", message: REVERTED_MESSAGE, signature: SIG_2 });
-    // Keep it is a close's way out only.
-    const declined = run(checking, { type: "checked" }, { type: "rejected" });
-    expect(hedgeFlow(declined, { type: "recover", action: "keep" })).toBe(declined);
-  });
-
-  it("goes back to the preview when step 1 is declined: nothing is held yet", () => {
-    const signing = run(startFlow("open"), { type: "quoted", result: openSpot }, { type: "sign" }, { type: "quoted", result: openSpot }, { type: "checked" });
-    expect(hedgeFlow(signing, { type: "rejected" })).toMatchObject({ step: "openSpot", phase: "preview", notice: CANCELLED_MESSAGE });
-    const confirming = hedgeFlow(signing, { type: "sent", signature: SIG_1 });
-    expect(hedgeFlow(confirming, { type: "reverted" })).toMatchObject({ phase: "failed", message: REVERTED_MESSAGE, signature: SIG_1 });
   });
 });
 
-describe("closing: short first, then sell", () => {
-  const afterShort = run(startFlow("close"), { type: "quoted", result: closeShort }, { type: "sign" }, ...signThrough(closeShort, SIG_1));
-
-  it("closes the short, then sells the spot", () => {
-    expect(buildRequest(startFlow("close"), WALLET, params)).toEqual({ endpoint: "/api/hedge/close/short", body: { wallet: WALLET, symbol: "SOL" } });
-    expect(afterShort).toMatchObject({ step: "closeSpot", phase: "refreshing" });
-    const done = run(afterShort, ...signThrough(closeSpot, SIG_2));
-    expect(done.phase).toBe("done");
-    expect(stepStatuses(done, "SOL").map((x) => [x.title, x.signature])).toEqual([
-      ["Close the SOL short on Phoenix", SIG_1],
-      ["Sell SOL on Jupiter", SIG_2],
-    ]);
+describe("closing and withdrawing", () => {
+  it("closes in one transaction and records the close", () => {
+    expect(buildRequest(startFlow("close"), WALLET, params)).toEqual({ endpoint: "/api/hedge/close", body: { wallet: WALLET, symbol: "SOL" } });
+    const done = run(startFlow("close"), ...toSigning(close), { type: "sent", signature: SIG_1 }, { type: "landed" });
+    expect(recordRequest(done)).toEqual({ signature: SIG_1, step: "close", symbol: "SOL" });
+    expect(checkRequest(run(startFlow("close"), { type: "quoted", result: close }, { type: "sign" }, { type: "quoted", result: close }))).not.toHaveProperty("hedge");
   });
 
-  it("offers Retry sell or Keep it when the sale fails", () => {
-    const failed = run(afterShort, { type: "quoted", result: closeSpot }, { type: "checked" }, { type: "sendFailed", message: "Solana refused it." });
-    expect(failed).toMatchObject({ step: "closeSpot", phase: "recovery", message: "Solana refused it." });
-    expect(unhedgedMessage("closing", "5 SOL")).toBe("Your short is closed. You still hold 5 SOL.");
+  it("withdraws with the wallet alone and records it under USDC", () => {
+    expect(buildRequest(startFlow("withdraw"), WALLET, params)).toEqual({ endpoint: "/api/hedge/withdraw", body: { wallet: WALLET } });
+    const recording = run(startFlow("withdraw"), ...toSigning(withdraw), { type: "sent", signature: SIG_1 }, { type: "landed" });
+    expect(recordRequest(recording)).toEqual({ signature: SIG_1, step: "withdraw", symbol: "USDC" });
+  });
+});
 
-    const retried = hedgeFlow(failed, { type: "recover", action: "retrySell" });
-    expect(retried).toMatchObject({ step: "closeSpot", phase: "refreshing" });
-    expect(run(retried, ...signThrough(closeSpot, SIG_2)).phase).toBe("done");
-
-    expect(hedgeFlow(failed, { type: "recover", action: "keep" })).toMatchObject({ phase: "kept" });
-    // A close never shorts again.
-    expect(hedgeFlow(failed, { type: "recover", action: "retryShort" })).toBe(failed);
+describe("sending", () => {
+  it("confirms an uncertain send on-chain before anything else: landed, reverted or expired", () => {
+    const signing = run(startFlow("open"), ...toSigning(open));
+    const uncertain = hedgeFlow(signing, { type: "sendUncertain", signature: SIG_1 });
+    expect(uncertain).toMatchObject({ phase: "confirming", signature: SIG_1, submitted: [SIG_1] });
+    // No Try again while its status is unknown.
+    expect(hedgeFlow(uncertain, { type: "requote" })).toBe(uncertain);
+    expect(hedgeFlow(uncertain, { type: "landed" }).phase).toBe("recording");
+    expect(hedgeFlow(uncertain, { type: "reverted" })).toMatchObject({ phase: "failed", message: revertedMessage("open") });
+    expect(hedgeFlow(uncertain, { type: "sendExpired" })).toMatchObject({ phase: "failed", message: NOT_LANDED_MESSAGE, signature: SIG_1 });
   });
 
-  it("starts at the sale from Portfolio, previewed first, with the same recovery", () => {
-    const fromPortfolio = startFlow("close", "closeSpot");
-    expect(fromPortfolio).toMatchObject({ step: "closeSpot", phase: "quoting" });
-    const preview = hedgeFlow(fromPortfolio, { type: "quoted", result: closeSpot });
-    expect(preview.phase).toBe("preview");
-    const signing = run(preview, { type: "sign" }, { type: "quoted", result: closeSpot }, { type: "checked" });
-    expect(hedgeFlow(signing, { type: "rejected" }).phase).toBe("recovery");
+  it("fails with nothing sent when Solana refuses it in preflight", () => {
+    const signing = run(startFlow("open"), ...toSigning(open));
+    const refused = hedgeFlow(signing, { type: "sendFailed", message: "Solana refused the transaction in its final check, so nothing was sent." });
+    expect(refused).toMatchObject({ phase: "failed", submitted: [] });
+    expect(refused).not.toHaveProperty("signature");
+  });
+
+  it("never sends or confirms the same signature twice", () => {
+    const signing = run(startFlow("open"), ...toSigning(open));
+    const confirming = hedgeFlow(signing, { type: "sent", signature: SIG_1 });
+    // A second report for a sent transaction changes nothing.
+    expect(hedgeFlow(confirming, { type: "sent", signature: SIG_1 })).toBe(confirming);
+    // Never landed: a fresh build can't reuse that signature.
+    const again = run(confirming, { type: "sendExpired" }, { type: "requote" }, ...toSigning(open));
+    expect(again).toMatchObject({ phase: "signing", submitted: [SIG_1] });
+    expect(hedgeFlow(again, { type: "sendUncertain", signature: SIG_1 })).toBe(again);
+    expect(hedgeFlow(again, { type: "sent", signature: SIG_2 })).toMatchObject({ phase: "confirming", submitted: [SIG_1, SIG_2] });
   });
 });
 
@@ -308,54 +295,55 @@ describe("time limits", () => {
     expect(signedTooLate({ openedAt: 50_000, now: 62_000, expiresAt: 31_000 })).toBe(true);
   });
 
-  it("rebuilds after a slow signature: step 1 previews again, step 2 checks and opens the wallet again", () => {
-    const signing1 = run(startFlow("open"), { type: "quoted", result: openSpot }, { type: "sign" }, { type: "quoted", result: openSpot }, { type: "checked" });
-    expect(hedgeFlow(signing1, { type: "signedTooLate" })).toMatchObject({ step: "openSpot", phase: "quoting", notice: SIGNED_TOO_LATE_NOTICE });
-    const signing2 = run(startFlow("open", "openShort", true), { type: "quoted", result: openShort }, { type: "checked" });
-    const rebuilt = hedgeFlow(signing2, { type: "signedTooLate" });
-    expect(rebuilt).toMatchObject({ step: "openShort", phase: "refreshing", notice: SIGNED_TOO_LATE_NOTICE });
-    expect(hedgeFlow(rebuilt, { type: "quoted", result: openShort }).phase).toBe("checking");
+  it("quotes again after a slow signature, with nothing sent", () => {
+    const signing = run(startFlow("open"), ...toSigning(open));
+    expect(hedgeFlow(signing, { type: "signedTooLate" })).toMatchObject({ phase: "quoting", notice: SIGNED_TOO_LATE_NOTICE, submitted: [] });
   });
 
-  it("rebuilds when the blockhash expires: in the preview, at the check, on send or while confirming", () => {
-    const preview = hedgeFlow(startFlow("open"), { type: "quoted", result: openSpot });
+  it("quotes again when the blockhash expires: in the preview, at the check, on send", () => {
+    const preview = hedgeFlow(startFlow("open"), { type: "quoted", result: open });
     expect(hedgeFlow(preview, { type: "expired" })).toMatchObject({ phase: "quoting", notice: EXPIRED_NOTICE });
-    const checking = hedgeFlow(startFlow("close", "closeSpot", true), { type: "quoted", result: closeSpot });
+    const checking = run(preview, { type: "sign" }, { type: "quoted", result: open });
     const expiredCheck = { type: "checkFailed", expired: true, reason: "expired", message: "The quote expired." } as const;
-    expect(hedgeFlow(checking, expiredCheck)).toMatchObject({ phase: "refreshing", notice: EXPIRED_NOTICE });
+    expect(hedgeFlow(checking, expiredCheck)).toMatchObject({ phase: "quoting", notice: EXPIRED_NOTICE });
     const signing = hedgeFlow(checking, { type: "checked" });
-    expect(hedgeFlow(signing, { type: "sendExpired" })).toMatchObject({ phase: "refreshing", notice: EXPIRED_NOTICE });
-    const confirming = hedgeFlow(signing, { type: "sent", signature: SIG_2 });
-    expect(hedgeFlow(confirming, { type: "sendExpired" })).toMatchObject({ step: "closeSpot", phase: "refreshing" });
+    expect(hedgeFlow(signing, { type: "sendExpired" })).toMatchObject({ phase: "quoting", notice: EXPIRED_NOTICE });
     const expiredBuild: HedgeFailure = { ok: false, kind: "expired", message: "The quote expired." };
     expect(hedgeFlow(startFlow("open"), { type: "quoted", result: expiredBuild })).toMatchObject({ phase: "quoting", notice: EXPIRED_NOTICE });
+  });
+
+  it("calls a sent transaction that never landed before its blockhash expired a failure, not a rebuild", () => {
+    const confirming = run(startFlow("close"), ...toSigning(close), { type: "sent", signature: SIG_1 });
+    expect(hedgeFlow(confirming, { type: "sendExpired" })).toMatchObject({ phase: "failed", message: NOT_LANDED_MESSAGE, signature: SIG_1 });
   });
 });
 
 describe("the last check before the wallet", () => {
-  it("blocks step 1 with the reason and routes around the failing DEX on Try again", () => {
-    const checking = run(startFlow("open"), { type: "quoted", result: openSpot }, { type: "sign" }, { type: "quoted", result: openSpot });
+  it("blocks with the wallet unopened and routes around the failing DEX on Try again", () => {
+    const checking = run(startFlow("open"), { type: "quoted", result: open }, { type: "sign" }, { type: "quoted", result: open });
     const blocked = hedgeFlow(checking, routeFailed);
     expect(blocked).toMatchObject({ phase: "blocked", kind: "simulation", reason: "routeFailed", message: `Pool route failed. ${WALLET_NOT_OPENED}` });
     expect(blocked.excludeDexes).toEqual(["Whirlpool"]);
     const again = hedgeFlow(blocked, { type: "requote" });
-    expect(buildRequest(again, WALLET, params)?.body).toMatchObject({ excludeDexes: ["Whirlpool"] });
+    expect(again.phase).toBe("quoting");
+    expect(buildRequest(again, WALLET, params)?.body).toEqual({ wallet: WALLET, symbol: "SOL", amountUsd: 1_000, leverage: 2, excludeDexes: ["Whirlpool"] });
   });
 
-  it("routes step 2's sale around the failing DEX on Retry sell, but never sends DEXes to Phoenix", () => {
-    const afterShort = run(startFlow("close"), { type: "quoted", result: closeShort }, { type: "sign" }, ...signThrough(closeShort, SIG_1));
-    const recovery = run(afterShort, { type: "quoted", result: closeSpot }, routeFailed);
-    expect(recovery).toMatchObject({ phase: "recovery", excludeDexes: ["Whirlpool"] });
-    const retry = hedgeFlow(recovery, { type: "recover", action: "retrySell" });
-    expect(buildRequest(retry, WALLET, params)?.body).toEqual({ wallet: WALLET, symbol: "SOL", excludeDexes: ["Whirlpool"] });
-    // A Phoenix step's failure names no DEX to route around.
-    const short = hedgeFlow(startFlow("open", "openShort", true), { type: "quoted", result: openShort });
-    expect(hedgeFlow(short, routeFailed).excludeDexes).toEqual([]);
+  it("never sends DEXes to a withdrawal, which has no swap", () => {
+    const checking = run(startFlow("withdraw"), { type: "quoted", result: withdraw }, { type: "sign" }, { type: "quoted", result: withdraw });
+    const blocked = hedgeFlow(checking, routeFailed);
+    expect(blocked.excludeDexes).toEqual([]);
+    expect(buildRequest(hedgeFlow(blocked, { type: "requote" }), WALLET, params)?.body).toEqual({ wallet: WALLET });
   });
 
   it("takes a build's own simulation refusal the same way", () => {
     const refusal: HedgeFailure = { ok: false, kind: "simulation", message: "Pool route failed.", reason: "routeFailed", excludeDex: "Raydium" };
-    expect(hedgeFlow(startFlow("open"), { type: "quoted", result: refusal })).toMatchObject({ phase: "blocked", excludeDexes: ["Raydium"] });
+    expect(hedgeFlow(startFlow("close"), { type: "quoted", result: refusal })).toMatchObject({ phase: "blocked", excludeDexes: ["Raydium"] });
+  });
+
+  it("blocks a mismatch refusal with its own kind", () => {
+    const mismatch: HedgeFailure = { ok: false, kind: "mismatch", message: "Spot and short would differ by 3%." };
+    expect(hedgeFlow(startFlow("open"), { type: "quoted", result: mismatch })).toMatchObject({ phase: "blocked", kind: "mismatch" });
   });
 
   it("excludes each DEX once, up to the routes' limit", () => {
@@ -364,12 +352,13 @@ describe("the last check before the wallet", () => {
     expect(withExcludedDex(full, "New")).toEqual(full);
   });
 
-  it("ignores events that don't belong to the current phase", () => {
+  it("ignores events that don't belong to the current phase, or another flow's build", () => {
     const quoting = startFlow("open");
     expect(hedgeFlow(quoting, { type: "landed" })).toBe(quoting);
-    const preview = hedgeFlow(quoting, { type: "quoted", result: openSpot });
+    expect(hedgeFlow(quoting, { type: "quoted", result: close })).toBe(quoting);
+    const preview = hedgeFlow(quoting, { type: "quoted", result: open });
     expect(hedgeFlow(preview, { type: "rejected" })).toBe(preview);
     expect(hedgeFlow(preview, { type: "checked" })).toBe(preview);
-    expect(hedgeFlow(preview, { type: "recover", action: "retryShort" })).toBe(preview);
+    expect(hedgeFlow(preview, { type: "sent", signature: SIG_1 })).toBe(preview);
   });
 });

@@ -7,11 +7,12 @@ import { LOOKUP_RATE_LIMIT } from "@/lib/rate-limit";
 import { routeRateLimiter } from "@/lib/route-rate-limit";
 import { PlainError } from "@/lib/solana-rpc";
 
-// POST /api/hedges { signature, step, symbol, leverage? } once a step of a
-// hedge confirms. Everything recorded comes from the chain and Phoenix's
-// record of the fill; the body only says which step and market it is (and,
-// for openShort, the leverage the short was built at: that wallet's own
-// bookkeeping of the margin it reserves). 202 { status: "pending" } while
+// POST /api/hedges { signature, step, symbol, leverage? } once a hedge
+// transaction confirms (step "open", "close" or "withdraw"). Everything
+// recorded comes from the chain and Phoenix's record of the fill; the body
+// only says what it did and on which market (and, for an open, the leverage
+// the short was built at: that wallet's own bookkeeping of the margin it
+// reserves). The same signature recorded twice changes nothing. 202 { status: "pending" } while
 // either doesn't show the transaction yet; 200 { state }; 4xx/502 { error }.
 
 const rateLimit = routeRateLimiter(LOOKUP_RATE_LIMIT, "hedges");
@@ -33,7 +34,7 @@ export async function POST(request: Request) {
   if (!db) return Response.json({ error: "Turso is not configured" }, { status: 503 });
   const { leverage, ...body } = parsed.data;
   try {
-    const state = await recordHedgeStep(db, { ...body, leverage: body.step === "openShort" ? (leverage ?? null) : null });
+    const state = await recordHedgeStep(db, { ...body, leverage: body.step === "open" ? (leverage ?? null) : null });
     return state === "pending" ? Response.json({ status: "pending" }, { status: 202 }) : Response.json({ state });
   } catch (error) {
     if (error instanceof PlainError || error instanceof UnrecordableError) return Response.json({ error: error.message }, { status: 422 });

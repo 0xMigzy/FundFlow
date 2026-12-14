@@ -5,6 +5,7 @@ import { connection } from "next/server";
 import { EarnSkeleton } from "@/components/earn/earn-header";
 import { EarnView } from "@/components/earn/earn-view";
 import type { EarnData } from "@/lib/earn-view";
+import { HEDGE_SLIPPAGE_BPS } from "@/lib/hedge-tx";
 import { getEarnData } from "@/lib/market-data";
 
 export const metadata: Metadata = { title: "Earn" };
@@ -32,5 +33,5 @@ async function EarnResults({ searchParams }: { searchParams: SearchParams }) {
     console.error("Earn data unavailable:", error);
   }
   // Keyed by the coin so following another `?coin=` link while on Earn loads that market.
-  return <EarnView key={query} initial={data} initialCoin={query} />;
+  return <EarnView key={query} initial={data} initialCoin={query} slippageBps={HEDGE_SLIPPAGE_BPS} />;
 }

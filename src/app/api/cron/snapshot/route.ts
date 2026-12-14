@@ -1,4 +1,5 @@
 import { timingSafeEqual } from "node:crypto";
+import type { Client } from "@libsql/client";
 import { after } from "next/server";
 
 import { fetchSolanaPerpTickers, getOtherPerpTickers } from "@/lib/coingecko";
@@ -14,13 +15,18 @@ import { fetchSolanaFunding, withVenueFunding } from "@/lib/solana-funding";
 // backup (.github/workflows/snapshot.yml):
 //   GET /api/cron/snapshot  with  Authorization: Bearer <CRON_SECRET>
 // Once a run has completed an hour, later calls in that hour return
-// { skipped: true } without calling any API. Every write is keyed by the hour,
-// so two runs racing in the same hour still store each hour once.
+// { skipped: true } without calling any API. Otherwise it answers 202
+// { takenAt, started: true } at once and does the work after responding
+// (next/server after(), up to maxDuration): the run takes 1–2 minutes, longer
+// than cron-job.org waits for an answer (30 s), and a scheduler that keeps
+// timing out stops calling. Every write is keyed by the hour, so two runs
+// racing in the same hour still store each hour once.
 // Reads every per-market funding interval (18 venues), stores every Solana
 // venue perp's rate (from the venues' own APIs), tops up their 7 days of
 // funding history, records this hour's rate of every other venue's market on
-// a coin Phoenix lists, then (after responding) records the equity of wallets
-// with open hedges and quotes a batch of Phoenix markets' spot legs on Jupiter.
+// a coin Phoenix lists, marks the hour completed, then records the equity of
+// wallets with open hedges and quotes a batch of Phoenix markets' spot legs on
+// Jupiter (Earn drops a market whose quote is over 6 hours old).
 // Runs in fra1 (vercel.json): Binance and Bybit refuse US requests.
 export const maxDuration = 300;
 
@@ -41,16 +47,19 @@ export async function GET(request: Request) {
   const hour = hourBucket(Date.now());
   if (await hourCompleted(db, hour)) return Response.json({ takenAt: hour, skipped: true });
 
-  let tickers;
-  let other;
-  try {
-    [tickers, other] = await Promise.all([fetchSolanaPerpTickers(), getOtherPerpTickers()]);
-  } catch (error) {
-    console.error("Snapshot: CoinGecko request failed:", error);
-    return Response.json({ error: "CoinGecko request failed" }, { status: 502 });
-  }
+  after(async () => {
+    try {
+      console.log("Snapshot:", JSON.stringify(await snapshot(db, hour)));
+    } catch (error) {
+      console.error("Snapshot failed:", error instanceof Error ? error.message : error);
+    }
+  });
+  return Response.json({ takenAt: hour, started: true }, { status: 202 });
+}
 
-  const takenAt = hour;
+/** The hour's run: rates, history, other venues, then portfolio equity and spot quotes. Throws when CoinGecko fails. */
+async function snapshot(db: Client, takenAt: number) {
+  const [tickers, other] = await Promise.all([fetchSolanaPerpTickers(), getOtherPerpTickers()]);
   const [intervals, live] = await Promise.all([refreshFundingIntervals(db, Date.now() / 1000), fetchSolanaFunding()]);
   const markets = withVenueFunding(withFundingIntervals(tickers, intervals), live.rates);
   await migrate(db);
@@ -75,21 +84,20 @@ export async function GET(request: Request) {
   // A run that missed the other venues' hour leaves it for the backup call to retry.
   if (otherRecorded !== null) await markHourCompleted(db, takenAt, Math.floor(Date.now() / 1000));
 
-  after(async () => {
-    try {
-      console.log(`Snapshot: ${await snapshotPortfolios(db, Date.now() / 1000)} portfolio snapshots stored`);
-    } catch (error) {
-      console.error("Snapshot: portfolio snapshots failed:", error);
-    }
-    try {
-      const quoted = await refreshSpotQuotes(db, data, Date.now() / 1000);
-      console.log(`Snapshot: ${quoted} spot quotes stored`);
-    } catch (error) {
-      console.error("Snapshot: spot quotes failed:", error);
-    }
-  });
+  let portfolios: number | null = null;
+  try {
+    portfolios = await snapshotPortfolios(db, Date.now() / 1000);
+  } catch (error) {
+    console.error("Snapshot: portfolio snapshots failed:", error);
+  }
+  let quoted: number | null = null;
+  try {
+    quoted = await refreshSpotQuotes(db, data, Date.now() / 1000);
+  } catch (error) {
+    console.error("Snapshot: spot quotes failed:", error);
+  }
 
-  return Response.json({
+  return {
     takenAt,
     recorded: markets.length,
     withoutInterval: tickers.length - markets.length,
@@ -97,5 +105,7 @@ export async function GET(request: Request) {
     intervalVenues: intervals.venues.size,
     historyFailed: history.failed,
     historySkipped: history.skipped,
-  });
+    portfolios,
+    quoted,
+  };
 }

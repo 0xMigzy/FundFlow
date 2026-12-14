@@ -1,5 +1,4 @@
 import { holdExample } from "@/lib/earn-view";
-import { failedChecks, hedgeChecks, NO_CHECK_INPUTS, type HedgeChecks } from "@/lib/hedge-checks";
 import {
   bpsOfUsd,
   breakEvenDays,
@@ -38,7 +37,6 @@ export type Plan = {
   /** Phoenix's limit on this market at this size, at most FundFlow's 3×. */
   marketMax: number;
   liquidation: { priceUsd: number; rise: number } | null;
-  checks: HedgeChecks;
 };
 
 export function plan(row: SpotRow, input: { amountUsd: number; holdDays: number; leverage: number }): Plan {
@@ -73,21 +71,7 @@ export function plan(row: SpotRow, input: { amountUsd: number; holdDays: number;
     marketMax: limits ? maxLeverageAt(limits, amountUsd) : MAX_HEDGE_LEVERAGE,
     liquidation:
       liquidationAt !== null && row.markPriceUsd !== null ? { priceUsd: liquidationAt, rise: liquidationRise(liquidationAt, row.markPriceUsd) } : null,
-    checks: hedgeChecks({
-      ...(row.checkInputs ?? NO_CHECK_INPUTS),
-      apr: row.apr,
-      hourlyRate: row.hourlyRate,
-      amountUsd,
-      tokenised: row.asset.kind === "rwa",
-    }),
   };
 }
 
 export const limitReason = (max: number) => `Phoenix allows up to ${formatLeverage(max)} on this market`;
-
-/** Why a review row needs a closer look: its failed checks at this size, and a thin Phoenix book. */
-export function reviewReasons(row: SpotRow, checks: HedgeChecks): string[] {
-  const reasons = failedChecks(checks).map((f) => f.reason);
-  if (row.flags.includes("thinBook")) reasons.push(`Thin Phoenix book: little ${row.asset.symbol} trades there, so getting out can cost more.`);
-  return reasons;
-}

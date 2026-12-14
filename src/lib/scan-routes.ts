@@ -120,8 +120,6 @@ export type ScanMarket = {
   legs: ScanLeg[];
   /** Every route with at least one supported leg, all legs (selection is applied by selectRoutes). */
   routes: Route[];
-  /** Earn lists a Standard hedge on this asset's Phoenix market (for "Spot hedge on Earn"). */
-  earnHedgeable: boolean;
 };
 
 // ---------------------------------------------------------------------------
@@ -181,7 +179,8 @@ export type ScanFilters = {
   category: CategoryFilter;
   routeType: RouteTypeFilter;
   hedgeableOnly: boolean;
-  watchOnly: boolean;
+  /** Minimum gross funding spread APR (fraction, per leg, before fees) a route needs to be listed. */
+  minApr: number;
 };
 
 export type ScanSortKey = "spread" | "aprDesc" | "aprAsc" | "risk" | "liquidity" | "openInterest" | "volume" | "asset";
@@ -657,8 +656,6 @@ export function buildScanData(input: {
   medians: Record<string, Benchmark>;
   /** 168 hourly rates per market ending this hour, null for missing hours, keyed by historyKey. */
   weeks: Record<string, readonly (number | null)[]>;
-  /** historyKey of the Phoenix markets Earn lists a Standard hedge on. */
-  earnKeys: ReadonlySet<string>;
   now: Date;
 }): { venues: ScanVenue[]; markets: ScanMarket[] } {
   const nowMs = input.now.getTime();
@@ -741,7 +738,6 @@ export function buildScanData(input: {
     if (!legs.some((l) => isSupportedVenue(l.venueId))) continue;
     for (const l of legs) legCount.set(l.venueId, (legCount.get(l.venueId) ?? 0) + 1);
     const marketClosed = asset.assetType === "stock" || asset.assetType === "etf" ? !usOpen : null;
-    const phoenix = legs.find((l) => l.venueId === "phoenix");
     markets.push({
       key,
       asset: { key, kind: asset.kind, symbol: asset.symbol, name: asset.name, image: asset.image } satisfies ScannerAsset,
@@ -750,7 +746,6 @@ export function buildScanData(input: {
       median: input.medians[key] ?? null,
       legs,
       routes: buildRoutes({ marketKey: key, legs, venues: venuesForLegs, marketClosed, weeks: input.weeks }),
-      earnHedgeable: phoenix ? input.earnKeys.has(historyKey("phoenix", phoenix.symbol)) : false,
     });
   }
   return { venues: venues.map((v) => ({ ...v, markets: legCount.get(v.id) ?? 0 })), markets };
@@ -759,7 +754,10 @@ export function buildScanData(input: {
 // ---------------------------------------------------------------------------
 // Selection, filters and sorting (client side)
 
-export const DEFAULT_SCAN_FILTERS: ScanFilters = { query: "", category: "all", routeType: "all", hedgeableOnly: true, watchOnly: false };
+/** Perp to perp's default minimum Gross APR: 15% per leg, before fees. */
+export const SCAN_MIN_GROSS_APR = 0.15;
+
+export const DEFAULT_SCAN_FILTERS: ScanFilters = { query: "", category: "all", routeType: "all", hedgeableOnly: true, minApr: SCAN_MIN_GROSS_APR };
 export const DEFAULT_SCAN_SORT: ScanSortKey = "spread";
 
 /** Every venue selected: the supported ones and every comparison venue. */
@@ -848,26 +846,23 @@ function matchesQuery(market: ScanMarket, q: string): boolean {
 
 /**
  * Markets with at least one route after the selection and filters (route
- * type, hedgeable only, category, search on symbol, name or venue symbol,
- * watchlist), each with its routes ranked for `sort` and its best route
- * first, ranked by that best route ("asset" by name). The default ranks
- * hedgeable routes that meet liquidity and grade A or B first, then by
- * spread, so thin or unreliable markets never come first for high funding.
+ * type, hedgeable only, minimum Gross APR, category, search on symbol, name
+ * or venue symbol), each with its routes ranked for `sort` and its best route
+ * first, ranked by that best route ("asset" by name). A market's best route
+ * is the best one meeting the minimum. The default ranks hedgeable routes
+ * that meet liquidity and grade A or B first, then by spread, so thin or
+ * unreliable markets never come first for high funding.
  */
-export function scanRows(
-  markets: readonly ScanMarket[],
-  input: { selection: VenueSelection; filters: ScanFilters; watchlist: readonly string[]; sort: ScanSortKey }
-): ScanRowView[] {
+export function scanRows(markets: readonly ScanMarket[], input: { selection: VenueSelection; filters: ScanFilters; sort: ScanSortKey }): ScanRowView[] {
   const { filters, sort } = input;
   const q = filters.query.trim().toLowerCase();
-  const watched = new Set(input.watchlist);
   const rows: ScanRowView[] = [];
   for (const market of markets) {
     if (filters.category !== "all" && market.category !== filters.category) continue;
-    if (filters.watchOnly && !watched.has(market.key)) continue;
     if (q && !matchesQuery(market, q)) continue;
     const routes = selectRoutes(market, input.selection).filter(
-      (r) => (filters.routeType === "all" || r.type === filters.routeType) && (!filters.hedgeableOnly || r.hedgeable)
+      (r) =>
+        (filters.routeType === "all" || r.type === filters.routeType) && (!filters.hedgeableOnly || r.hedgeable) && r.grossApr >= filters.minApr
     );
     if (routes.length === 0) continue;
     routes.sort((a, b) => compareRanked(sort, { market, route: a }, { market, route: b }) || byKey(a.key, b.key));
@@ -938,7 +933,6 @@ type WireMarket = [
   category: number,
   marketClosed: Flag,
   median: [medianApr: number, venues: number] | 0,
-  earnHedgeable: Flag,
   legs: WireLeg[],
   routes: WireRoute[],
 ];
@@ -986,7 +980,6 @@ export function encodeScanData(data: ScanData): ScanWire {
     CATEGORIES.indexOf(m.category),
     m.marketClosed ? 1 : 0,
     m.median ? [rounded(m.median.medianApr), m.median.venues] : 0,
-    m.earnHedgeable ? 1 : 0,
     m.legs.map((l): WireLeg => [
       venueIndex.get(l.venueId)!,
       s(l.symbol),
@@ -1020,7 +1013,7 @@ export function encodeScanData(data: ScanData): ScanWire {
 
 export function decodeScanData(wire: ScanWire): ScanData {
   const { strings, venues } = wire;
-  const markets = wire.markets.map(([key, symbol, name, image, category, marketClosed, median, earnHedgeable, wireLegs, wireRoutes]): ScanMarket => {
+  const markets = wire.markets.map(([key, symbol, name, image, category, marketClosed, median, wireLegs, wireRoutes]): ScanMarket => {
     const legs = wireLegs.map(
       ([venue, sym, hourlyRate, intervalHours, venueSource, oi, volume, priceUsd, multiplier, spreadPercent, takerFeeBps, lowPrecision, dayAgo, historyHours]): ScanLeg => {
         const venueId = venues[venue].id;
@@ -1072,7 +1065,6 @@ export function decodeScanData(wire: ScanWire): ScanData {
       median: median ? { medianApr: median[0], venues: median[1] } : null,
       legs,
       routes,
-      earnHedgeable: earnHedgeable === 1,
     };
   });
   return { fetchedAt: wire.fetchedAt, historyAt: wire.historyAt, venues, markets };
