@@ -10,8 +10,8 @@ import { GradeBadge } from "@/components/grade-badge";
 import { CoinLogo, ROW, TABLE, TD, TH, Tag, TwoLine } from "@/components/market-table";
 import { NavLink } from "@/components/nav-link";
 import { FOCUS } from "@/components/scan/controls";
-import { CARRY_SORT_OPTIONS, flagLabels, fundingBasisText, nextCarrySort, type CarrySort } from "@/components/scan/figures";
-import { detailsId, SortButton } from "@/components/scan/route-parts";
+import { CARRY_SORT_OPTIONS, carryRiskIssues, fundingBasisText, nextCarrySort, type CarrySort } from "@/components/scan/figures";
+import { detailsId, SortButton, STICKY_ACTION } from "@/components/scan/route-parts";
 import { CHECK_STATE_WORD } from "@/components/scanner/check-list";
 import { StarButton } from "@/components/scanner/parts";
 import { buttonVariants } from "@/components/ui/button";
@@ -35,7 +35,7 @@ export const FUNDING_APR_TIP =
 export const NET_ROC_TIP = `Estimated yearly return on capital (the spot plus USDC margin at 1×) after round-trip fees, from a ${formatInteger(EXAMPLE_HOLD_DAYS)}-day example hold at the 7-day average funding. Illustrative, not a guarantee; you don't have to hold ${formatInteger(EXAMPLE_HOLD_DAYS)} days.`;
 const ROC_SUB = "after fees";
 const RISK_TIP =
-  "FundFlow's grade from funding history, liquidity and the CoinGecko checks. Lower risk means fewer warning signs, not zero risk.";
+  "FundFlow's risk rating from funding history, liquidity and the CoinGecko checks, with any current warnings. Lower risk means fewer warning signs, not zero risk.";
 
 const toneOf = (v: number | null) => (v === null ? undefined : v > 0 ? ("text-positive" as const) : v < 0 ? ("text-destructive" as const) : undefined);
 const percentOrDash = (v: number | null) => (v === null ? "—" : formatPercent(v, { signed: v < 0 }));
@@ -57,7 +57,11 @@ function SortHeader({ label, col, sort, onSort, tip, align = "left" }: { label: 
   const active = sort.key === col;
   const dir = active ? sort.dir : CARRY_SORT_OPTIONS.find((o) => o.key === col)!.dir;
   return (
-    <th scope="col" aria-sort={active ? (dir === "asc" ? "ascending" : "descending") : undefined} className={cn(TH, align === "right" && "text-right")}>
+    <th
+      scope="col"
+      aria-sort={active ? (dir === "asc" ? "ascending" : "descending") : undefined}
+      className={cn(TH, "max-xl:whitespace-normal", align === "right" && "text-right")}
+    >
       <span className={cn("inline-flex items-center gap-1", align === "right" && "flex-row-reverse")}>
         {tip && <InfoTip label={`About ${label}`}>{tip}</InfoTip>}
         <SortButton label={label} active={active} dir={dir} onClick={() => onSort(nextCarrySort(sort, col))} />
@@ -66,9 +70,8 @@ function SortHeader({ label, col, sort, onSort, tip, align = "left" }: { label: 
   );
 }
 
-/** Logo, symbol, category, name and the critical warnings. */
+/** Logo, symbol, category and name; warnings show in the Risk column. */
 function MarketName({ row }: { row: SpotRow }) {
-  const warnings = flagLabels(row);
   return (
     <span className="flex min-w-0 items-center gap-2">
       <CoinLogo logo={row.asset.image} symbol={row.asset.symbol} />
@@ -78,21 +81,21 @@ function MarketName({ row }: { row: SpotRow }) {
           <Tag>{row.category}</Tag>
         </span>
         <span className="truncate text-xs text-muted-foreground">{row.asset.name}</span>
-        {warnings.length > 0 && (
-          <span className="text-xs text-warning">
-            <span className="sr-only">Warning: </span>
-            {warnings.join(" · ")}
-          </span>
-        )}
       </span>
     </span>
   );
 }
 
-function EarnButton({ row, className }: { row: SpotRow; className?: string }) {
+/** Purple "Earn" when the example hold pays after fees; otherwise a neutral "Details" to the same page. */
+function EarnButton({ row, roc, className }: { row: SpotRow; roc: number | null; className?: string }) {
+  const pays = roc !== null && roc > 0;
   return (
-    <NavLink href={earnHref(row.asset.symbol)} className={cn(buttonVariants(), "min-w-20", className)}>
-      Earn<span className="sr-only"> with {row.asset.symbol}</span>
+    <NavLink href={earnHref(row.asset.symbol)} className={cn(buttonVariants({ variant: pays ? "default" : "outline" }), "min-w-20", className)}>
+      {pays ? "Earn" : "Details"}
+      <span className="sr-only">
+        {" "}
+        {pays ? "with" : "for"} {row.asset.symbol}
+      </span>
     </NavLink>
   );
 }
@@ -149,7 +152,8 @@ function CarryDetails({ row }: { row: SpotRow }) {
         <section aria-label={`Risk for ${row.asset.symbol}`} className="flex flex-col gap-1.5 text-[13px]">
           <h4 className="text-xs font-medium text-muted-foreground">Risk</h4>
           <p>
-            <GradeBadge state={row} labels="risk" /> <span className="text-muted-foreground">· Will it last: {lastingLabel(row.lasting)}</span>
+            <GradeBadge state={row} labels="risk" issues={carryRiskIssues(row)} />{" "}
+            <span className="text-muted-foreground">· Will it last: {lastingLabel(row.lasting)}</span>
           </p>
           <p className="text-muted-foreground">{row.summary}</p>
           <p className="text-muted-foreground">
@@ -169,11 +173,11 @@ function DetailsButton({ symbol, open, controls, onToggle }: { symbol: string; o
       aria-expanded={open}
       aria-controls={controls}
       onClick={onToggle}
-      title={open ? "Hide details" : "Show details"}
+      title={open ? "Show less" : "Show more"}
       className={cn("inline-flex size-9 items-center justify-center rounded-md border border-input hover:bg-muted", open && "bg-muted", FOCUS)}
     >
       <ChevronDown aria-hidden="true" className={cn("size-4 transition-transform duration-200", open && "rotate-180")} />
-      <span className="sr-only">Details for {symbol}</span>
+      <span className="sr-only">Show more for {symbol}</span>
     </button>
   );
 }
@@ -196,7 +200,7 @@ export function CarryTable({ rows, sort, onSort, expanded, onToggle, watched, on
               <SortHeader label="Est. Net ROC" col="roc" sort={sort} onSort={onSort} tip={NET_ROC_TIP} align="right" />
               <SortHeader label="Break-even" col="breakEven" sort={sort} onSort={onSort} align="right" />
               <SortHeader label="Risk" col="risk" sort={sort} onSort={onSort} tip={RISK_TIP} />
-              <th scope="col" className={cn(TH, "text-right")}>
+              <th scope="col" className={cn(TH, STICKY_ACTION, "text-right")}>
                 Action
               </th>
             </tr>
@@ -210,7 +214,7 @@ export function CarryTable({ rows, sort, onSort, expanded, onToggle, watched, on
               return (
                 <Fragment key={r.key}>
                   <tr className={cn(ROW, open && "bg-muted/50")}>
-                    <td className={cn(TD, "max-w-[300px]")}>
+                    <td className={cn(TD, "max-w-[300px] max-xl:max-w-56")}>
                       <span className="flex min-w-0 items-center gap-1.5">
                         <StarButton starred={watched.includes(r.asset.key)} symbol={r.asset.symbol} onToggle={() => onStar(r.asset.key)} />
                         <MarketName row={r} />
@@ -228,17 +232,17 @@ export function CarryTable({ rows, sort, onSort, expanded, onToggle, watched, on
                       />
                     </td>
                     <td className={cn(TD, "text-right whitespace-nowrap tabular-nums")}>{breakEvenLabel(r)}</td>
-                    <td className={cn(TD, "whitespace-nowrap")}>
+                    <td className={cn(TD, "max-w-72 min-w-48 text-pretty xl:min-w-60")}>
                       <span className="flex flex-col items-start gap-0.5">
-                        <GradeBadge state={r} labels="risk" />
+                        <GradeBadge state={r} labels="risk" issues={carryRiskIssues(r)} />
                         <span className="text-xs text-muted-foreground">
                           Checks <ChecksCell lines={checkLinesFor(r, checksFor(r, DEFAULT_SIZE_USD))} />
                         </span>
                       </span>
                     </td>
-                    <td className={cn(TD, "text-right whitespace-nowrap")}>
+                    <td className={cn(TD, STICKY_ACTION, "text-right whitespace-nowrap")}>
                       <span className="inline-flex items-center gap-2">
-                        <EarnButton row={r} />
+                        <EarnButton row={r} roc={roc} />
                         <DetailsButton symbol={r.asset.symbol} open={open} controls={id} onToggle={() => onToggle(r.key)} />
                       </span>
                     </td>
@@ -304,11 +308,11 @@ export function CarryTable({ rows, sort, onSort, expanded, onToggle, watched, on
                     </Fact>
                     <Fact label="Break-even">{breakEvenLabel(r)}</Fact>
                     <Fact label="Risk">
-                      <GradeBadge state={r} labels="risk" />
+                      <GradeBadge state={r} labels="risk" issues={carryRiskIssues(r)} />
                     </Fact>
                   </dl>
                   <CarryDetails row={r} />
-                  <EarnButton row={r} className="h-11 w-full" />
+                  <EarnButton row={r} roc={roc} className="h-11 w-full" />
                 </div>
               )}
             </li>

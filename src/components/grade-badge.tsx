@@ -68,7 +68,7 @@ export function GradeBadge({
     <Tooltip>
       <TooltipTrigger
         className={cn(
-          "relative inline cursor-help text-left text-sm underline decoration-dotted underline-offset-4",
+          "relative inline cursor-help rounded-sm text-left text-sm underline decoration-dotted underline-offset-4 outline-none focus-visible:ring-3 focus-visible:ring-ring/50",
           grade === null ? "text-muted-foreground" : "text-foreground",
           // An invisible hit area brings the text up to a 44px touch target.
           "after:absolute after:-inset-x-1 after:-inset-y-3"

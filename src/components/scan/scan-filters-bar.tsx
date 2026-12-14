@@ -9,7 +9,8 @@ import { ComparisonVenuePicker } from "@/components/scan/comparison-venue-picker
 import { ChoiceMenu, CONTROL, FILTER_ROW, MinAprField, ToggleChip, type Option } from "@/components/scan/controls";
 import { SORT_OPTIONS } from "@/components/scan/figures";
 import { SearchField } from "@/components/scanner/parts";
-import type { CategoryFilter, RouteTypeFilter, ScanFilters, ScanSortKey, ScanVenue, VenueSelection } from "@/lib/scan-routes";
+import { formatPercent } from "@/lib/math";
+import { SCAN_OUTLIER_APR, type CategoryFilter, type RouteTypeFilter, type ScanFilters, type ScanSortKey, type ScanVenue, type VenueSelection } from "@/lib/scan-routes";
 
 const CATEGORIES: readonly Option<CategoryFilter>[] = [
   { value: "all", label: "All markets" },
@@ -32,7 +33,8 @@ const MIN_APR_PRESETS = [0, 0.1, 0.15, 0.25, 0.5] as const;
 
 /**
  * Perp to perp's controls: search, market category, comparison venues,
- * route type, minimum Gross APR, Hedgeable only, sort and reset.
+ * route type, minimum Gross APR, Meets risk rules, Show outliers, sort and
+ * reset. Wraps onto more lines as the screen narrows.
  */
 export function ScanFiltersBar({
   venues,
@@ -63,8 +65,8 @@ export function ScanFiltersBar({
         label="Search markets"
         value={filters.query}
         onChange={(query) => onFilters({ query })}
-        placeholder="Search markets"
-        className="w-[180px] flex-none rounded-md max-sm:w-[160px] max-sm:basis-auto"
+        placeholder="Search markets…"
+        className="w-[180px] flex-none rounded-md"
       />
       <ChoiceMenu label="market category" value={filters.category} options={CATEGORIES} onChange={(category) => onFilters({ category })} />
       <ComparisonVenuePicker venues={venues} selected={selection.comparison} onChange={(comparison) => onSelection({ ...selection, comparison })} />
@@ -77,13 +79,22 @@ export function ScanFiltersBar({
       </span>
       <span className="inline-flex flex-none items-center gap-1.5">
         <ToggleChip on={filters.hedgeableOnly} onChange={(hedgeableOnly) => onFilters({ hedgeableOnly })}>
-          Hedgeable only
+          Meets risk rules
         </ToggleChip>
-        <InfoTip label="What hedgeable means">
+        <InfoTip label="What meets risk rules means">
           Both legs are tradeable perps with current funding data and a verified settlement interval, and the route meets the liquidity and execution requirements.
         </InfoTip>
       </span>
-      <span className="flex flex-none items-center gap-2 xl:ml-auto">
+      <span className="inline-flex flex-none items-center gap-1.5">
+        <ToggleChip on={filters.showOutliers} onChange={(showOutliers) => onFilters({ showOutliers })}>
+          Show outliers
+        </ToggleChip>
+        <InfoTip label="About outliers">
+          Routes above {formatPercent(SCAN_OUTLIER_APR, { decimals: 0 })} Gross APR are hidden: rates that high are usually a venue data error or a market about to be
+          delisted.
+        </InfoTip>
+      </span>
+      <span className="ml-auto flex flex-none items-center gap-2">
         <ChoiceMenu label="Sort" compact value={sort} options={SORTS} onChange={onSort} />
         <button
           type="button"

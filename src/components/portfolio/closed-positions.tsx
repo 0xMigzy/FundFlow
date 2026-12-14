@@ -5,17 +5,16 @@ import { Download, Ellipsis, Share2 } from "lucide-react";
 import { toast } from "sonner";
 
 import { MarketCell, ROW, TABLE, TD, TH, TwoLine } from "@/components/market-table";
-import { BOX, downloadHistory, TOKEN_DECIMALS_SHOWN, toneOf, type ShareTarget } from "@/components/portfolio/parts";
+import { BOX, downloadHistory, toneOf, type ShareTarget } from "@/components/portfolio/parts";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { solscanTransactionUrl } from "@/lib/hedge-flow";
-import { formatDateTime, formatPercent, formatTokenAmount, formatUsd, formatUsdFine } from "@/lib/math";
+import { formatDateTime, formatPercent, formatTokenUsd, formatUsd, formatUsdFine, valueUsd } from "@/lib/math";
 import { positionHistory, type ClosedPosition } from "@/lib/portfolio";
 import type { PortfolioPayload, WithLogo } from "@/lib/portfolio-data";
 import { closedShareSubject, formatHeld } from "@/lib/share-card";
 
 const NUM = "sm:text-right";
-const tokens = (n: number) => formatTokenAmount(n, TOKEN_DECIMALS_SHOWN);
 
 /** Positions FundFlow closed for the wallet, newest first, with what each realised. */
 export function ClosedPositions({ view, onShare }: { view: PortfolioPayload; onShare: (target: ShareTarget) => void }) {
@@ -104,7 +103,7 @@ function ClosedRow({ position: p, view, onShare }: { position: WithLogo<ClosedPo
           className="sm:items-end"
           main={formatUsdFine(p.spot.pnlUsd, { signed: true })}
           tone={toneOf(p.spot.pnlUsd)}
-          sub={`${tokens(p.spot.units)} ${p.symbol}: ${formatUsdFine(p.spot.costUsd)} → ${formatUsdFine(p.spot.proceedsUsd)}`}
+          sub={`${formatTokenUsd(p.spot.units, p.symbol, p.spot.costUsd)} → ${formatUsdFine(p.spot.proceedsUsd)}`}
         />
       </td>
       <td data-label="Perpetual · Phoenix" className={cn(TD, NUM)}>
@@ -113,7 +112,7 @@ function ClosedRow({ position: p, view, onShare }: { position: WithLogo<ClosedPo
             className="sm:items-end"
             main={formatUsdFine(p.short.pnlUsd, { signed: true })}
             tone={toneOf(p.short.pnlUsd)}
-            sub={`Short ${tokens(p.short.size)}: ${formatUsd(p.short.entryUsd)} → ${formatUsd(p.short.exitUsd)}`}
+            sub={`Short ${formatTokenUsd(p.short.size, `${p.symbol}-PERP`, valueUsd(p.short.size, p.short.entryUsd))}: ${formatUsd(p.short.entryUsd)} → ${formatUsd(p.short.exitUsd)}`}
           />
         ) : (
           <TwoLine className="sm:items-end" main="—" sub="No short" />

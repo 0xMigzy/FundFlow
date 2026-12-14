@@ -14,7 +14,6 @@ import {
   Missing,
   openLinks,
   SolscanLinks,
-  TOKEN_DECIMALS_SHOWN,
   toneOf,
   type Action,
   type ShareTarget,
@@ -36,17 +35,17 @@ import {
   formatLeverage,
   formatMinutes,
   formatPercent,
-  formatTokenAmount,
+  formatTokenUsd,
   formatUsd,
   formatUsdFine,
   sumTokenUnits,
+  valueUsd,
 } from "@/lib/math";
 import { positionHistory, type HedgeCard, type UnhedgedSpot } from "@/lib/portfolio";
 import type { PortfolioPayload, WithLogo } from "@/lib/portfolio-data";
 import { formatHeld, openShareSubject } from "@/lib/share-card";
 
-const tokens = (n: number) => formatTokenAmount(n, TOKEN_DECIMALS_SHOWN);
-const heldText = (u: UnhedgedSpot) => `${tokens(sumTokenUnits([u.spotUnits], u.spotDecimals))} ${u.symbol}`;
+const heldText = (u: UnhedgedSpot) => formatTokenUsd(sumTokenUnits([u.spotUnits], u.spotDecimals), u.symbol, u.valueUsd);
 
 const riskLabel = (state: string) => {
   const words = state.replace(/([a-z])([A-Z])/g, "$1 $2").toLowerCase();
@@ -205,7 +204,7 @@ function PositionCard({
               </DropdownMenuContent>
             </DropdownMenu>
             <Button variant="ghost" size="icon" className="max-sm:size-11" aria-expanded={expanded} aria-controls={detailsId} onClick={onToggle}>
-              <ChevronDown aria-hidden="true" className={cn("size-4 transition-transform duration-200 motion-reduce:transition-none", expanded && "rotate-180")} />
+              <ChevronDown aria-hidden="true" className={cn("size-4 transition-transform duration-200 ease-out motion-reduce:transition-none", expanded && "rotate-180")} />
               <span className="sr-only">
                 {expanded ? "Hide" : "View"} {symbol} details
               </span>
@@ -251,9 +250,15 @@ function PositionCard({
         </Detail>
         <Detail term="Size">
           <span className="text-base font-semibold">
-            {tokens(card.spot.units)} {symbol}
+            {formatTokenUsd(card.spot.units, symbol, card.spot.valueUsd)}
           </span>
-          <span className="block text-xs text-muted-foreground">{short ? `Short ${tokens(short.size)} ${symbol}-PERP` : <span className="text-warning">No Phoenix short</span>}</span>
+          <span className="block text-xs text-muted-foreground">
+            {short ? (
+              `Short ${formatTokenUsd(short.size, `${symbol}-PERP`, short.markUsd === null ? null : valueUsd(short.size, short.markUsd))}`
+            ) : (
+              <span className="text-warning">No Phoenix short</span>
+            )}
+          </span>
         </Detail>
       </dl>
 
@@ -261,13 +266,14 @@ function PositionCard({
         <div id={detailsId} className="flex flex-col gap-3 border-t bg-muted/30 px-4 py-3 animate-in fade-in slide-in-from-top-1 duration-200">
           <dl className="grid grid-cols-[repeat(auto-fit,minmax(200px,1fr))] gap-x-4 gap-y-3">
             <Detail term="Spot · Jupiter" tone={toneOf(card.spot.pnlUsd)}>
-              {tokens(card.spot.units)} {symbol} · {formatUsd(card.spot.costUsd)} → {card.spot.valueUsd === null ? "—" : formatUsdFine(card.spot.valueUsd)}
+              {formatTokenUsd(card.spot.units, symbol, card.spot.costUsd)} → {card.spot.valueUsd === null ? "—" : formatUsdFine(card.spot.valueUsd)}
               {card.spot.pnlUsd !== null && ` · ${formatUsdFine(card.spot.pnlUsd, { signed: true })}`}
             </Detail>
             <Detail term="Perpetual · Phoenix" tone={toneOf(short?.pnlUsd ?? null)}>
               {short ? (
                 <>
-                  Short {tokens(short.size)} {symbol}-PERP · {formatUsd(short.entryUsd)} → {short.markUsd === null ? "—" : formatUsd(short.markUsd)}
+                  Short {formatTokenUsd(short.size, `${symbol}-PERP`, valueUsd(short.size, short.entryUsd))} · {formatUsd(short.entryUsd)} →{" "}
+                  {short.markUsd === null ? "—" : formatUsd(short.markUsd)}
                   {short.pnlUsd !== null && ` · ${formatUsdFine(short.pnlUsd, { signed: true })}`}
                 </>
               ) : (
@@ -282,8 +288,7 @@ function PositionCard({
             <Detail term="Yearly return so far">{card.returnOnCapital === null ? "After a full day" : `${formatPercent(card.returnOnCapital)} a year after fees`}</Detail>
             <Detail term="Net delta">
               {card.netDeltaUnits >= 0 ? "+" : "−"}
-              {tokens(Math.abs(card.netDeltaUnits))} {symbol}
-              {card.netDeltaUsd !== null && ` ≈ ${formatUsdFine(card.netDeltaUsd, { signed: true })}`}
+              {formatTokenUsd(Math.abs(card.netDeltaUnits), symbol, card.netDeltaUsd === null ? null : Math.abs(card.netDeltaUsd))}
             </Detail>
             <Detail term="Margin health" tone={unhealthy ? "text-warning" : undefined}>
               {short?.riskState ? riskLabel(short.riskState) : "—"}
@@ -318,7 +323,6 @@ function UnhedgedRow({ spot, onAction }: { spot: WithLogo<UnhedgedSpot>; onActio
         <h4 className="flex flex-wrap items-center gap-x-2 text-base font-semibold">
           <CoinLogo logo={spot.logoUrl} symbol={symbol} size={20} />
           {held}
-          {spot.valueUsd !== null && <span className="font-normal text-muted-foreground tabular-nums"> ≈ {formatUsdFine(spot.valueUsd)}</span>}
           <span className="inline-flex items-center gap-1.5 text-[13px] font-medium text-warning">
             <span aria-hidden="true" className="size-2 rounded-full bg-warning" />
             Not hedged

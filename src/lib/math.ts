@@ -524,6 +524,21 @@ export function formatTokenAmount(amount: number, maxDecimals: number): string {
   return amount.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: maxDecimals });
 }
 
+/** Change between two equity snapshots: dollars and the fraction of the first (null when the first is zero). */
+export function equityChange(firstUsd: number, lastUsd: number): { usd: number; fraction: number | null } {
+  const usd = lastUsd - firstUsd;
+  return { usd, fraction: firstUsd === 0 ? null : usd / firstUsd };
+}
+
+/** Decimals a token amount shows wherever FundFlow states one. */
+export const TOKEN_DECIMALS = 4;
+
+/** A token amount to 4 decimals with its dollar value: (11.142081, "AAVE", 1000) → "11.1421 AAVE ($1,000)"; no value, no brackets. */
+export function formatTokenUsd(amount: number, symbol: string, usd: number | null): string {
+  const tokens = `${amount.toLocaleString("en-US", { minimumFractionDigits: TOKEN_DECIMALS, maximumFractionDigits: TOKEN_DECIMALS })} ${symbol}`;
+  return usd === null ? tokens : `${tokens} (${formatUsdFine(usd)})`;
+}
+
 /** Token balance for tight spaces: two decimals, then compact from 10,000 (12,345.6 → "12.3k", 9,000,003 → "9M"). */
 export function formatTokenAmountShort(amount: number): string {
   if (amount < 10_000) return formatTokenAmount(amount, 2);

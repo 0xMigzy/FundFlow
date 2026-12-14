@@ -11,6 +11,7 @@ import {
   nextCarrySort,
   parsePercentInput,
   parseScanTab,
+  routeLinkAction,
   parseStored,
   parseStringList,
   parseStringRecord,
@@ -208,6 +209,11 @@ describe("stored page state", () => {
     expect(parseStored(older, DEFAULT_SCAN_FILTERS)).toEqual({ ...DEFAULT_SCAN_FILTERS, hedgeableOnly: false });
   });
 
+  it("keeps a stored Show outliers choice and defaults a malformed one", () => {
+    expect(parseStored({ showOutliers: true }, DEFAULT_SCAN_FILTERS)).toEqual({ ...DEFAULT_SCAN_FILTERS, showOutliers: true });
+    expect(parseStored({ showOutliers: "yes" }, DEFAULT_SCAN_FILTERS)?.showOutliers).toBe(false);
+  });
+
   it("refuses values that aren't objects, and non-finite numbers", () => {
     expect(parseStored(null, DEFAULT_SCAN_FILTERS)).toBeNull();
     expect(parseStored([1], DEFAULT_SCAN_FILTERS)).toBeNull();
@@ -220,5 +226,19 @@ describe("stored page state", () => {
     expect(parseStringRecord({ a: "x" })).toEqual({ a: "x" });
     expect(parseStringRecord({ a: 1 })).toBeNull();
     expect(parseStringRecord(["x"])).toBeNull();
+  });
+});
+
+describe("route deep links", () => {
+  it("expands a market the current filters list", () => {
+    expect(routeLinkAction("coin:bitcoin", ["coin:bitcoin"], [])).toBe("expand");
+  });
+
+  it("resets the filters first when only the defaults list the market", () => {
+    expect(routeLinkAction("coin:solana", ["coin:bitcoin"], ["coin:bitcoin", "coin:solana"])).toBe("resetAndExpand");
+  });
+
+  it("ignores an unknown market, or one even the defaults hide", () => {
+    expect(routeLinkAction("coin:nope", ["coin:bitcoin"], ["coin:bitcoin"])).toBe("ignore");
   });
 });

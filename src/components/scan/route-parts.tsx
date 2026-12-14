@@ -3,10 +3,9 @@
 import { ArrowDown, ArrowUp, ArrowUpDown, ChevronDown } from "lucide-react";
 import { cn } from "cn";
 
-import { CRITICAL_WARNINGS, WARNING_LABEL } from "@/components/scan/figures";
 import { VenueIcon } from "@/components/venue-icon";
 import { formatPercent } from "@/lib/math";
-import { per8hRate, type RouteWarning, type ScanLeg, type ScanVenue } from "@/lib/scan-routes";
+import { per8hRate, type ScanLeg, type ScanVenue } from "@/lib/scan-routes";
 
 /** Venue lookup by id; the leg's own id when the venue list lacks it. */
 export type VenueLookup = ReadonlyMap<string, ScanVenue>;
@@ -18,17 +17,11 @@ export function venueOf(venues: VenueLookup, id: string): { name: string; logo: 
 /** The id the details region gets, unique per layout (desktop table "d", phone cards "m"). */
 export const detailsId = (prefix: string, key: string) => `${prefix}-routes-${key.replace(/[^a-zA-Z0-9_-]/g, "_")}`;
 
-/** The critical warnings (market closed, funding flipped, low liquidity, stale data) as short plain text. */
-export function Warnings({ warnings, className }: { warnings: readonly RouteWarning[]; className?: string }) {
-  const shown = CRITICAL_WARNINGS.filter((w) => warnings.includes(w));
-  if (shown.length === 0) return null;
-  return (
-    <span className={cn("text-xs text-muted-foreground", className)}>
-      <span className="sr-only">Warning: </span>
-      {shown.map((w) => WARNING_LABEL[w]).join(" · ")}
-    </span>
-  );
-}
+/** A market's row in the routes table: `?route=` links scroll to it. */
+export const marketRowId = (key: string) => detailsId("row", key);
+
+/** Tablet widths can't fit every table column: the table scrolls sideways under a pinned Action column, so its buttons are always in reach. */
+export const STICKY_ACTION = "sm:max-xl:sticky sm:max-xl:right-0 sm:max-xl:bg-card sm:max-xl:shadow-[-8px_0_8px_-8px_rgb(0_0_0/0.15)]";
 
 /** A signed percentage, green above zero and red below; the sign carries it without colour. */
 export function SignedRate({ value, decimals = 1, neutral = false, className }: { value: number; decimals?: number; neutral?: boolean; className?: string }) {
@@ -106,12 +99,12 @@ export function SortButton({
       type="button"
       onClick={onClick}
       className={cn(
-        "inline-flex min-h-8 items-center gap-1 rounded-md px-1 font-medium whitespace-nowrap hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none",
+        "inline-flex min-h-8 items-center gap-1 rounded-md px-1 text-left font-medium hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none",
         active ? "text-foreground" : "text-muted-foreground"
       )}
     >
       {label}
-      <Icon aria-hidden="true" className={cn("size-3.5", !active && "opacity-50")} />
+      <Icon aria-hidden="true" className={cn("size-3.5 shrink-0", !active && "opacity-50")} />
     </button>
   );
 }

@@ -13,6 +13,7 @@ import {
   formatLeverage,
   formatPercent,
   formatTokenAmount,
+  formatTokenUsd,
   formatUsd,
   fundingAprFromHourlyRate,
   priceDifference,
@@ -37,8 +38,6 @@ export type ReviewCheck = {
 export const QUOTE_FRESH_MS = 30_000;
 /** A quote older than this no longer describes the market: review again. */
 export const QUOTE_MAX_AGE_MS = 2 * 60_000;
-
-const TOKEN_DECIMALS_SHOWN = 6;
 
 // ---------------------------------------------------------------------------
 // CoinGecko market checks
@@ -70,7 +69,7 @@ function fundingCheck(row: NonNullable<MarketReviewInput["row"]>): ReviewCheck {
     return { key: "funding", label, status: "warning", detail: `${average} APR on the 7-day average, but ${now} now: shorts are paying this hour.` };
   }
   if (row.flags.includes("fundingFlipped")) {
-    return { key: "funding", label, status: "warning", detail: `${average} APR on the 7-day average; funding flipped sign in the last day.` };
+    return { key: "funding", label, status: "warning", detail: `${average} APR on the 7-day average; funding changed direction in the last day.` };
   }
   return { key: "funding", label, status: "passed", detail: `${average} APR on the 7-day average, ${now} now.` };
 }
@@ -224,7 +223,7 @@ function quoteChecks(input: ExecutionReviewInput): ReviewCheck[] {
           ? { key: "impact", label: labels.impact, status: "warning", detail: `${formatPercent(impact, { decimals: 2 })} impact, over half the ${toleranceText} tolerance.` }
           : { key: "impact", label: labels.impact, status: "passed", detail: `${formatPercent(impact, { decimals: 2 })} impact, within the ${toleranceText} tolerance.` };
 
-  const amount = `${formatTokenAmount(tokens, TOKEN_DECIMALS_SHOWN)} ${symbol}`;
+  const amount = formatTokenUsd(tokens, symbol, amountUsd);
   const filled = tokens > 0;
   const liquidityCheck: ReviewCheck = filled
     ? { key: "liquidity", label: labels.liquidity, status: "passed", detail: `Jupiter routes the whole ${formatUsd(amountUsd)} buy.` }

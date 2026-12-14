@@ -10,6 +10,10 @@
   --text-sm--line-height: 1.5;
   --text-base--line-height: 1.5;
   --text-lg--line-height: 1.5;
+
+  /* Motion: a strong ease-out for anything entering, leaving or answering a press (the stock curve is too weak). */
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
 }
 
 @theme inline {
@@ -161,6 +165,11 @@
   button:not(:disabled),
   [role="button"]:not(:disabled) {
     cursor: pointer;
+  }
+  /* tw-animate-css enters and exits (popovers, menus, dialogs, row expands) use the ease-out above unless an ease-* utility says otherwise. */
+  [class*="animate-in"],
+  [class*="animate-out"] {
+    --tw-ease: var(--ease-out);
   }
 }
 
@@ -380,13 +389,33 @@
   --tw-ring-shadow: 0 0 #0000;
 }
 
+/*
+ * Reduced motion: nothing slides, scales or spins; fades and colour changes stay,
+ * since they explain what changed without moving anything.
+ */
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
   *::after {
-    transition: none !important;
-    animation: none !important;
+    transition-property: color, background-color, border-color, outline-color, text-decoration-color, fill, stroke, opacity, box-shadow !important;
     scroll-behavior: auto !important;
+    /* tw-animate-css enters and exits keep their fade only. */
+    --tw-enter-translate-x: 0 !important;
+    --tw-enter-translate-y: 0 !important;
+    --tw-enter-scale: 1 !important;
+    --tw-enter-rotate: 0 !important;
+    --tw-enter-blur: 0 !important;
+    --tw-exit-translate-x: 0 !important;
+    --tw-exit-translate-y: 0 !important;
+    --tw-exit-scale: 1 !important;
+    --tw-exit-rotate: 0 !important;
+    --tw-exit-blur: 0 !important;
+  }
+  .animate-spin,
+  [class*="animate-spin"] > svg,
+  .animate-bounce,
+  .animate-ping {
+    animation: none !important;
   }
   body {
     background-attachment: scroll;
@@ -402,36 +431,37 @@
 ::view-transition {
   pointer-events: none;
 }
+/* The old page leaves faster than the new one arrives; both on the strong ease-out. */
 ::view-transition-old(.nav-forward) {
   --slide-offset: -24px;
   animation:
-    120ms ease-in both ff-fade reverse,
-    200ms ease-in both ff-slide reverse;
+    100ms var(--ease-out) both ff-fade reverse,
+    150ms var(--ease-out) both ff-slide reverse;
 }
 ::view-transition-new(.nav-forward) {
   --slide-offset: 24px;
   animation:
-    180ms ease-out 60ms both ff-fade,
-    260ms cubic-bezier(0.2, 0.8, 0.2, 1) both ff-slide;
+    160ms var(--ease-out) 40ms both ff-fade,
+    240ms var(--ease-out) both ff-slide;
 }
 ::view-transition-old(.nav-back) {
   --slide-offset: 24px;
   animation:
-    120ms ease-in both ff-fade reverse,
-    200ms ease-in both ff-slide reverse;
+    100ms var(--ease-out) both ff-fade reverse,
+    150ms var(--ease-out) both ff-slide reverse;
 }
 ::view-transition-new(.nav-back) {
   --slide-offset: -24px;
   animation:
-    180ms ease-out 60ms both ff-fade,
-    260ms cubic-bezier(0.2, 0.8, 0.2, 1) both ff-slide;
+    160ms var(--ease-out) 40ms both ff-fade,
+    240ms var(--ease-out) both ff-slide;
 }
 /* Same page, other content (Scan's and Portfolio's tabs): a quick crossfade. */
 ::view-transition-old(.ff-swap) {
-  animation: 120ms ease-in both ff-fade reverse;
+  animation: 100ms var(--ease-out) both ff-fade reverse;
 }
 ::view-transition-new(.ff-swap) {
-  animation: 200ms ease-out 40ms both ff-fade;
+  animation: 180ms var(--ease-out) 40ms both ff-fade;
 }
 ::view-transition-group(site-header),
 ::view-transition-group(main-nav) {
@@ -462,11 +492,17 @@
     translate: 0 0;
   }
 }
+/* Reduced motion: pages and tabs crossfade in place; nothing slides or morphs. */
 @media (prefers-reduced-motion: reduce) {
-  ::view-transition-old(*),
-  ::view-transition-new(*),
+  ::view-transition-old(.nav-forward),
+  ::view-transition-old(.nav-back) {
+    animation: 100ms var(--ease-out) both ff-fade reverse;
+  }
+  ::view-transition-new(.nav-forward),
+  ::view-transition-new(.nav-back) {
+    animation: 160ms var(--ease-out) both ff-fade;
+  }
   ::view-transition-group(*) {
     animation-duration: 0s !important;
-    animation-delay: 0s !important;
   }
 }

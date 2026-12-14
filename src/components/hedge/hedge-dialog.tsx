@@ -3,10 +3,10 @@
 import { useState } from "react";
 
 import { limitReason, plan } from "@/components/hedge/hedge-plan";
-import { Confirmations, OpenPreview } from "@/components/hedge/hedge-preview";
+import { Confirmations, OpenPreview, USDC_DECIMALS } from "@/components/hedge/hedge-preview";
 import { TokenTitle, TransactionDialog } from "@/components/hedge/transaction-dialog";
 import { Button } from "@/components/ui/button";
-import { formatLeverage, formatTokenAmount, MAX_HEDGE_LEVERAGE, sumTokenUnits } from "@/lib/math";
+import { formatLeverage, formatTokenUsd, MAX_HEDGE_LEVERAGE, sumTokenUnits } from "@/lib/math";
 import type { SpotRow } from "@/lib/scanner-model";
 import { LEVERAGE_OPTIONS } from "@/lib/venues";
 
@@ -17,7 +17,6 @@ export function parseAmountUsd(text: string): number | null {
 }
 
 const MAX_AMOUNT_USD = 10_000_000;
-const TOKEN_DECIMALS_SHOWN = 6;
 
 const OPEN_DESCRIPTION = "Buy on Jupiter, then deposit margin and short on Phoenix.";
 
@@ -105,7 +104,7 @@ export function HedgeDialog({
       }
       done={(build) =>
         build.flow === "open"
-          ? `Hedge open: you hold ≈${formatTokenAmount(sumTokenUnits([build.quote.tokensOutUnits], build.quote.decimals), TOKEN_DECIMALS_SHOWN)} ${symbol} and a ${build.quote.baseUnits} ${build.quote.symbol} short on Phoenix.`
+          ? `Hedge open: you hold ≈${formatTokenUsd(sumTokenUnits([build.quote.tokensOutUnits], build.quote.decimals), symbol, sumTokenUnits([build.quote.usdcInUnits], USDC_DECIMALS))} and a ${build.quote.baseUnits} ${build.quote.symbol} short on Phoenix.`
           : null
       }
       doneActions={doneActions}

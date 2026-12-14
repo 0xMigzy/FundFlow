@@ -115,7 +115,7 @@ describe("executionReviewChecks", () => {
 
   it("sizes the short in whole lots and matches the buy to it", () => {
     expect(byKey(executionReviewChecks(execution()), "size").detail).toBe(
-      "Short ≈ 5.00 SOL in whole lots on Phoenix (rounded down); the buy matches the short's notional."
+      "Short ≈ 5.0000 SOL ($1,000) in whole lots on Phoenix (rounded down); the buy matches the short's notional."
     );
   });
 

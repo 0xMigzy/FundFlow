@@ -27,7 +27,7 @@ const STRATEGIES: Strategy[] = [
     icon: ArrowLeftRight,
     body: "Compare perp funding rates across DEXs and CEXs to find hedges between venues.",
     points: [
-      `Minimum funding spread APR: ${formatPercent(DEFAULT_SCAN_FILTERS.minApr, { decimals: 0 })} by default`,
+      `Minimum Gross APR: ${formatPercent(DEFAULT_SCAN_FILTERS.minApr, { decimals: 0 })} per leg by default`,
       `${formatInteger(VENUES.length)} tracked venues`,
       "View only, no execution",
     ],

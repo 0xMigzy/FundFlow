@@ -9,6 +9,9 @@ import { getCoinImageUrl } from "@/lib/coingecko";
 /** Data & methodology's list of real FundFlow transactions on Solscan. */
 const REAL_TRANSACTIONS_HREF = "/methodology#real-transactions";
 
+/** FundFlow's public source code. */
+const REPO_HREF = "https://github.com/0xMigzy/FundFlow";
+
 const LINK = "underline underline-offset-2 hover:text-foreground max-sm:inline-flex max-sm:min-h-11 max-sm:items-center";
 
 export async function SolanaLogo() {
@@ -23,7 +26,7 @@ export async function SolanaLogo() {
   return <RemoteLogo src={src} size={16} className="block size-4" />;
 }
 
-/** The one site footer: the risk in a line, where the data comes from, and the attributions. */
+/** The one site footer: the risk in a line, where the data comes from, the source code, and the attributions. */
 export function SiteFooter() {
   return (
     <footer className="border-t text-[13px] text-muted-foreground">
@@ -37,6 +40,10 @@ export function SiteFooter() {
         <Link href={REAL_TRANSACTIONS_HREF} className={LINK}>
           Real transactions <span aria-hidden="true">↗</span>
         </Link>
+        <span aria-hidden="true" className="max-sm:hidden">·</span>
+        <a href={REPO_HREF} target="_blank" rel="noopener noreferrer" className={LINK}>
+          Source on GitHub<span className="sr-only"> (opens in a new tab)</span> <span aria-hidden="true">↗</span>
+        </a>
         <span aria-hidden="true" className="max-sm:hidden">·</span>
         <a
           href="https://www.coingecko.com/en/api?utm_source=fundflow&utm_medium=referral"

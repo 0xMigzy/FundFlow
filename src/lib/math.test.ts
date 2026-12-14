@@ -45,6 +45,8 @@ import {
   formatPercent,
   formatTokenAmount,
   formatTokenAmountShort,
+  formatTokenUsd,
+  equityChange,
   lamportsToSol,
   sumTokenUnits,
   tokenPriceUsd,
@@ -307,6 +309,19 @@ describe("wallet balances", () => {
     expect(formatTokenAmount(40, 2)).toBe("40.00");
     expect(formatTokenAmount(1234.5, 2)).toBe("1,234.50");
     expect(formatTokenAmount(0, 4)).toBe("0.00");
+  });
+
+  it("measures equity change in dollars and as a fraction of the start", () => {
+    expect(equityChange(20, 21)).toEqual({ usd: 1, fraction: 0.05 });
+    expect(equityChange(20, 15)).toEqual({ usd: -5, fraction: -0.25 });
+    expect(equityChange(0, 5)).toEqual({ usd: 5, fraction: null });
+  });
+
+  it("states token amounts to 4 decimals with their dollar value", () => {
+    expect(formatTokenUsd(11.142081, "AAVE", 1000)).toBe("11.1421 AAVE ($1,000)");
+    expect(formatTokenUsd(0.10986, "AAVE", 9.855)).toBe("0.1099 AAVE ($9.86)");
+    expect(formatTokenUsd(2, "SOL", null)).toBe("2.0000 SOL");
+    expect(formatTokenUsd(0.00004, "BTC", 0.004)).toBe("0.0000 BTC ($0.0040)");
   });
 
   it("shortens token amounts for the header", () => {

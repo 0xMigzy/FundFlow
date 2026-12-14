@@ -11,6 +11,12 @@ export type PolledState<T> = {
   refreshing: boolean;
   /** Counts successful manual refreshes: views re-sort after each. */
   manualCount: number;
+  /**
+   * The shown data has been checked against this client's clock: false on the
+   * server and first paint, and while a payload older than an interval is
+   * being replaced, so freshness isn't judged on a payload about to change.
+   */
+  settled: boolean;
 };
 
 /**
@@ -79,7 +85,7 @@ export function usePolledData<T>(
   intervalMs: number,
   fetchedAt?: (data: T) => number
 ): PolledState<T> & { refresh: () => void } {
-  const [state, setState] = useState<PolledState<T>>(() => ({ data: startingData(url, initial, fetchedAt), error: null, refreshing: false, manualCount: 0 }));
+  const [state, setState] = useState<PolledState<T>>(() => ({ data: startingData(url, initial, fetchedAt), error: null, refreshing: false, manualCount: 0, settled: false }));
   const inFlight = useRef<{ controller: AbortController; manual: boolean } | null>(null);
 
   const load = useCallback(
@@ -98,12 +104,13 @@ export function usePolledData<T>(
         const body = manual ? await getJson(url, controller.signal) : await sharedPoll(url);
         if (controller.signal.aborted) return;
         if (manual) latest.set(url, body);
-        setState((s) => ({ data: body as T, error: null, refreshing: false, manualCount: s.manualCount + (manual ? 1 : 0) }));
+        setState((s) => ({ data: body as T, error: null, refreshing: false, manualCount: s.manualCount + (manual ? 1 : 0), settled: true }));
       } catch {
         if (controller.signal.aborted) return;
         setState((s) => ({
           ...s,
           refreshing: false,
+          settled: true,
           error: s.data ? "Couldn't refresh. Showing the last successful update." : "Rates couldn't load. Try again in a moment.",
         }));
       } finally {
@@ -128,10 +135,11 @@ export function usePolledData<T>(
       start();
     };
     if (!document.hidden) start();
-    // Without a payload, or with one older than an interval, fetch at once (after mount, so the effect itself sets no state).
+    // Without a payload, or with one older than an interval, fetch at once; else the payload counts as checked.
+    // Both after mount, so the effect itself sets no state and the server and first paint agree.
     const shown = startingData(url, initial, fetchedAt);
     const stale = initialNeedsFetch(shown !== null, shown !== null && fetchedAt ? fetchedAt(shown) : null, Date.now(), intervalMs);
-    const first = stale ? setTimeout(() => void load(false), 0) : undefined;
+    const first = setTimeout(() => (stale ? void load(false) : setState((s) => (s.settled ? s : { ...s, settled: true }))), 0);
     document.addEventListener("visibilitychange", onVisibility);
     return () => {
       clearTimeout(first);

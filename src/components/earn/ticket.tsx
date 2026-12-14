@@ -21,7 +21,7 @@ import {
   formatDecimalDays,
   formatInteger,
   formatPercent,
-  formatTokenAmount,
+  formatTokenUsd,
   formatUsd,
   formatUsdFine,
   sumTokenUnits,
@@ -30,7 +30,6 @@ import type { SpotRow } from "@/lib/scanner-model";
 
 /** A new size re-quotes the swap once typing pauses this long. */
 const REQUOTE_AFTER_MS = 600;
-const TOKEN_DECIMALS_SHOWN = 6;
 /** /api/quote's ceiling on a quote. */
 const MAX_QUOTE_USD = 1_000_000;
 export const QUICK_SIZES = [500, 1_000, 5_000, 10_000] as const;
@@ -90,7 +89,7 @@ export function Ticket({
   const fees = ticketFees(row, size, leverage, q?.priceImpactPct ?? null, idleMarginUsd);
   const example = rowEstimates(row, size, EXAMPLE_HOLD_DAYS, leverage);
   const breakEven = costAt(row, size).breakEvenDays;
-  const tokens = q ? `${formatTokenAmount(sumTokenUnits([q.tokensOut], q.decimals), TOKEN_DECIMALS_SHOWN)} ${symbol}` : null;
+  const tokens = q && amountUsd !== null ? formatTokenUsd(sumTokenUnits([q.tokensOut], q.decimals), symbol, amountUsd) : null;
   const quoting = amountUsd !== null && q === null && (quote.status === "loading" || quotedUsd !== amountUsd);
   const quoteMissing =
     amountUsd === null
@@ -260,14 +259,17 @@ export function Ticket({
         </dl>
       </section>
 
-      {ONE_CLICK_READY ? (
-        <ReviewHedgeButton symbol={symbol} activation={activation} onReview={onReview} disabled={amountUsd === null} />
-      ) : (
-        <TradeLink href={row.marketUrl} srText={`short ${symbol} on Phoenix`}>
-          Trade on Phoenix
-        </TradeLink>
-      )}
-      <p className="-mt-2 text-center text-xs text-muted-foreground">Review runs live checks before you sign</p>
+      {/* Stays in view at the bottom of the window while the ticket scrolls with the page (above the phone nav). */}
+      <div className="sticky bottom-0 z-10 -mx-5 -mb-5 flex flex-col gap-2 rounded-b-lg border-t bg-card px-5 pt-3 pb-5 max-sm:bottom-[calc(64px+env(safe-area-inset-bottom))] max-sm:-mx-4 max-sm:-mb-4 max-sm:px-4 max-sm:pb-4">
+        {ONE_CLICK_READY ? (
+          <ReviewHedgeButton symbol={symbol} activation={activation} onReview={onReview} disabled={amountUsd === null} />
+        ) : (
+          <TradeLink href={row.marketUrl} srText={`short ${symbol} on Phoenix`}>
+            Trade on Phoenix
+          </TradeLink>
+        )}
+        <p className="text-center text-xs text-muted-foreground">Review runs live checks before you sign</p>
+      </div>
     </section>
   );
 }

@@ -333,6 +333,9 @@ export default function MethodologyPage() {
           Where each number in FundFlow comes from and how it&apos;s calculated.
         </p>
         <DataSources />
+        <p className="text-xs text-muted-foreground">
+          FundFlow has no smart contract. You sign one transaction with Jupiter and Phoenix directly. FundFlow never holds your funds.
+        </p>
       </div>
 
       <section id="data-sources" aria-labelledby="method-data-sources" className={SECTION}>

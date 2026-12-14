@@ -96,7 +96,7 @@ export function TradeLink({
       target="_blank"
       rel="noopener noreferrer"
       className={cn(
-        "inline-flex min-h-9 items-center justify-center gap-1 rounded-lg border border-input px-3 font-medium whitespace-nowrap hover:bg-muted max-sm:min-h-11",
+        "inline-flex min-h-9 items-center justify-center gap-1 rounded-lg border border-input px-3 font-medium whitespace-nowrap hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none max-sm:min-h-11",
         className
       )}
     >
@@ -115,7 +115,7 @@ export function ScannerSkeleton() {
   return (
     <div className="flex flex-col gap-4 rounded-md border bg-card px-4 py-4">
       <span className="sr-only" role="status">
-        Loading rates from CoinGecko
+        Loading rates…
       </span>
       {[0, 1, 2, 3, 4].map((i) => (
         <div key={i} aria-hidden="true" className="flex items-center gap-4">

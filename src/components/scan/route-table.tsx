@@ -5,13 +5,13 @@ import { cn } from "cn";
 
 import { InfoTip } from "@/components/earn/opportunity-parts";
 import { GradeBadge } from "@/components/grade-badge";
-import { nameList, sortLabel } from "@/components/scan/figures";
+import { nameList, OUTLIER_LABEL, routeRiskIssues, sortLabel } from "@/components/scan/figures";
 import { GROSS_APR_NOTE, RouteDetails } from "@/components/scan/route-details";
-import { RATE_DECIMALS, detailsId, LegVenue, SortButton, ViewRoutesButton, Warnings, type VenueLookup } from "@/components/scan/route-parts";
+import { RATE_DECIMALS, detailsId, LegVenue, marketRowId, SortButton, STICKY_ACTION, ViewRoutesButton, type VenueLookup } from "@/components/scan/route-parts";
 import { ROW, TABLE, TD, TH, Tag, TwoLine } from "@/components/market-table";
 import { RemoteLogo } from "@/components/remote-logo";
 import { formatPercent } from "@/lib/math";
-import type { ScanCategory, ScanRowView, ScanSortKey } from "@/lib/scan-routes";
+import { isOutlierRoute, type ScanCategory, type ScanRowView, type ScanSortKey } from "@/lib/scan-routes";
 
 const CATEGORY_TAG: Record<ScanCategory, string> = { crypto: "Crypto", stocks: "Stock", commodities: "Commodity" };
 
@@ -33,7 +33,7 @@ export type RouteTableProps = {
 const SPREAD_TIP =
   "Short leg's funding minus the long leg's, each converted to an 8-hour rate (rate per interval ÷ interval hours × 8). Positive means the short earns more than the long pays.";
 const RISK_TIP =
-  "FundFlow's grade from checks on both legs: funding persistence and volatility, open interest, liquidity, price basis, market hours, data freshness and history. Open interest, volume, bid-ask spreads and prices via CoinGecko. Lower risk means fewer warning signs, not zero risk.";
+  "FundFlow's risk rating from checks on both legs: funding persistence and volatility, open interest, liquidity, price basis, market hours, data freshness and history. Open interest, volume, bid-ask spreads and prices via CoinGecko. Until a route has 7 days of hourly history it shows Collecting history. Lower risk means fewer warning signs, not zero risk.";
 
 /** Where the venue columns' funding rates come from right now: the venues answering from their own APIs, the rest via CoinGecko. */
 function fundingSourceTip(venues: VenueLookup): string {
@@ -62,7 +62,7 @@ function sortables(sort: ScanSortKey): Record<"market" | "spread" | "apr" | "ris
 
 function PlainHeader({ label, tip }: { label: string; tip: string }) {
   return (
-    <th scope="col" className={TH}>
+    <th scope="col" className={cn(TH, "max-xl:whitespace-normal")}>
       <span className="inline-flex items-center gap-1">
         {label}
         <InfoTip label={`Sources for ${label}`}>{tip}</InfoTip>
@@ -76,7 +76,7 @@ function SortHeader({ col, onSort, tip, align = "left" }: { col: Sortable; onSor
     <th
       scope="col"
       aria-sort={col.active ? (col.dir === "asc" ? "ascending" : "descending") : undefined}
-      className={cn(TH, align === "right" && "text-right")}
+      className={cn(TH, "max-xl:whitespace-normal", align === "right" && "text-right")}
     >
       <span className={cn("inline-flex items-center gap-1", align === "right" && "flex-row-reverse")}>
         {tip && <InfoTip label={`About ${col.label}`}>{tip}</InfoTip>}
@@ -102,7 +102,7 @@ export function RouteTable({ rows, venues, sort, onSort, expanded, onToggle, sel
             <SortHeader col={cols.spread} onSort={onSort} tip={SPREAD_TIP} align="right" />
             <SortHeader col={cols.apr} onSort={onSort} tip={GROSS_APR_NOTE} align="right" />
             <SortHeader col={cols.risk} onSort={onSort} tip={RISK_TIP} />
-            <th scope="col" className={cn(TH, "text-right")}>
+            <th scope="col" className={cn(TH, STICKY_ACTION, "text-right")}>
               Action
             </th>
           </tr>
@@ -114,18 +114,17 @@ export function RouteTable({ rows, venues, sort, onSort, expanded, onToggle, sel
             const id = detailsId("d", market.key);
             return (
               <Fragment key={market.key}>
-                <tr className={cn(ROW, open && "bg-muted/50")}>
+                <tr id={marketRowId(market.key)} className={cn(ROW, "scroll-mt-4", open && "bg-muted/50")}>
                   <td className={cn(TD, "row-full max-w-[280px]")}>
-                    <span className="flex min-w-0 flex-col">
-                      <span className="flex min-w-0 items-center gap-2">
-                        <RemoteLogo src={market.asset.image} size={24} />
+                    <span className="flex min-w-0 items-center gap-2">
+                      <RemoteLogo src={market.asset.image} size={24} />
+                      <span className="flex items-center gap-x-2 gap-y-0.5 sm:max-xl:flex-col sm:max-xl:items-start">
                         <span className="font-medium whitespace-nowrap" title={market.asset.name}>
                           {market.asset.symbol} PERP
                           <span className="sr-only"> ({market.asset.name})</span>
                         </span>
                         <Tag>{CATEGORY_TAG[market.category]}</Tag>
                       </span>
-                      <Warnings warnings={best.warnings} className="pl-8" />
                     </span>
                   </td>
                   <td data-label="Long venue" className={cn(TD, "max-w-[200px]")}>
@@ -144,11 +143,12 @@ export function RouteTable({ rows, venues, sort, onSort, expanded, onToggle, sel
                       sub="per leg"
                       className="[&>span:first-child]:text-base [&>span:first-child]:font-semibold"
                     />
+                    {isOutlierRoute(best) && <span className="block text-xs text-warning">{OUTLIER_LABEL}</span>}
                   </td>
-                  <td data-label="Risk" className={cn(TD, "whitespace-nowrap")}>
-                    <GradeBadge state={best} labels="risk" />
+                  <td data-label="Risk" className={cn(TD, "max-w-72 min-w-48 text-pretty xl:min-w-60")}>
+                    <GradeBadge state={best} labels="risk" issues={routeRiskIssues(best.warnings)} historyHours={best.persistence?.hours ?? 0} />
                   </td>
-                  <td className={cn(TD, "row-full text-right whitespace-nowrap")}>
+                  <td className={cn(TD, STICKY_ACTION, "row-full text-right whitespace-nowrap")}>
                     <ViewRoutesButton symbol={market.asset.symbol} expanded={open} controls={id} onToggle={() => onToggle(market.key)} className="max-sm:w-full" />
                   </td>
                 </tr>

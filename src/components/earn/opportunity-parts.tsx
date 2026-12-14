@@ -12,7 +12,7 @@ export function InfoTip({ label, children }: { label: string; children: React.Re
     <Tooltip>
       <TooltipTrigger
         aria-label={label}
-        className="relative inline-flex size-4 items-center justify-center rounded-full text-muted-foreground after:absolute after:-inset-3 hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none"
+        className="relative inline-flex size-4 items-center justify-center rounded-full text-muted-foreground after:absolute after:-inset-3 pointer-coarse:after:-inset-3.5 hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none"
       >
         <Info aria-hidden="true" className="size-3.5" />
       </TooltipTrigger>

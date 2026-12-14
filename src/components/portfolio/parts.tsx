@@ -7,7 +7,6 @@ import { historyCsv, type HistoryRow } from "@/lib/portfolio";
 import type { ShareSubject } from "@/lib/share-card";
 
 export const BOX = "rounded-md border bg-card shadow-sm";
-export const TOKEN_DECIMALS_SHOWN = 4;
 
 /**
  * A dialog Portfolio opens: close a hedge, sell a coin an earlier two-signature hedge left without a short

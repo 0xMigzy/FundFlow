@@ -21,7 +21,7 @@ async function WalletWithPrices() {
   return <WalletButton prices={prices} />;
 }
 
-/** Floating header bar: logo (to Overview), the main nav, the theme switch and the wallet. It stays put while pages slide. */
+/** Floating header bar: logo (to Overview), the main nav, the theme switch, the network and the wallet. It stays put while pages slide. */
 export function SiteHeader() {
   return (
     <header style={{ viewTransitionName: "site-header" }} className="px-6 pt-4 max-sm:px-3 max-sm:pt-3">
@@ -47,6 +47,8 @@ export function SiteHeader() {
         <MainNav />
         <div className="flex-1" />
         <ThemeToggle />
+        {/* Hidden below lg: on phones and tablets the logo, nav and wallet button already fill the bar. */}
+        <span className="hidden text-xs whitespace-nowrap text-muted-foreground lg:inline">Solana mainnet</span>
         <Suspense fallback={<WalletButton prices={null} />}>
           <WalletWithPrices />
         </Suspense>

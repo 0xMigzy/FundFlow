@@ -7,7 +7,9 @@ import { cn } from "cn";
 import { Download, Share2 } from "lucide-react";
 import { toast } from "sonner";
 
-import { DataStatus, PageHeader } from "@/components/page-header";
+import { portfolioLiveSources } from "@/components/live-sources";
+import { LiveStatus } from "@/components/live-status";
+import { PageHeader } from "@/components/page-header";
 import { PageView } from "@/components/page-view";
 import { ActivePositions } from "@/components/portfolio/active-positions";
 import { CloseDialog, WithdrawDialog } from "@/components/portfolio/close-dialog";
@@ -18,14 +20,15 @@ import { ShareDialog } from "@/components/portfolio/share-dialog";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsContent, TabsIndicator, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { useNow } from "@/components/use-polled-data";
 import { useSessionState } from "@/components/use-session-state";
 import { formatInteger, formatPercent, formatUsd, formatUsdFine } from "@/lib/math";
 import type { PortfolioPayload } from "@/lib/portfolio-data";
 import { portfolioShareSubject } from "@/lib/share-card";
 
 const REFRESH_MS = 60_000;
-/** Two missed refreshes: the figures are no longer live. */
-const STALE_AFTER_MS = 2 * REFRESH_MS + 5_000;
+/** One refresh plus the request's own time: older than this, a refresh was missed and the figures aren't live. */
+const EXPECTED_MS = REFRESH_MS + 15_000;
 
 type Tab = "active" | "closed";
 const parseTab = (stored: unknown): Tab | null => (stored === "active" || stored === "closed" ? stored : null);
@@ -86,12 +89,14 @@ export function Portfolio() {
 
   const current = loaded?.wallet === wallet ? loaded : null;
   const view = current && "view" in current ? current.view : null;
+  const asOfMs = view ? view.asOf * 1000 : null;
+  const now = useNow(asOfMs ?? 0);
   return (
     <PageView>
       <PageHeader
         title="Portfolio"
         subtitle="Track your cash & carry hedges and close them"
-        status={wallet && <DataStatus fetchedAt={view ? view.asOf * 1000 : null} staleAfterMs={STALE_AFTER_MS} label="Phoenix perps" />}
+        status={wallet && <LiveStatus sources={portfolioLiveSources(asOfMs, current !== null && "error" in current, now, EXPECTED_MS)} />}
       />
       {!wallet ? (
         <div className={cn(BOX, "flex flex-col items-start gap-3 p-6")}>

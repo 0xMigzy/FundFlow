@@ -5,11 +5,10 @@ import { leverageTone } from "@/components/hedge/hedge-choices";
 import { Leg, Row, sol, Sub } from "@/components/hedge/transaction-dialog";
 import { failedChecks, hedgeChecks, NO_CHECK_INPUTS } from "@/lib/hedge-checks";
 import type { Liquidation, OpenQuote } from "@/lib/hedge";
-import { formatLeverage, formatPercent, formatTokenAmount, formatUsd, MAX_HEDGE_LEVERAGE, sumTokenUnits } from "@/lib/math";
+import { formatLeverage, formatPercent, formatTokenUsd, formatUsd, MAX_HEDGE_LEVERAGE, sumTokenUnits, tokenPriceUsd, valueUsd } from "@/lib/math";
 import type { SpotRow } from "@/lib/scanner-model";
 
-const USDC_DECIMALS = 6;
-const TOKEN_DECIMALS_SHOWN = 6;
+export const USDC_DECIMALS = 6;
 
 export const usdc = (units: string) => formatUsd(sumTokenUnits([units], USDC_DECIMALS));
 
@@ -57,8 +56,12 @@ export function OpenPreview({
   children: React.ReactNode;
 }) {
   const symbol = row.asset.symbol;
-  const tokens = formatTokenAmount(sumTokenUnits([quote.tokensOutUnits], quote.decimals), TOKEN_DECIMALS_SHOWN);
-  const minTokens = formatTokenAmount(sumTokenUnits([quote.minTokensOutUnits], quote.decimals), TOKEN_DECIMALS_SHOWN);
+  const tokens = sumTokenUnits([quote.tokensOutUnits], quote.decimals);
+  const spentUsd = sumTokenUnits([quote.usdcInUnits], USDC_DECIMALS);
+  const price = tokenPriceUsd(spentUsd, quote.tokensOutUnits, quote.decimals);
+  const minTokens = sumTokenUnits([quote.minTokensOutUnits], quote.decimals);
+  const tokensText = formatTokenUsd(tokens, symbol, spentUsd);
+  const minTokensText = formatTokenUsd(minTokens, symbol, price === null ? null : valueUsd(minTokens, price));
   const deposit = BigInt(quote.depositUnits);
   // The CoinGecko checks for this amount, against the live Phoenix mark.
   const warnings = failedChecks(
@@ -76,9 +79,9 @@ export function OpenPreview({
     <div className="flex flex-col gap-3">
       <dl className="flex flex-col gap-2.5">
         <Leg term="Buy on Jupiter">
-          ≈ {tokens} {symbol} for {usdc(quote.usdcInUnits)} USDC
+          ≈ {tokensText} with USDC
           <Sub>
-            At least {minTokens} {symbol}, or the transaction fails. Price impact{" "}
+            At least {minTokensText}, or the transaction fails. Price impact{" "}
             {formatPercent(quote.priceImpactPct, { decimals: 2 })}. {quote.route === "direct" ? "Straight from USDC to the token." : "Through more than one pool."}
           </Sub>
         </Leg>

@@ -3,6 +3,7 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { useTheme } from "next-themes";
 import { toast } from "sonner";
+import { cn } from "cn";
 
 import { cardFont, drawShareCard, loadImage, sameOriginLogo, type CardTheme } from "@/components/portfolio/share-canvas";
 import { Segmented } from "@/components/scanner/segmented";
@@ -111,7 +112,7 @@ export function ShareDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto duration-200 sm:max-w-3xl">
+      <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto overscroll-contain sm:max-w-3xl">
         <DialogHeader>
           <DialogTitle>Share</DialogTitle>
           <DialogDescription>
@@ -124,7 +125,7 @@ export function ShareDialog({
           height={CARD_HEIGHT * CARD_PIXEL_RATIO}
           role="img"
           aria-label={`Preview: ${card.title}, ${card.status}. ${card.label} ${card.headline}${card.subline ? `, ${card.subline}` : ""}. ${card.stats.map((s) => `${s.label} ${s.value}`).join(", ")}`}
-          className="aspect-[1200/630] h-auto w-full rounded-md border"
+          className={cn("aspect-[1200/630] h-auto w-full rounded-md border", !drawn && "bg-muted")}
         />
         <div className="grid gap-4 sm:grid-cols-[1fr_1fr]">
           <fieldset className="flex flex-col">

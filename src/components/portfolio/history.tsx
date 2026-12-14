@@ -4,10 +4,10 @@ import { useState } from "react";
 import { cn } from "cn";
 
 import { CoinLogo, ROW, TABLE, TD, TH } from "@/components/market-table";
-import { BOX, pairLinks, TOKEN_DECIMALS_SHOWN } from "@/components/portfolio/parts";
+import { BOX, pairLinks } from "@/components/portfolio/parts";
 import { Segmented } from "@/components/scanner/segmented";
 import { solscanTransactionUrl } from "@/lib/hedge-flow";
-import { chartSegments, formatDateTime, formatInteger, formatPercent, formatTokenAmount, formatUsd, formatUsdFine, hoursRecorded } from "@/lib/math";
+import { chartSegments, equityChange, formatDateTime, formatInteger, formatPercent, formatTokenUsd, formatUsd, formatUsdFine, hoursRecorded, valueUsd } from "@/lib/math";
 import type { HistoryRow } from "@/lib/portfolio";
 import type { PortfolioPayload, WithLogo } from "@/lib/portfolio-data";
 
@@ -24,7 +24,7 @@ export function Equity({ view }: { view: PortfolioPayload }) {
   const points = view.series.filter((p) => view.asOf - p.takenAt <= spec.seconds);
   const first = points[0];
   const last = points.at(-1);
-  const change = first && last && points.length > 1 ? last.equityUsd - first.equityUsd : null;
+  const change = first && last && points.length > 1 ? equityChange(first.equityUsd, last.equityUsd) : null;
   const segments = points.length > 1 ? chartSegments(points) : null;
   const coverage = hoursRecorded(points.map((p) => p.takenAt));
   const coverageText = `${formatInteger(coverage.recorded)} of ${formatInteger(coverage.total)} hours recorded`;
@@ -39,12 +39,12 @@ export function Equity({ view }: { view: PortfolioPayload }) {
           <p
             className={cn(
               "mt-0.5 text-sm font-medium",
-              change === null ? "text-muted-foreground" : change > 0 ? "text-positive" : change < 0 ? "text-destructive" : "text-muted-foreground"
+              change === null ? "text-muted-foreground" : change.usd > 0 ? "text-positive" : change.usd < 0 ? "text-destructive" : "text-muted-foreground"
             )}
           >
             {change === null || !first
               ? "Chart starts at the next hourly snapshot"
-              : `${formatUsdFine(change, { signed: true })} (${formatPercent(change / first.equityUsd, { signed: true, decimals: 2 })}) ${spec.since}`}
+              : `${formatUsdFine(change.usd, { signed: true })}${change.fraction === null ? "" : ` (${formatPercent(change.fraction, { signed: true, decimals: 2 })})`} ${spec.since}`}
           </p>
         </div>
         <Segmented label="Chart range" value={range} options={RANGES} onChange={setRange} />
@@ -82,18 +82,21 @@ export function Equity({ view }: { view: PortfolioPayload }) {
 const TYPE: Record<HistoryRow["kind"], string> = { opened: "Opened", closed: "Closed", soldBack: "Sold back", funding: "Funding" };
 
 function detail(row: HistoryRow): string {
-  const tokens = (n: number) => formatTokenAmount(n, TOKEN_DECIMALS_SHOWN);
   if (row.kind === "funding") return `${row.symbol}-PERP ${row.side} on Phoenix`;
+  const perp = `${row.symbol}-PERP`;
   if (row.kind === "opened") {
-    const spot = `Bought ${tokens(row.spotUnits)} ${row.spotToken} on Jupiter`;
+    const spot = `Bought ${formatTokenUsd(row.spotUnits, row.spotToken, row.amountUsd)} on Jupiter`;
     if (!row.shortSignature) return `${spot}, no short yet · fees ${formatUsdFine(row.feesUsd)}`;
-    return `${spot}, shorted ${tokens(row.shortSize)} ${row.symbol}-PERP on Phoenix at ${formatUsd(row.priceUsd)} · fees ${formatUsdFine(row.feesUsd)}`;
+    const short = formatTokenUsd(row.shortSize, perp, valueUsd(row.shortSize, row.priceUsd));
+    return `${spot}, shorted ${short} on Phoenix at ${formatUsd(row.priceUsd)} · fees ${formatUsdFine(row.feesUsd)}`;
   }
-  if (row.kind === "soldBack") return `Sold ${tokens(row.spotUnits)} ${row.spotToken} back to USDC on Jupiter · fees ${formatUsdFine(row.feesUsd)}`;
+  if (row.kind === "soldBack") return `Sold ${formatTokenUsd(row.spotUnits, row.spotToken, row.amountUsd)} back to USDC on Jupiter · fees ${formatUsdFine(row.feesUsd)}`;
   const funding = row.fundingUsd === null ? "" : ` · funding ${formatUsdFine(row.fundingUsd, { signed: true })}`;
-  const back = `bought back ${tokens(row.shortSize)} ${row.symbol}-PERP at ${formatUsd(row.priceUsd)}${funding}`;
-  if (!row.spotSignature) return `Closed the short: ${back}; ${tokens(row.spotUnits)} ${row.spotToken} not sold · fees ${formatUsdFine(row.feesUsd)}`;
-  return `Sold ${tokens(row.spotUnits)} ${row.spotToken} on Jupiter, ${back} · fees ${formatUsdFine(row.feesUsd)}`;
+  const back = `bought back ${formatTokenUsd(row.shortSize, perp, valueUsd(row.shortSize, row.priceUsd))} at ${formatUsd(row.priceUsd)}${funding}`;
+  // The spot leg at the buy-back's price: the close's USDC also includes the withdrawn margin.
+  const spot = formatTokenUsd(row.spotUnits, row.spotToken, valueUsd(row.spotUnits, row.priceUsd));
+  if (!row.spotSignature) return `Closed the short: ${back}; ${spot} not sold · fees ${formatUsdFine(row.feesUsd)}`;
+  return `Sold ${spot} on Jupiter, ${back} · fees ${formatUsdFine(row.feesUsd)}`;
 }
 
 /** A history row's transactions on Solscan, in the order they were signed. */

@@ -6,9 +6,10 @@ import { cn } from "cn";
 import { costAt, fundingAprs } from "@/components/earn/figures";
 import { InfoTip } from "@/components/earn/opportunity-parts";
 import { GradeBadge } from "@/components/grade-badge";
+import { carryRiskIssues, flagLabels } from "@/components/scan/figures";
 import { RiskLine } from "@/components/risk-line";
 import { basisText } from "@/lib/hedge-checks";
-import { fundingBasisLabel, lastingLabel, netRocOf, riskLabel } from "@/lib/earn-view";
+import { fundingBasisLabel, lastingLabel, netRocOf } from "@/lib/earn-view";
 import { LIQUIDITY_MIN_OPEN_INTEREST_USD, LIQUIDITY_MIN_VOLUME_24H_USD } from "@/lib/grades";
 import { formatCompactUsd, formatDecimalDays, formatInteger, formatLeverage, formatPercent, formatUsd } from "@/lib/math";
 import type { Flag, SpotRow } from "@/lib/scanner-model";
@@ -16,11 +17,14 @@ import type { Flag, SpotRow } from "@/lib/scanner-model";
 export const CARD = "rounded-lg border bg-card shadow-sm";
 const DASH = "—";
 
-const FLAG_TEXT: Record<Flag, string> = {
-  thinBook: `Thin Phoenix book: open interest under ${formatCompactUsd(LIQUIDITY_MIN_OPEN_INTEREST_USD)} or 24h volume under ${formatCompactUsd(LIQUIDITY_MIN_VOLUME_24H_USD)}, so getting out can cost more.`,
-  fundingFlipped: "Funding flipped sign in the last day.",
-  marketClosed: "US market closed: the price can jump when trading opens.",
-};
+/** Why each flag matters; a funding flip reads as its direction ("Turned negative in the last day"). */
+function flagText(row: SpotRow, f: Flag): string {
+  if (f === "thinBook") {
+    return `Thin Phoenix book: open interest under ${formatCompactUsd(LIQUIDITY_MIN_OPEN_INTEREST_USD)} or 24h volume under ${formatCompactUsd(LIQUIDITY_MIN_VOLUME_24H_USD)}, so getting out can cost more.`;
+  }
+  if (f === "marketClosed") return "US market closed: the price can jump when trading opens.";
+  return `${flagLabels({ flags: [f], hourlyRate: row.hourlyRate })[0]}.`;
+}
 
 /** The selected market at a glance: picker, Phoenix's mark, funding, the estimated net ROC and break-even at the ticket's choices. */
 export function MarketSummary({
@@ -49,7 +53,7 @@ export function MarketSummary({
             Phoenix mark price
             <InfoTip label="About the mark price">Phoenix&apos;s price for the perp, from its ticker. The short opens near it.</InfoTip>
           </dt>
-          <dd className="text-2xl font-semibold tabular-nums">{row.markPriceUsd === null ? DASH : formatUsd(row.markPriceUsd)}</dd>
+          <dd className="text-lg font-semibold tabular-nums">{row.markPriceUsd === null ? DASH : formatUsd(row.markPriceUsd)}</dd>
           {row.markPriceUsd === null && <dd className="text-xs text-muted-foreground">Phoenix&apos;s ticker isn&apos;t reporting it right now.</dd>}
         </dl>
       </div>
@@ -68,20 +72,21 @@ export function MarketSummary({
         </span>
       </p>
 
-      <dl className="grid grid-cols-1 divide-y rounded-md border sm:grid-cols-3 sm:divide-x sm:divide-y-0">
-        <Stat
-          label="Funding APR"
-          tip="What the short is paid, as a yearly rate on its size: the average of Phoenix's hourly funding. Not a return on your capital."
-          value={formatPercent(aprs.average)}
-          tone={aprs.average < 0 ? "negative" : undefined}
-          note={`${basis === "now" ? "Current rate (no history yet)" : `${basis} average`} · next hour ${formatPercent(aprs.nextHour)}`}
-        />
+      <dl className="grid grid-cols-1 divide-y rounded-md border sm:grid-cols-[1.4fr_1fr_1fr] sm:divide-x sm:divide-y-0">
         <Stat
           label="Est. net ROC"
           tip="Yearly return on everything the hedge ties up (spot plus margin) at this leverage, after the round trip's fees, if held 7 days at the 7-day average funding."
           value={roc === null ? DASH : formatPercent(roc)}
           tone={roc === null ? undefined : roc < 0 ? "negative" : "positive"}
           note={`at ${formatLeverage(leverage)} · 7-day example`}
+          lead
+        />
+        <Stat
+          label="Funding APR"
+          tip="What the short is paid, as a yearly rate on its size: the average of Phoenix's hourly funding. Not a return on your capital."
+          value={formatPercent(aprs.average)}
+          tone={aprs.average < 0 ? "negative" : undefined}
+          note={`${basis === "now" ? "Current rate (no history yet)" : `${basis} average`} · next hour ${formatPercent(aprs.nextHour)}`}
         />
         <Stat
           label="Break-even"
@@ -99,14 +104,23 @@ export function MarketSummary({
   );
 }
 
-function Stat({ label, tip, value, note, tone }: { label: string; tip: string; value: string; note: string; tone?: "positive" | "negative" }) {
+function Stat({ label, tip, value, note, tone, lead = false }: { label: string; tip: string; value: string; note: string; tone?: "positive" | "negative"; lead?: boolean }) {
   return (
-    <div className="flex flex-col gap-0.5 p-4">
+    <div className="flex min-w-0 flex-col gap-0.5 p-4">
       <dt className="inline-flex items-center gap-1.5 text-[13px] text-muted-foreground">
         {label}
         <InfoTip label={`About ${label}`}>{tip}</InfoTip>
       </dt>
-      <dd className={cn("text-2xl font-semibold tabular-nums", tone === "positive" && "text-positive", tone === "negative" && "text-destructive")}>{value}</dd>
+      <dd
+        className={cn(
+          "font-semibold tabular-nums",
+          lead ? "text-3xl" : "text-lg",
+          tone === "positive" && "text-positive",
+          tone === "negative" && "text-destructive"
+        )}
+      >
+        {value}
+      </dd>
       <dd className="text-xs text-muted-foreground">{note}</dd>
     </div>
   );
@@ -152,23 +166,21 @@ export function MarketRisk({ row }: { row: SpotRow }) {
   const { lasting, basis } = row.checks;
   return (
     <section aria-labelledby="market-risk-title" className={CARD}>
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b px-5 py-3 max-sm:px-4">
-        <h2 id="market-risk-title" className="font-semibold">
-          Risk
-        </h2>
-        <GradeBadge state={row} labels="risk" />
-      </div>
+      <h2 id="market-risk-title" className="border-b px-5 py-3 font-semibold max-sm:px-4">
+        Risk
+      </h2>
       <div className="flex flex-col gap-4 p-5 text-sm max-sm:p-4">
-        <p className="text-pretty">
-          <b className="font-semibold">{riskLabel(row)}.</b> <span className="text-muted-foreground">{row.summary}</span>
-        </p>
+        <div className="flex flex-col items-start gap-1.5">
+          <GradeBadge state={row} labels="risk" issues={carryRiskIssues(row)} />
+          {row.summary && <p className="text-pretty text-muted-foreground">{row.summary}</p>}
+        </div>
 
         {row.flags.length > 0 && (
           <ul className="flex flex-col gap-1.5">
             {row.flags.map((f) => (
               <li key={f} className="flex gap-2">
                 <TriangleAlert aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-warning" />
-                {FLAG_TEXT[f]}
+                {flagText(row, f)}
               </li>
             ))}
           </ul>

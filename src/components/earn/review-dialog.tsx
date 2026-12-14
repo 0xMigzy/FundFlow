@@ -11,6 +11,7 @@ import { plan } from "@/components/hedge/hedge-plan";
 import { usePhoenixActivation } from "@/components/hedge/use-phoenix-activation";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { TRUST_NOTE } from "@/components/hedge/transaction-dialog";
 import { useNow } from "@/components/use-polled-data";
 import { useWalletBalances } from "@/components/wallet/use-wallet-balances";
 import { EXAMPLE_HOLD_DAYS, freshnessBySource, type EarnData } from "@/lib/earn-view";
@@ -22,12 +23,11 @@ import {
   type CheckStatus,
   type ReviewCheck,
 } from "@/lib/hedge-review";
-import { formatLeverage, formatPercent, formatTokenAmount, formatUsd, formatUsdFine, sumTokenUnits } from "@/lib/math";
+import { formatLeverage, formatPercent, formatTokenUsd, formatUsd, formatUsdFine, sumTokenUnits } from "@/lib/math";
 import type { SpotRow } from "@/lib/scanner-model";
 
 /** /api/quote's ceiling on a quote. */
 const MAX_QUOTE_USD = 1_000_000;
-const TOKEN_DECIMALS_SHOWN = 6;
 
 const STATUS: Record<CheckStatus, { word: string; icon: typeof CircleCheck; tone: string }> = {
   pending: { word: "Pending", icon: CircleDashed, tone: "text-muted-foreground" },
@@ -269,7 +269,7 @@ function TransactionReview({
   const symbol = row.asset.symbol;
   const p = plan(row, { amountUsd, holdDays: EXAMPLE_HOLD_DAYS, leverage });
   const fees = ticketFees(row, amountUsd, leverage, quote?.priceImpactPct ?? null, idleMarginUsd);
-  const tokens = quote ? `${formatTokenAmount(sumTokenUnits([quote.tokensOut], quote.decimals), TOKEN_DECIMALS_SHOWN)} ${symbol}` : `${symbol} (quoted when built)`;
+  const tokens = quote ? formatTokenUsd(sumTokenUnits([quote.tokensOut], quote.decimals), symbol, amountUsd) : `${symbol} (quoted when built)`;
 
   return (
     <section aria-labelledby={titleId} className="flex flex-col gap-4 duration-200 animate-in fade-in slide-in-from-right-2">
@@ -325,17 +325,23 @@ function TransactionReview({
       </div>
 
       <label className="flex min-h-11 cursor-pointer items-start gap-2.5 text-sm font-medium">
-        <input type="checkbox" checked={confirmed} onChange={(e) => setConfirmed(e.target.checked)} className="mt-0.5 size-5 shrink-0 accent-primary" />
-        I&apos;ve reviewed the transaction and its risks
+        <input
+          type="checkbox"
+          checked={confirmed}
+          onChange={(e) => setConfirmed(e.target.checked)}
+          className="mt-0.5 size-5 shrink-0 accent-primary outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
+        />
+        <span id={`${titleId}-consent`}>I&apos;ve reviewed the transaction and its risks</span>
       </label>
 
-      <DialogFooter className="-mx-5 -mb-5 p-4">
+      <DialogFooter className="-mx-5 -mb-5 p-4 sm:flex-wrap">
         <Button variant="outline" className="h-11" onClick={onBack}>
           Back
         </Button>
-        <Button className="h-11" disabled={!confirmed} onClick={onContinue}>
+        <Button className="h-11" disabled={!confirmed} aria-describedby={confirmed ? undefined : `${titleId}-consent`} onClick={onContinue}>
           Continue
         </Button>
+        <p className="basis-full text-xs text-pretty text-muted-foreground max-sm:order-first sm:order-last sm:text-right">{TRUST_NOTE}</p>
       </DialogFooter>
     </section>
   );

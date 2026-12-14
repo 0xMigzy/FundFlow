@@ -3,10 +3,8 @@
 import { usdc } from "@/components/hedge/hedge-preview";
 import { Leg, Row, sol, Sub, TokenTitle, TransactionDialog } from "@/components/hedge/transaction-dialog";
 import type { CloseQuote, WithdrawQuote } from "@/lib/hedge-close";
-import { formatPercent, formatTokenAmount, formatUsd, sumTokenUnits } from "@/lib/math";
+import { formatPercent, formatTokenUsd, formatUsd, sumTokenUnits, valueUsd } from "@/lib/math";
 import { DEFAULT_LEVERAGE } from "@/lib/venues";
-
-const TOKEN_DECIMALS_SHOWN = 6;
 
 /**
  * Closes the hedges on `symbol` in one transaction: the short bought back and
@@ -53,10 +51,12 @@ export function CloseDialog({
 }
 
 function ClosePreview({ symbol, quote }: { symbol: string; quote: CloseQuote }) {
-  const tokens = formatTokenAmount(sumTokenUnits([quote.tokensInUnits], quote.decimals), TOKEN_DECIMALS_SHOWN);
+  // The coins' dollar value is the USDC the sale returns, stated beside them.
+  const tokens = formatTokenUsd(sumTokenUnits([quote.tokensInUnits], quote.decimals), symbol, null);
+  const shortSize = Number(quote.baseUnits);
   const sale = (
     <Leg term="Sell on Jupiter">
-      {tokens} {symbol} for ≈ {usdc(quote.usdcOutUnits)} USDC
+      {tokens} for ≈ {usdc(quote.usdcOutUnits)} USDC
       <Sub>
         At least {usdc(quote.minUsdcOutUnits)}, or the whole transaction fails. {quote.route === "direct" ? "Straight to USDC." : "Through more than one pool."}
       </Sub>
@@ -67,8 +67,8 @@ function ClosePreview({ symbol, quote }: { symbol: string; quote: CloseQuote }) 
       {quote.kind === "spotOnly" ? (
         <>
           <p className="text-pretty">
-            An earlier hedge left this {symbol} without a short, so there&apos;s nothing to buy back on Phoenix. This sells {tokens} {symbol} for USDC on
-            Jupiter.
+            An earlier hedge left this {symbol} without a short, so there&apos;s nothing to buy back on Phoenix. This sells {tokens} for ≈{" "}
+            {usdc(quote.usdcOutUnits)} USDC on Jupiter.
           </p>
           <dl className="flex flex-col gap-2.5">{sale}</dl>
         </>
@@ -76,7 +76,8 @@ function ClosePreview({ symbol, quote }: { symbol: string; quote: CloseQuote }) 
         <>
           <dl className="flex flex-col gap-2.5">
             <Leg term="Buy back on Phoenix">
-              {quote.baseUnits} {quote.symbol}-PERP{quote.priceLimitUsd !== null && ` at ${formatUsd(quote.priceLimitUsd)} or better`}
+              {formatTokenUsd(shortSize, `${quote.symbol}-PERP`, quote.markPriceUsd === null ? null : valueUsd(shortSize, quote.markPriceUsd))}
+              {quote.priceLimitUsd !== null && ` at ${formatUsd(quote.priceLimitUsd)} or better`}
               <Sub>Reduce-only: it can&apos;t open a new position.</Sub>
             </Leg>
             <Leg term="Withdraw from Phoenix">

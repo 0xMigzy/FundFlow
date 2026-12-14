@@ -19,7 +19,7 @@ import type { Flag, SpotRow } from "@/lib/scanner-model";
 
 export type CriticalWarning = Exclude<RouteWarning, "limitedHistory">;
 
-/** The warnings a row shows, as plain text; limited history shows in the Risk column instead (Limited data). */
+/** The warnings a row shows, as risk issues; limited history shows as "Collecting history (N of 168 h)" in the Risk column instead. */
 export const CRITICAL_WARNINGS: readonly CriticalWarning[] = ["marketClosed", "fundingFlipped", "lowLiquidity", "staleData"];
 
 export const WARNING_LABEL: Record<CriticalWarning, string> = {
@@ -35,6 +35,9 @@ export function routeRiskIssues(warnings: readonly RouteWarning[]): string[] {
 }
 
 const lowerFirst = (s: string) => s.charAt(0).toLowerCase() + s.slice(1);
+
+/** The mark on a route above SCAN_OUTLIER_APR, listed only with "Show outliers" on. */
+export const OUTLIER_LABEL = "Unusual rate, check the venue";
 
 export const SORT_OPTIONS: readonly { key: ScanSortKey; label: string }[] = [
   { key: "spread", label: "Best funding spread" },
@@ -156,6 +159,17 @@ export type ScanTab = "carry" | "perp";
 /** `?tab=carry` or `?tab=perp` (or a stored tab); null for anything else. */
 export function parseScanTab(value: unknown): ScanTab | null {
   return value === "carry" || value === "perp" ? value : null;
+}
+
+/**
+ * What `/scan?tab=perp&route=<marketKey>` does once rates load: expand the
+ * market when the current filters list it; when only the default filters
+ * would, put those back first; otherwise (an unknown market, or one no
+ * filters list right now) nothing.
+ */
+export function routeLinkAction(marketKey: string, shownKeys: readonly string[], defaultKeys: readonly string[]): "ignore" | "expand" | "resetAndExpand" {
+  if (shownKeys.includes(marketKey)) return "expand";
+  return defaultKeys.includes(marketKey) ? "resetAndExpand" : "ignore";
 }
 
 // ---------------------------------------------------------------------------

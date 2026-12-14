@@ -35,13 +35,14 @@ function unavailable(label: string) {
 
 async function ScanResults({ searchParams }: { searchParams: SearchParams }) {
   await connection();
-  // `/scan?tab=carry` or `/scan?tab=perp` opens that tab (Overview's links).
-  const { tab } = await searchParams;
+  // `/scan?tab=carry` or `/scan?tab=perp` opens that tab (Overview's links); `&route=<marketKey>` opens that market's routes.
+  const { tab, route } = await searchParams;
   const initialTab = parseScanTab(tab);
+  const initialRoute = typeof route === "string" && route !== "" ? route : null;
   const [scan, earn] = await Promise.all([
     getScanWire().catch(unavailable("Scan data")) as Promise<ScanWire | null>,
     getEarnData().catch(unavailable("Cash & carry data")) as Promise<EarnData | null>,
   ]);
-  // Keyed by the tab so following another `?tab=` link while on Scan opens that tab.
-  return <ScanView key={initialTab ?? ""} initialScan={scan} initialEarn={earn} initialTab={initialTab} />;
+  // Keyed by the tab and route so following another `?tab=` or `?route=` link while on Scan opens it.
+  return <ScanView key={`${initialTab ?? ""}|${initialRoute ?? ""}`} initialScan={scan} initialEarn={earn} initialTab={initialTab} initialRoute={initialRoute} />;
 }

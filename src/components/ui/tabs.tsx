@@ -74,7 +74,7 @@ function TabsIndicator({ className, ...props }: TabsPrimitive.Indicator.Props) {
       data-slot="tabs-indicator"
       renderBeforeHydration
       className={cn(
-        "absolute top-(--active-tab-top) left-0 -z-1 h-(--active-tab-height) w-(--active-tab-width) translate-x-(--active-tab-left) rounded-sm border border-input bg-card shadow-sm transition-[translate] duration-200 ease-[cubic-bezier(0.2,0.8,0.2,1)]",
+        "absolute top-(--active-tab-top) left-0 -z-1 h-(--active-tab-height) w-(--active-tab-width) translate-x-(--active-tab-left) rounded-sm border border-input bg-card shadow-sm transition-[translate] duration-200 ease-out",
         className
       )}
       {...props}

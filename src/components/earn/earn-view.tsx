@@ -57,7 +57,7 @@ export function EarnView({ initial, initialCoin, slippageBps }: { initial: EarnD
   const [signing, setSigning] = useState<Session | null>(null);
 
   const markets = useMemo(() => carryRows(data?.rows ?? [], ALL_MARKETS, [], RECOMMENDED), [data]);
-  const row = !data ? null : coin ? rowFor(data.rows, coin) : (featuredRow(data.rows) ?? markets[0] ?? null);
+  const row = !data ? null : coin ? rowFor(data.rows, coin) : featuredRow(data.rows);
   const unknownCoin = data !== null && coin !== "" && row === null;
   // Signing waits on Phoenix's funding and prices; every build fetches fresh quotes and simulates again.
   const stale = data !== null && freshnessBySource(data.freshness, now).market === "stale";
@@ -71,7 +71,7 @@ export function EarnView({ initial, initialCoin, slippageBps }: { initial: EarnD
 
   return (
     <PageView>
-      <EarnHeader fetchedAt={data?.fetchedAt ?? null} />
+      <EarnHeader freshness={data?.freshness ?? null} settled={earn.settled} />
 
       {earn.error && (
         <div role="alert" className="flex flex-wrap items-center gap-3 text-sm">
@@ -96,6 +96,15 @@ export function EarnView({ initial, initialCoin, slippageBps }: { initial: EarnD
         <p className={cn(CARD, "p-5 text-muted-foreground")}>
           No Phoenix market with a verified Jupiter spot token is listed right now. Markets return when Phoenix and Jupiter report them.
         </p>
+      ) : !row && !unknownCoin ? (
+        <div className={cn(CARD, "flex flex-col items-start gap-3 p-5 max-sm:p-4")}>
+          <p role="status" className="text-pretty">
+            No market pays after fees right now. Pick one from Scan.
+          </p>
+          <NavLink href="/scan" className={cn(buttonVariants(), "h-11")}>
+            Go to Scan
+          </NavLink>
+        </div>
       ) : unknownCoin || !row ? (
         <div className={cn(CARD, "flex flex-col gap-3 p-5 max-sm:p-4")}>
           <p role="status" className="text-pretty">

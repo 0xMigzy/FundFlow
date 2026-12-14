@@ -4,7 +4,7 @@ import { cn } from "cn";
 
 import { InfoTip } from "@/components/earn/opportunity-parts";
 import { GradeBadge } from "@/components/grade-badge";
-import { ROUTE_TYPE_LABEL, intervalLabel, MEDIAN_LABEL, medianVerdict, sumKnown } from "@/components/scan/figures";
+import { ROUTE_TYPE_LABEL, intervalLabel, MEDIAN_LABEL, medianVerdict, OUTLIER_LABEL, routeRiskIssues, sumKnown } from "@/components/scan/figures";
 import { RATE_DECIMALS, SignedRate, venueOf, type VenueLookup } from "@/components/scan/route-parts";
 import { TradeLink } from "@/components/scanner/parts";
 import { VenueIcon } from "@/components/venue-icon";
@@ -18,7 +18,7 @@ import {
   fundingAprFromHourlyRate,
   shareOf,
 } from "@/lib/math";
-import { per8hRate, type Route, type ScanLeg, type ScanMarket, type ScanRowView } from "@/lib/scan-routes";
+import { isOutlierRoute, per8hRate, type Route, type ScanLeg, type ScanMarket, type ScanRowView } from "@/lib/scan-routes";
 
 const DASH = (
   <>
@@ -136,6 +136,7 @@ function RouteChoices({
                 <span className="sr-only">Route type </span>
                 <span className="whitespace-nowrap">{ROUTE_TYPE_LABEL[route.type]}</span>
                 {route.key === best.key && <span className="ml-1.5 font-medium whitespace-nowrap text-foreground">Best</span>}
+                {isOutlierRoute(route) && <span className="block font-medium text-warning">Unusual rate</span>}
               </span>
               <span className="text-right max-md:text-left">
                 <span className="sr-only">Funding spread </span>
@@ -191,7 +192,7 @@ function LegFacts({ side, leg, assetSymbol, venues }: { side: "Long" | "Short"; 
           {leg.volume24hUsd === null ? DASH : formatCompactUsd(leg.volume24hUsd)}
         </Figure>
         <Figure label="Bid-ask spread" hint="Lower is cheaper to enter and exit">
-          {leg.spreadPercent === null ? DASH : `${leg.spreadPercent.toFixed(3)}%`}
+          {leg.spreadPercent === null ? DASH : formatPercent(leg.spreadPercent / 100, { decimals: 3 })}
         </Figure>
         <Figure label="Taker fee" hint={leg.takerFeeBps === null ? "Not verified" : `${venue.name} fee schedule`}>
           {leg.takerFeeBps === null ? DASH : formatBps(leg.takerFeeBps)}
@@ -241,7 +242,7 @@ function MedianComparison({ market, route, venues }: { market: ScanMarket; route
   );
 }
 
-const LIMITED = <span className="text-muted-foreground">Limited funding history</span>;
+const COLLECTING = <span className="text-muted-foreground">Collecting history</span>;
 
 /** The route's spread, history, basis, fees, example and risk, then links to both legs. */
 function SelectedRoute({ market, route, venues, titleId }: { market: ScanMarket; route: Route; venues: VenueLookup; titleId: string }) {
@@ -272,6 +273,7 @@ function SelectedRoute({ market, route, venues, titleId }: { market: ScanMarket;
             <SignedRate value={route.grossApr} className="font-semibold" />
             <InfoTip label="About Gross APR">{GROSS_APR_NOTE}</InfoTip>
           </span>
+          {isOutlierRoute(route) && <span className="block text-xs text-warning">{OUTLIER_LABEL}</span>}
         </Figure>
         <Figure label="Funding persistence" hint={persistence ? "Hours the spread favoured this direction" : undefined}>
           {persistence && share !== null ? (
@@ -279,11 +281,11 @@ function SelectedRoute({ market, route, venues, titleId }: { market: ScanMarket;
               {formatInteger(persistence.positiveHours)} of {formatInteger(persistence.hours)} h ({formatPercent(share, { decimals: 0 })})
             </>
           ) : (
-            LIMITED
+            COLLECTING
           )}
         </Figure>
         <Figure label="Funding volatility" hint={route.volatilityApr !== null ? "Std. deviation of the hourly spread, as APR" : undefined}>
-          {route.volatilityApr === null ? LIMITED : `±${formatPercent(route.volatilityApr)}`}
+          {route.volatilityApr === null ? COLLECTING : `±${formatPercent(route.volatilityApr)}`}
         </Figure>
         <Figure label="Price basis" hint="Short price vs long price">
           {route.basis === null ? DASH : formatPercent(route.basis, { signed: true, decimals: 2 })}
@@ -325,7 +327,7 @@ function SelectedRoute({ market, route, venues, titleId }: { market: ScanMarket;
 
       <section aria-label="Risk" className="flex flex-col gap-1.5 text-[13px]">
         <div className="flex flex-wrap items-center gap-2">
-          <GradeBadge state={route} labels="risk" />
+          <GradeBadge state={route} labels="risk" issues={routeRiskIssues(route.warnings)} historyHours={persistence?.hours ?? 0} />
           <span className="text-muted-foreground">{route.summary}</span>
         </div>
         {risks.length > 0 && (

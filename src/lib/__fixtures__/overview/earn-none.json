@@ -1,0 +1,159 @@
+{
+  "fetchedAt": 1797244800000,
+  "freshness": {
+    "market": 1797244800000,
+    "quotes": 1797243000000,
+    "history": 1797241200000
+  },
+  "rows": [
+    {
+      "key": "phoenix:JUP",
+      "asset": {
+        "key": "coin:jupiter-exchange-solana",
+        "kind": "coin",
+        "symbol": "JUP",
+        "name": "Jupiter",
+        "image": "https://coin-images.coingecko.com/coins/images/34188/large/jup.png"
+      },
+      "venue": {
+        "id": "phoenix",
+        "name": "Phoenix"
+      },
+      "symbol": "JUP",
+      "marketUrl": "https://www.phoenix.trade/JUP",
+      "hourlyRate": 0.00012,
+      "apr": 1.0512,
+      "avgHourlyRate": 0.0001,
+      "avgDays": 7,
+      "nextHourRate": 0.00012,
+      "openInterestUsd": 8000000,
+      "volume24hUsd": 20000000,
+      "spreadPercent": 0.02,
+      "feesBps": 30,
+      "stakingYield": null,
+      "capitalPerDollar": 2,
+      "breakEvenDays": 1.25,
+      "netApr": 0,
+      "returnOnCapital": 0,
+      "checks": {
+        "lasting": null,
+        "exitLiquidity": null,
+        "basis": null,
+        "peg": null
+      },
+      "checkInputs": null,
+      "medianVenues": null,
+      "lasting": "marketWide",
+      "spotLiquidityUsd": null,
+      "category": "Crypto",
+      "status": "graded",
+      "grade": "A",
+      "failed": [],
+      "summary": "",
+      "flags": [
+        "fundingFlipped"
+      ],
+      "leverageLimits": null,
+      "markPriceUsd": null,
+      "perpFeesBps": 12
+    },
+    {
+      "key": "phoenix:BONK",
+      "asset": {
+        "key": "coin:bonk",
+        "kind": "coin",
+        "symbol": "BONK",
+        "name": "Bonk",
+        "image": "https://coin-images.coingecko.com/coins/images/28600/large/bonk.jpg"
+      },
+      "venue": {
+        "id": "phoenix",
+        "name": "Phoenix"
+      },
+      "symbol": "BONK",
+      "marketUrl": "https://www.phoenix.trade/BONK",
+      "hourlyRate": 2e-06,
+      "apr": 0.01752,
+      "avgHourlyRate": 1e-06,
+      "avgDays": 7,
+      "nextHourRate": 2e-06,
+      "openInterestUsd": 8000000,
+      "volume24hUsd": 20000000,
+      "spreadPercent": 0.02,
+      "feesBps": 30,
+      "stakingYield": null,
+      "capitalPerDollar": 2,
+      "breakEvenDays": 125.0,
+      "netApr": 0,
+      "returnOnCapital": 0,
+      "checks": {
+        "lasting": null,
+        "exitLiquidity": null,
+        "basis": null,
+        "peg": null
+      },
+      "checkInputs": null,
+      "medianVenues": null,
+      "lasting": "marketWide",
+      "spotLiquidityUsd": null,
+      "category": "Crypto",
+      "status": "graded",
+      "grade": "A",
+      "failed": [],
+      "summary": "",
+      "flags": [],
+      "leverageLimits": null,
+      "markPriceUsd": null,
+      "perpFeesBps": 12
+    },
+    {
+      "key": "phoenix:SOL",
+      "asset": {
+        "key": "coin:solana",
+        "kind": "coin",
+        "symbol": "SOL",
+        "name": "Solana",
+        "image": "https://coin-images.coingecko.com/coins/images/4128/large/solana.png"
+      },
+      "venue": {
+        "id": "phoenix",
+        "name": "Phoenix"
+      },
+      "symbol": "SOL",
+      "marketUrl": "https://www.phoenix.trade/SOL",
+      "hourlyRate": -1e-05,
+      "apr": -0.0876,
+      "avgHourlyRate": -1e-05,
+      "avgDays": 7,
+      "nextHourRate": -1e-05,
+      "openInterestUsd": 8000000,
+      "volume24hUsd": 20000000,
+      "spreadPercent": 0.02,
+      "feesBps": 30,
+      "stakingYield": null,
+      "capitalPerDollar": 2,
+      "breakEvenDays": null,
+      "netApr": 0,
+      "returnOnCapital": 0,
+      "checks": {
+        "lasting": null,
+        "exitLiquidity": null,
+        "basis": null,
+        "peg": null
+      },
+      "checkInputs": null,
+      "medianVenues": null,
+      "lasting": "marketWide",
+      "spotLiquidityUsd": null,
+      "category": "Crypto",
+      "status": "graded",
+      "grade": "B",
+      "failed": [],
+      "summary": "",
+      "flags": [],
+      "leverageLimits": null,
+      "markPriceUsd": null,
+      "perpFeesBps": 12
+    }
+  ]
+}

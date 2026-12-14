@@ -377,7 +377,7 @@ function Flow({
           <TransactionDetails build={state.build} />
           {state.notice && <Status notice={state.notice} />}
           <Notes build={state.build} />
-          <Footer>
+          <Footer note={TRUST_NOTE}>
             <Button className="h-11" disabled={!canSign} onClick={() => dispatch({ type: "sign" })}>
               {signLabel}
             </Button>
@@ -562,11 +562,15 @@ function Status({ children, notice }: { children?: React.ReactNode; notice?: str
   );
 }
 
-function Footer({ children, close = "Cancel" }: { children?: React.ReactNode; close?: string }) {
+/** Under every button that leads to a wallet signature. */
+export const TRUST_NOTE = "FundFlow has no smart contract. You sign one transaction with Jupiter and Phoenix directly. FundFlow never holds your funds.";
+
+function Footer({ children, close = "Cancel", note }: { children?: React.ReactNode; close?: string; note?: string }) {
   return (
-    <DialogFooter className="-mx-5 -mb-5 p-4">
+    <DialogFooter className="-mx-5 -mb-5 p-4 sm:flex-wrap">
       <DialogClose render={<Button variant="outline" className="h-11" />}>{close}</DialogClose>
       {children}
+      {note && <p className="basis-full text-xs text-pretty text-muted-foreground max-sm:order-first sm:order-last sm:text-right">{note}</p>}
     </DialogFooter>
   );
 }

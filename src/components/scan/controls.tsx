@@ -19,8 +19,8 @@ export const FOCUS = "focus-visible:ring-3 focus-visible:ring-ring/50 focus-visi
 /** A filter-row control: 36px, 44px on phones. */
 export const CONTROL = cn(FIELD, "inline-flex flex-none items-center gap-1.5 rounded-md px-3 text-sm font-medium whitespace-nowrap", FOCUS);
 
-/** The filter row: one line on wide screens; narrower, it scrolls sideways. */
-export const FILTER_ROW = "relative -mx-4 flex items-center gap-2 overflow-x-auto px-4 py-0.5 [scrollbar-width:thin] xl:mx-0 xl:flex-wrap xl:overflow-visible xl:px-0";
+/** The filter row: wraps onto more lines as it narrows (never scrolls sideways); give the last group `ml-auto` to keep it right-aligned. */
+export const FILTER_ROW = "flex flex-wrap items-center gap-2 py-0.5";
 
 export type Option<T extends string> = { value: T; label: string; hint?: string };
 

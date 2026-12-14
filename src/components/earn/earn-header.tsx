@@ -1,16 +1,27 @@
+"use client";
+
 import { ArrowLeft } from "lucide-react";
 
+import { carryLiveSources, pendingSources } from "@/components/live-sources";
+import { LiveStatus, type LiveSource } from "@/components/live-status";
 import { NavLink } from "@/components/nav-link";
-import { DataStatus, PageHeader } from "@/components/page-header";
+import { PageHeader } from "@/components/page-header";
 import { PageView } from "@/components/page-view";
 import { Skeleton } from "@/components/ui/skeleton";
-import { SOURCE_EXPECTED_MS } from "@/lib/earn-view";
+import { useNow } from "@/components/use-polled-data";
+import type { SourceFreshness } from "@/lib/earn-view";
 
-/** "Delayed since" once Phoenix's market data is older than its delayed limit (earn-view freshnessOf). */
-const STALE_AFTER_MS = Math.max(5 * 60_000, 5 * SOURCE_EXPECTED_MS.market);
+/** Before Earn's data arrives: its main source, not yet fetched. */
+const LOADING: readonly LiveSource[] = [{ name: "Phoenix funding and prices", state: null }];
 
-/** Earn's page header with the way back to Scan; `fetchedAt` null while the data loads. */
-export function EarnHeader({ fetchedAt }: { fetchedAt: number | null }) {
+/**
+ * Earn's page header with the way back to Scan and the live status of Phoenix's
+ * market data, Jupiter's quotes and the stored history; `freshness` null while
+ * the data loads, `settled` once it's been checked on this client (PolledState).
+ */
+export function EarnHeader({ freshness, settled }: { freshness: SourceFreshness | null; settled: boolean }) {
+  const now = useNow(freshness?.market ?? 0);
+  const sources = freshness ? carryLiveSources(freshness, now) : LOADING;
   return (
     <div className="flex flex-col gap-2">
       <NavLink
@@ -20,11 +31,7 @@ export function EarnHeader({ fetchedAt }: { fetchedAt: number | null }) {
         <ArrowLeft aria-hidden="true" className="size-4" />
         Back to Scan
       </NavLink>
-      <PageHeader
-        title="Earn"
-        subtitle="Size, check and open a Cash & carry hedge"
-        status={<DataStatus fetchedAt={fetchedAt} staleAfterMs={STALE_AFTER_MS} label="Phoenix perps" />}
-      />
+      <PageHeader title="Earn" subtitle="Size, check and open a Cash & carry hedge" status={<LiveStatus sources={settled ? sources : pendingSources(sources)} />} />
     </div>
   );
 }
@@ -34,10 +41,7 @@ export function EarnColumns({ summary, ticket, details }: { summary: React.React
   return (
     <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-[minmax(0,1fr)_400px] lg:grid-rows-[auto_1fr]">
       <div className="min-w-0 lg:col-start-1 lg:row-start-1">{summary}</div>
-      {/* Sticky beside the market; scrolls on its own when taller than the window, so Review hedge stays reachable. */}
-      <div className="min-w-0 lg:sticky lg:top-24 lg:col-start-2 lg:row-span-2 lg:row-start-1 lg:max-h-[calc(100dvh-7rem)] lg:overflow-y-auto lg:overscroll-contain">
-        {ticket}
-      </div>
+      <div className="min-w-0 lg:col-start-2 lg:row-span-2 lg:row-start-1 lg:self-stretch">{ticket}</div>
       <div className="flex min-w-0 flex-col gap-5 lg:col-start-1 lg:row-start-2">{details}</div>
     </div>
   );
@@ -47,7 +51,7 @@ export function EarnColumns({ summary, ticket, details }: { summary: React.React
 export function EarnSkeleton() {
   return (
     <PageView>
-      <EarnHeader fetchedAt={null} />
+      <EarnHeader freshness={null} settled={false} />
       <EarnColumns
         summary={
           <div aria-hidden="true" className="flex h-[300px] flex-col gap-4 rounded-lg border bg-card p-5">

@@ -5,6 +5,7 @@ import { Star } from "lucide-react";
 
 import { InfoTip } from "@/components/earn/opportunity-parts";
 import { useEarnData } from "@/components/earn/use-earn-data";
+import { carryLiveSources } from "@/components/live-sources";
 import { CarryTable } from "@/components/scan/carry-table";
 import { ChoiceMenu, EmptyState, FILTER_ROW, LoadError, MinAprField, RefreshWarning, ResultCount, ToggleChip } from "@/components/scan/controls";
 import {
@@ -15,7 +16,7 @@ import {
   percentInputText,
   type CarrySort,
 } from "@/components/scan/figures";
-import { CarrySources, TabStatus } from "@/components/scan/scan-status";
+import { TabStatus } from "@/components/scan/scan-status";
 import { useStableOrder } from "@/components/scan/use-stable-order";
 import { ScannerSkeleton, SearchField } from "@/components/scanner/parts";
 import { Segmented } from "@/components/scanner/segmented";
@@ -27,7 +28,6 @@ import {
   DEFAULT_CARRY_FILTERS,
   DEFAULT_SIZE_USD,
   EXAMPLE_HOLD_DAYS,
-  SOURCE_EXPECTED_MS,
   stableOrder,
   type CarryCategory,
   type CarryFilters,
@@ -39,8 +39,6 @@ import { formatInteger, formatUsd } from "@/lib/math";
 import type { SpotRow } from "@/lib/scanner-model";
 
 const NO_KEYS: readonly string[] = [];
-/** "Delayed since" once Phoenix's market data is older than its delayed limit, as on Earn. */
-const CARRY_STALE_MS = Math.max(5 * 60_000, 5 * SOURCE_EXPECTED_MS.market);
 
 const CATEGORIES: readonly { value: CarryCategory; label: string }[] = [
   { value: "all", label: "All" },
@@ -87,10 +85,10 @@ export function CarryPanel({ initial }: { initial: EarnData | null }) {
       <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
         <ResultCount shown={formatInteger(shown.length)} total={formatInteger(data.rows.length)} />
         <TabStatus
-          sources={<CarrySources freshness={data.freshness} now={now} />}
+          sources={carryLiveSources(data.freshness, now)}
+          settled={earn.settled}
           fetchedAt={data.fetchedAt}
           now={now}
-          staleAfterMs={CARRY_STALE_MS}
           failed={earn.error !== null}
           refreshing={earn.refreshing}
           onRefresh={earn.refresh}
@@ -103,8 +101,8 @@ export function CarryPanel({ initial }: { initial: EarnData | null }) {
           label="Search markets"
           value={filters.query}
           onChange={(query) => onFilters({ query })}
-          placeholder="Search markets"
-          className="w-[180px] flex-none rounded-md max-sm:w-[160px] max-sm:basis-auto"
+          placeholder="Search markets…"
+          className="w-[180px] flex-none rounded-md"
         />
         <Segmented label="Market category" value={filters.category} options={CATEGORIES} onChange={(category) => onFilters({ category })} className="flex-none" />
         <span className="inline-flex flex-none items-center gap-1.5">
@@ -124,7 +122,7 @@ export function CarryPanel({ initial }: { initial: EarnData | null }) {
           </ToggleChip>
           <InfoTip label="What hedgeable means">No warnings right now: the Phoenix book isn&apos;t thin, funding hasn&apos;t flipped in the last day, and the market is open.</InfoTip>
         </span>
-        <span className="flex flex-none items-center xl:ml-auto">
+        <span className="ml-auto flex flex-none items-center">
           <ChoiceMenu
             label="Sort"
             compact
@@ -170,13 +168,21 @@ function CarryEmpty({
     );
   }
   const query = filters.query.trim();
-  if (query && carryRows(data.rows, { ...DEFAULT_CARRY_FILTERS, query, minApr: -Infinity }, [], DEFAULT_CARRY_SORT).length === 0) {
+  if (query && carryRows(data.rows, { ...DEFAULT_CARRY_FILTERS, query, minApr: -Infinity, hedgeableOnly: false }, [], DEFAULT_CARRY_SORT).length === 0) {
     return <EmptyState action={{ label: "Clear search", onClick: () => onFilters({ query: "" }) }}>No market matches “{query}”.</EmptyState>;
   }
   if (filters.minApr > 0 && carryRows(data.rows, { ...filters, minApr: -Infinity }, watched, DEFAULT_CARRY_SORT).length > 0) {
     return (
       <EmptyState action={{ label: "Lower to 0%", onClick: () => onFilters({ minApr: 0 }) }}>
         No market pays at least {percentInputText(filters.minApr)}% funding right now.
+      </EmptyState>
+    );
+  }
+  if (filters.hedgeableOnly && carryRows(data.rows, { ...filters, hedgeableOnly: false }, watched, DEFAULT_CARRY_SORT).length > 0) {
+    return (
+      <EmptyState action={{ label: "Turn off Hedgeable only", onClick: () => onFilters({ hedgeableOnly: false }) }}>
+        Every market matching these filters has a warning right now (thin book, funding flipped in the last day or market closed), and Hedgeable only hides
+        markets with warnings.
       </EmptyState>
     );
   }
