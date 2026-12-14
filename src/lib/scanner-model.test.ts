@@ -159,9 +159,9 @@ describe("buildSpotRows", () => {
     expect(jup.checks.lasting?.verdict).toBe("phoenixOnly");
     expect(jup.grade).toBe("B");
     expect(jup.failed.map((f) => f.check)).toEqual(["lasting"]);
-    expect(jup.summary).toBe("B: funding paid 7 of 7 days, Phoenix only, exit liquidity $3.1M, entry basis +0.10%");
+    expect(jup.summary).toBe("Funding paid 7 of 7 days, Phoenix only, exit liquidity $3.1M, entry basis +0.10%");
     // Without CoinGecko data the checks are left out, not failed.
-    expect(row("JUP")).toMatchObject({ grade: "A", summary: "A: funding paid 7 of 7 days" });
+    expect(row("JUP")).toMatchObject({ grade: "A", summary: "Funding paid 7 of 7 days" });
   });
 
   it("links Phoenix's market page", () => {

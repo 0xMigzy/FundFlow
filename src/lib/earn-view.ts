@@ -287,7 +287,7 @@ export type CarryFilters = {
   hedgeableOnly: boolean;
 };
 
-export const DEFAULT_CARRY_FILTERS: CarryFilters = { query: "", category: "all", minApr: CASH_CARRY_MIN_APR, watchOnly: false, hedgeableOnly: false };
+export const DEFAULT_CARRY_FILTERS: CarryFilters = { query: "", category: "all", minApr: CASH_CARRY_MIN_APR, watchOnly: false, hedgeableOnly: true };
 
 const byRowKey = (a: { key: string }, b: { key: string }) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0);
 
@@ -323,19 +323,20 @@ export function carryRows(
 }
 
 /**
- * Overview's featured Cash & carry market: among the markets at or above
- * `minApr` that are open, haven't flipped funding in a day and net above zero
- * over the 7-day example, the lowest risk, then the best net return on
- * capital. A thin book doesn't rule a market out (its risk label says so).
- * Null when none qualifies: Overview then says so instead of showing one.
+ * Markets that pay after fees: open, funding unflipped in a day and a
+ * positive estimated net return on capital over the 7-day example (Phoenix
+ * and Jupiter fees included), with no minimum funding APR, in Scan's Cash &
+ * carry default order (lower risk, then the better net return). A thin book
+ * doesn't rule a market out (its risk label says so). Overview's count,
+ * featured market and Earn's default market.
  */
-export function featuredRow(rows: readonly SpotRow[], minApr = CASH_CARRY_MIN_APR): SpotRow | null {
-  const eligible = rows.filter(
-    (r) =>
-      fundingAprOf(r) >= minApr &&
-      !r.flags.includes("marketClosed") &&
-      !r.flags.includes("fundingFlipped") &&
-      earnReturn(r, EXAMPLE_HOLD_DAYS).netApr > 0
+export function payingRows(rows: readonly SpotRow[]): SpotRow[] {
+  return recommended(
+    rows.filter((r) => !r.flags.includes("marketClosed") && !r.flags.includes("fundingFlipped") && earnReturn(r, EXAMPLE_HOLD_DAYS).netApr > 0)
   );
-  return recommended(eligible)[0] ?? null;
+}
+
+/** Overview's featured Cash & carry market and Earn's default: the first of payingRows; null when none pays after fees. */
+export function featuredRow(rows: readonly SpotRow[]): SpotRow | null {
+  return payingRows(rows)[0] ?? null;
 }

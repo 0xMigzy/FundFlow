@@ -171,8 +171,9 @@ describe("Cash & carry labels", () => {
   });
 
   it("lists critical warnings in a fixed order", () => {
-    expect(flagLabels(["thinBook", "marketClosed", "fundingFlipped"])).toEqual(["Market closed", "Funding flipped", "Thin book"]);
-    expect(flagLabels([])).toEqual([]);
+    expect(flagLabels({ flags: ["thinBook", "marketClosed", "fundingFlipped"], hourlyRate: -0.0001 })).toEqual(["Market closed", "Turned negative in the last day", "Thin book"]);
+    expect(flagLabels({ flags: ["fundingFlipped"], hourlyRate: 0.0001 })).toEqual(["Turned positive in the last day"]);
+    expect(flagLabels({ flags: [], hourlyRate: 0 })).toEqual([]);
   });
 
   it("flips a column's direction on a second click and starts another column in its natural direction", () => {

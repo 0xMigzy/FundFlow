@@ -4,6 +4,9 @@ import { marketMedians } from "./benchmark";
 import type { PerpTicker } from "./coingecko";
 import { NO_INTERVALS } from "./funding-intervals";
 import { otherVenueMarkets } from "./other-venues";
+import krakenCoinGecko from "./__fixtures__/venues/kraken-coingecko-derivatives.json";
+import krakenXmrHistory from "./__fixtures__/venues/kraken-historical-funding-xmr.json";
+import krakenTickers from "./__fixtures__/venues/kraken-tickers.json";
 
 // Shaped like CoinGecko /derivatives on 10 Dec 2026.
 const krakenMeta: PerpTicker = {
@@ -89,5 +92,48 @@ describe("market medians when more assets are matched", () => {
     // 0.002% an hour is the middle of 0.001, 0.002 and 0.004: 17.52% APR.
     expect(before["coin:solana"].medianApr).toBeCloseTo(0.1752, 10);
     expect(after["coin:jito"]).toEqual({ medianApr: expect.closeTo(0.2628, 10), venues: 3 });
+  });
+});
+
+// Recorded 14 Dec 2026 ~13:10 UTC: CoinGecko /derivatives for Kraken, and
+// Kraken's own /derivatives/api/v3/tickers and v4/historicalfundingrates.
+// Kraken quotes two rates: `fundingRate`, absolute (USD per contract per
+// hour), and the relative rate (`relativeFundingRate`, the absolute rate over
+// the price). CoinGecko's funding_rate for Kraken is that relative rate in
+// percent per hour, so FundFlow's hourly rate must match Kraken's relative
+// rate, never the absolute one.
+describe("Kraken funding units", () => {
+  const tickers: PerpTicker[] = krakenCoinGecko.map((t) => ({
+    venueId: t.exchange_id,
+    symbol: t.symbol,
+    indexId: t.index_id,
+    coinId: t.coin_id,
+    rwaId: t.rwa_id,
+    fundingRatePercent: t.funding_rate,
+    spreadPercent: t.spread,
+    openInterestUsd: t.open_interest,
+    volume24hUsd: t.volume_24h,
+    priceUsd: Number(t.price),
+  }));
+  const { markets } = otherVenueMarkets({
+    solanaMarkets: solana("backpack-futures", ["coin:monero", "coin:solana", "coin:cardano", "coin:bitcoin"]),
+    tickers,
+    intervals: NO_INTERVALS,
+  });
+  const hourly = (symbol: string) => markets.find((m) => m.symbol === symbol)!.hourlyRate;
+
+  it("reads Kraken's relative rate per hour, as Kraken's own API reports it", () => {
+    for (const k of krakenTickers.tickers) {
+      const relative = k.fundingRate / k.markPrice;
+      expect(Math.abs(hourly(k.symbol) / relative - 1)).toBeLessThan(0.01);
+    }
+  });
+
+  it("puts XMR at Kraken's recorded rate: −0.0725% an hour, −0.58% per 8 h", () => {
+    const settled = krakenXmrHistory.rates.at(-1)!;
+    expect(hourly("PF_XMRUSD")).toBeCloseTo(settled.relativeFundingRate, 5);
+    expect(hourly("PF_XMRUSD") * 8 * 100).toBeCloseTo(-0.58, 2);
+    // The absolute rate read as a percentage would be −0.25% an hour.
+    expect(Math.abs(hourly("PF_XMRUSD"))).toBeLessThan(Math.abs(settled.fundingRate) / 100 / 3);
   });
 });

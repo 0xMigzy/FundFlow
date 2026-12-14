@@ -9,6 +9,7 @@ import {
   contractMultiplier,
   decodeScanData,
   DEFAULT_SCAN_FILTERS,
+  isOutlierRoute,
   encodeScanData,
   defaultSelection,
   exchangeKindOf,
@@ -358,7 +359,7 @@ describe("grades", () => {
   it("grades a route from its aligned spread history, thinner leg and both legs' fees", () => {
     const r = pair(btc({ weeks }), "phoenix", "binance_futures")!;
     expect(r).toMatchObject({ grade: "A", status: "graded", failed: [], persistence: { positiveHours: 168, hours: 168 } });
-    expect(r.summary).toBe("A: spread favoured this direction 168 of 168 hours, open interest $5M on the thinner leg, price basis 0.00%");
+    expect(r.summary).toBe("Spread favoured this direction 168 of 168 hours, open interest $5M on the thinner leg, price basis 0.00%");
     // Taker fees twice on each leg: 2 × 3.5 (Phoenix) + 2 × 5 (Binance) = 17 bps.
     expect(r.feesBps).toBe(17);
     // 7 days at 0.009% an hour on $1,000: $15.12; fees $1.70; net $13.42.
@@ -372,7 +373,7 @@ describe("grades", () => {
     const r = pair(btc(), "phoenix", "binance_futures")!;
     expect(r).toMatchObject({ grade: null, status: "building", persistence: null, volatilityApr: null, example7d: null });
     expect(r.warnings).toContain("limitedHistory");
-    expect(r.summary).toMatch(/^Building history: 0 of 168 hours of spread history/);
+    expect(r.summary).toMatch(/^Collecting history: 0 of 168 hours of spread history/);
   });
 
   it("flags funding that flipped on a leg in the last day", () => {
@@ -443,7 +444,7 @@ describe("scanRows", () => {
   const selection = defaultSelection(data.venues);
   // Every route, whatever its Gross APR, unless a test sets the minimum.
   const rows = (sort: ScanSortKey, filters: Partial<ScanFilters> = {}) =>
-    scanRows(data.markets, { selection, filters: { ...DEFAULT_SCAN_FILTERS, hedgeableOnly: false, minApr: -Infinity, ...filters }, sort });
+    scanRows(data.markets, { selection, filters: { ...DEFAULT_SCAN_FILTERS, hedgeableOnly: false, minApr: -Infinity, showOutliers: true, ...filters }, sort });
   const keys = (sort: ScanSortKey, filters?: Partial<ScanFilters>) => rows(sort, filters).map((r) => r.market.key);
 
   it("ranks hedgeable routes with grade A or B first by default, never a thin market for its high funding", () => {
@@ -469,7 +470,7 @@ describe("scanRows", () => {
       ungraded("FLIP", 0.0015, ["fundingFlipped", "limitedHistory"]),
       ungraded("CLEAN", 0.0005, ["limitedHistory"]),
     ];
-    const view = scanRows(markets, { selection, filters: DEFAULT_SCAN_FILTERS, sort: "spread" });
+    const view = scanRows(markets, { selection, filters: { ...DEFAULT_SCAN_FILTERS, showOutliers: true }, sort: "spread" });
     expect(view.map((r) => r.market.key)).toEqual(["CLEAN", "WIDE", "FLIP"]);
   });
 
@@ -525,6 +526,18 @@ describe("scanRows", () => {
     expect(scanRows([negative], { selection, filters: { ...DEFAULT_SCAN_FILTERS, hedgeableOnly: false, minApr: 0.0001 }, sort: "spread" })).toEqual([]);
     expect(scanRows([negative], { selection, filters: { ...DEFAULT_SCAN_FILTERS, hedgeableOnly: false, minApr: 0 }, sort: "spread" })).toEqual([]);
     expect(scanRows([negative], { selection, filters: { ...DEFAULT_SCAN_FILTERS, hedgeableOnly: false, minApr: -1 }, sort: "spread" })).toHaveLength(1);
+  });
+
+  it("hides routes above 100% Gross APR unless outliers are shown", () => {
+    const btc = data.markets.find((m) => m.key === "coin:bitcoin")!;
+    const at = (grossApr: number): ScanMarket => ({ ...btc, routes: btc.routes.map((r) => ({ ...r, spread8h: grossApr / 1095, grossApr })) });
+    const listed = (market: ScanMarket, showOutliers: boolean) =>
+      scanRows([market], { selection, filters: { ...DEFAULT_SCAN_FILTERS, hedgeableOnly: false, minApr: 0, showOutliers }, sort: "spread" }).length;
+    expect(listed(at(1), false)).toBe(1);
+    expect(listed(at(9.1), false)).toBe(0);
+    expect(listed(at(9.1), true)).toBe(1);
+    expect(isOutlierRoute({ grossApr: 1 })).toBe(false);
+    expect(isOutlierRoute({ grossApr: 1.0001 })).toBe(true);
   });
 
   it("keeps rows already shown in place on a background refresh", () => {

@@ -24,10 +24,17 @@ export const CRITICAL_WARNINGS: readonly CriticalWarning[] = ["marketClosed", "f
 
 export const WARNING_LABEL: Record<CriticalWarning, string> = {
   marketClosed: "Market closed",
-  fundingFlipped: "Funding flipped",
+  fundingFlipped: "Funding changed direction in the last day",
   lowLiquidity: "Low liquidity",
   staleData: "Stale data",
 };
+
+/** A route's warnings as risk issues, most important first: "market closed", "low liquidity". */
+export function routeRiskIssues(warnings: readonly RouteWarning[]): string[] {
+  return CRITICAL_WARNINGS.filter((w) => warnings.includes(w)).map((w) => lowerFirst(WARNING_LABEL[w]));
+}
+
+const lowerFirst = (s: string) => s.charAt(0).toLowerCase() + s.slice(1);
 
 export const SORT_OPTIONS: readonly { key: ScanSortKey; label: string }[] = [
   { key: "spread", label: "Best funding spread" },
@@ -184,15 +191,21 @@ export function fundingBasisText(row: Pick<SpotRow, "avgDays">): string {
 /** Critical market warnings in a fixed order. */
 const FLAG_ORDER: readonly Flag[] = ["marketClosed", "fundingFlipped", "thinBook"];
 
-export const FLAG_LABEL: Record<Flag, string> = {
-  thinBook: "Thin book",
-  marketClosed: "Market closed",
-  fundingFlipped: "Funding flipped",
-};
+/** A Cash & carry flag in words; a flip says which way, from the current rate's sign. */
+export function flagLabel(flag: Flag, nowRate: number): string {
+  if (flag === "thinBook") return "Thin book";
+  if (flag === "marketClosed") return "Market closed";
+  return nowRate < 0 ? "Turned negative in the last day" : "Turned positive in the last day";
+}
 
-/** A row's warnings as short labels: "Market closed", "Funding flipped", "Thin book". */
-export function flagLabels(flags: readonly Flag[]): string[] {
-  return FLAG_ORDER.filter((f) => flags.includes(f)).map((f) => FLAG_LABEL[f]);
+/** A row's warnings as short labels: "Market closed", "Turned negative in the last day", "Thin book". */
+export function flagLabels(row: { flags: readonly Flag[]; hourlyRate: number }): string[] {
+  return FLAG_ORDER.filter((f) => row.flags.includes(f)).map((f) => flagLabel(f, row.hourlyRate));
+}
+
+/** A Cash & carry row's warnings as risk issues: "market closed", "thin book". */
+export function carryRiskIssues(row: { flags: readonly Flag[]; hourlyRate: number }): string[] {
+  return flagLabels(row).map(lowerFirst);
 }
 
 export type CarrySort = { key: CarrySortKey; dir: SortDir };

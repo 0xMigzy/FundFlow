@@ -1,0 +1,25 @@
+{
+  "result": "success",
+  "rates": [
+    {
+      "timestamp": "2026-12-14T10:00:00Z",
+      "fundingRate": -0.178120655074907884,
+      "relativeFundingRate": -0.000513570633333333
+    },
+    {
+      "timestamp": "2026-12-14T11:00:00Z",
+      "fundingRate": -0.324166336666529782,
+      "relativeFundingRate": -0.000936804816666667
+    },
+    {
+      "timestamp": "2026-12-14T12:00:00Z",
+      "fundingRate": -0.368894143430312500,
+      "relativeFundingRate": -0.001060505375000000
+    },
+    {
+      "timestamp": "2026-12-14T13:00:00Z",
+      "fundingRate": -0.250452574062233875,
+      "relativeFundingRate": -0.000723710037500000
+    }
+  ]
+}

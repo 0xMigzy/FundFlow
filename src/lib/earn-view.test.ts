@@ -8,6 +8,7 @@ import {
   earnReturn,
   EXAMPLE_HOLD_DAYS,
   featuredRow,
+  payingRows,
   freshnessBySource,
   fundingAprOf,
   freshnessOf,
@@ -318,14 +319,16 @@ describe("Cash & carry rows", () => {
     expect(netRocOf(high, 2)).toBeCloseTo(0.2628 / 1.5, 10);
   });
 
-  it("lists only markets at or above the 5% default minimum funding APR", () => {
+  it("lists only hedgeable markets at or above the 5% default minimum funding APR", () => {
     expect(CASH_CARRY_MIN_APR).toBe(0.05);
-    expect(keys(carryRows(all, DEFAULT_CARRY_FILTERS, [], recommended)).sort()).toEqual(["k-high", "k-mid", "k-safe", "k-stock", "k-thin"]);
+    expect(DEFAULT_CARRY_FILTERS.hedgeableOnly).toBe(true);
+    expect(keys(carryRows(all, DEFAULT_CARRY_FILTERS, [], recommended)).sort()).toEqual(["k-high", "k-mid", "k-safe", "k-stock"]);
+    expect(keys(carryRows(all, { ...DEFAULT_CARRY_FILTERS, hedgeableOnly: false }, [], recommended)).sort()).toEqual(["k-high", "k-mid", "k-safe", "k-stock", "k-thin"]);
   });
 
   it("follows a changed threshold both ways", () => {
-    expect(keys(carryRows(all, { ...DEFAULT_CARRY_FILTERS, minApr: 0.2 }, [], recommended)).sort()).toEqual(["k-high", "k-stock", "k-thin"]);
-    expect(keys(carryRows(all, { ...DEFAULT_CARRY_FILTERS, minApr: 0 }, [], recommended))).toHaveLength(all.length);
+    expect(keys(carryRows(all, { ...DEFAULT_CARRY_FILTERS, hedgeableOnly: false, minApr: 0.2 }, [], recommended)).sort()).toEqual(["k-high", "k-stock", "k-thin"]);
+    expect(keys(carryRows(all, { ...DEFAULT_CARRY_FILTERS, hedgeableOnly: false, minApr: 0 }, [], recommended))).toHaveLength(all.length);
   });
 
   it("filters by search, category, watchlist and hedgeable-only", () => {
@@ -355,8 +358,11 @@ describe("Cash & carry rows", () => {
     expect(featuredRow([costly])).toBeNull();
   });
 
-  it("features nothing when no market meets the minimum", () => {
-    expect(featuredRow([low, spike])).toBeNull();
+  it("has no minimum funding APR: a low rate that pays after fees can be featured", () => {
+    const lowPaying = carry({ key: "k-lowpay", hourlyRate: 0.04 / 8760, feesBps: 1 });
+    expect(fundingAprOf(lowPaying)).toBeLessThan(CASH_CARRY_MIN_APR);
+    expect(featuredRow([lowPaying])?.key).toBe("k-lowpay");
+    expect(payingRows([lowPaying, low, spike]).map((r) => r.key)).toContain("k-lowpay");
     expect(featuredRow([])).toBeNull();
   });
 });

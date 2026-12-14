@@ -68,7 +68,7 @@ function SortHeader({ label, col, sort, onSort, tip, align = "left" }: { label: 
 
 /** Logo, symbol, category, name and the critical warnings. */
 function MarketName({ row }: { row: SpotRow }) {
-  const warnings = flagLabels(row.flags);
+  const warnings = flagLabels(row);
   return (
     <span className="flex min-w-0 items-center gap-2">
       <CoinLogo logo={row.asset.image} symbol={row.asset.symbol} />

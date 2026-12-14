@@ -181,6 +181,8 @@ export type ScanFilters = {
   hedgeableOnly: boolean;
   /** Minimum gross funding spread APR (fraction, per leg, before fees) a route needs to be listed. */
   minApr: number;
+  /** List routes above SCAN_OUTLIER_APR too (hidden by default: such rates are rarely real for long). */
+  showOutliers: boolean;
 };
 
 export type ScanSortKey = "spread" | "aprDesc" | "aprAsc" | "risk" | "liquidity" | "openInterest" | "volume" | "asset";
@@ -757,7 +759,20 @@ export function buildScanData(input: {
 /** Perp to perp's default minimum Gross APR: 15% per leg, before fees. */
 export const SCAN_MIN_GROSS_APR = 0.15;
 
-export const DEFAULT_SCAN_FILTERS: ScanFilters = { query: "", category: "all", routeType: "all", hedgeableOnly: true, minApr: SCAN_MIN_GROSS_APR };
+/** Gross APR above which a route is an outlier: 100% per leg, before fees. */
+export const SCAN_OUTLIER_APR = 1;
+
+/** A route whose Gross APR is above SCAN_OUTLIER_APR: hidden unless "Show outliers" is on, and marked "Unusual rate, check the venue". */
+export const isOutlierRoute = (r: Pick<Route, "grossApr">): boolean => r.grossApr > SCAN_OUTLIER_APR;
+
+export const DEFAULT_SCAN_FILTERS: ScanFilters = {
+  query: "",
+  category: "all",
+  routeType: "all",
+  hedgeableOnly: true,
+  minApr: SCAN_MIN_GROSS_APR,
+  showOutliers: false,
+};
 export const DEFAULT_SCAN_SORT: ScanSortKey = "spread";
 
 /** Every venue selected: the supported ones and every comparison venue. */
@@ -846,8 +861,8 @@ function matchesQuery(market: ScanMarket, q: string): boolean {
 
 /**
  * Markets with at least one route after the selection and filters (route
- * type, hedgeable only, minimum Gross APR, category, search on symbol, name
- * or venue symbol), each with its routes ranked for `sort` and its best route
+ * type, hedgeable only, minimum Gross APR, outliers, category, search on
+ * symbol, name or venue symbol), each with its routes ranked for `sort` and its best route
  * first, ranked by that best route ("asset" by name). A market's best route
  * is the best one meeting the minimum. The default ranks hedgeable routes
  * that meet liquidity and grade A or B first, then by spread, so thin or
@@ -862,7 +877,10 @@ export function scanRows(markets: readonly ScanMarket[], input: { selection: Ven
     if (q && !matchesQuery(market, q)) continue;
     const routes = selectRoutes(market, input.selection).filter(
       (r) =>
-        (filters.routeType === "all" || r.type === filters.routeType) && (!filters.hedgeableOnly || r.hedgeable) && r.grossApr >= filters.minApr
+        (filters.routeType === "all" || r.type === filters.routeType) &&
+        (!filters.hedgeableOnly || r.hedgeable) &&
+        r.grossApr >= filters.minApr &&
+        (filters.showOutliers || !isOutlierRoute(r))
     );
     if (routes.length === 0) continue;
     routes.sort((a, b) => compareRanked(sort, { market, route: a }, { market, route: b }) || byKey(a.key, b.key));

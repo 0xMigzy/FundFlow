@@ -278,8 +278,9 @@ export function buildSpotRows(input: {
 
 /** "B: funding paid 6 of 7 days, exit liquidity $2.1M" or "Building history: exit liquidity $2.1M". */
 export function gradeSummary(grade: Grade | null, facts: readonly string[]): string {
-  const head = grade ?? "Building history";
-  return facts.length ? `${head}: ${facts.join(", ")}` : head;
+  const text = facts.join(", ");
+  if (grade === null) return text ? `Collecting history: ${text}` : "Collecting history";
+  return text.charAt(0).toUpperCase() + text.slice(1);
 }
 
 /** Overview's pick: the first coin (or TradFi market) in Earn's order, the best return over the example hold. */
