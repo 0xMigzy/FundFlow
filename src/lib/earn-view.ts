@@ -351,17 +351,15 @@ export function appliedCarryFilters(
 const BY_ASSET = { key: "asset", dir: "asc" } as const;
 
 /**
- * Markets that pay after fees: open, funding unflipped in a day and a
- * positive estimated net return on capital over the 7-day example (Phoenix
- * and Jupiter fees included), with no minimum funding APR, in Scan's Cash &
- * carry default order (lower risk, then the better net return). A thin book
- * doesn't rule a market out (its risk label says so). Overview's count,
- * featured market and Earn's default market.
+ * Markets that pay after fees: a positive estimated net return on capital over
+ * the 7-day example (Phoenix and Jupiter fees included), with no minimum
+ * funding APR, in Scan's Cash & carry default order (lower risk, then the
+ * better net return). The same markets Scan gives an Earn button; warnings
+ * (thin book, market closed, funding turned) don't rule one out, its risk
+ * label says so. Overview's count, featured market and Earn's default market.
  */
 export function payingRows(rows: readonly SpotRow[]): SpotRow[] {
-  return recommended(
-    rows.filter((r) => !r.flags.includes("marketClosed") && !r.flags.includes("fundingFlipped") && earnReturn(r, EXAMPLE_HOLD_DAYS).netApr > 0)
-  );
+  return recommended(rows.filter((r) => earnReturn(r, EXAMPLE_HOLD_DAYS).netApr > 0));
 }
 
 /** Overview's featured Cash & carry market and Earn's default: the first of payingRows; null when none pays after fees. */

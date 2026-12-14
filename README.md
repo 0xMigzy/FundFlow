@@ -105,7 +105,7 @@ Perpetual futures pay funding every hour. When a perp trades above spot, shorts 
 FundFlow follows one journey, **Overview → Scan → Earn → Portfolio**, and every page also works on its own (deep links keep the tab, market and filters):
 
 - **Overview** (`/`). The landing page: what FundFlow does, the two strategies and how it works. No wallet needed. A live count shows how many markets pay after fees. The featured card shows:
-  - the best Cash & carry market that pays after fees over the 7-day example (open market, fresh data, no minimum APR);
+  - the best Cash & carry market that pays after fees over the 7-day example (the first market Scan gives an Earn button, on fresh Phoenix data, no minimum APR);
   - if none does, the best Perp to perp route that meets the risk rules, with a View route button;
   - if neither, a line saying no market pays after fees right now.
 - **Scan** (`/scan`), two tabs:

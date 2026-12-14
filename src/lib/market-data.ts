@@ -96,9 +96,11 @@ export async function buildMarketData(tickers: readonly IntervalTicker[], fetche
  * (~173,000 a month if refreshed nonstop) against the plan's 500 a minute and
  * 500,000 a month; the other venues' 10-minute refresh adds ~225,000.
  */
-// expire 600: the shared cache (cache-handlers/turso.mjs) serves an entry until it expires while a fresh one builds,
-// so a first visit after a quiet spell never shows prices more than 10 minutes old.
-const MARKET_CACHE = { stale: 30, revalidate: 30, expire: 600 };
+// expire 240: the shared cache (cache-handlers/turso.mjs) serves an entry until it expires while a fresh one builds,
+// so a first visit after a quiet spell never gets prices older than 4 minutes: inside freshnessOf's 5-minute stale
+// window, so Overview never judges served data stale (it used to serve up to 10 minutes, and Overview then skipped
+// Cash & carry while Scan's next poll showed it live).
+const MARKET_CACHE = { stale: 30, revalidate: 30, expire: 240 };
 
 /**
  * Markets on the Solana venues, refreshed every 30 seconds, with each venue's

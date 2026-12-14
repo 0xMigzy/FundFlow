@@ -60,11 +60,12 @@ async function Paying() {
 
 async function Featured() {
   const { earn, renderedAt } = await loadEarn();
-  // Scan's routes only when no Cash & carry market can be featured; only the pick is sent to the browser.
+  // Scan's routes only when no Cash & carry market pays; only the pick is sent to the browser. Not checked
+  // for staleness here: the browser's first fetch does that (phoenixStale).
   let fallback = null;
-  if (!earn || !featuredCarry(earn, renderedAt)) {
+  if (!earn || !featuredCarry(earn, renderedAt, false)) {
     const scan: ScanData | null = await getScanWire().then(decodeScanData, unavailable("Overview scan data"));
-    fallback = pickFeatured(earn, scan, renderedAt);
+    fallback = pickFeatured(earn, scan, renderedAt, false);
   }
   return <FeaturedOpportunity initialEarn={earn} initialFallback={fallback} renderedAt={renderedAt} />;
 }

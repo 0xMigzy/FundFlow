@@ -5,19 +5,26 @@ import { HISTORY_HOURS } from "@/lib/history";
 import { DEFAULT_SCAN_FILTERS, DEFAULT_SCAN_SORT, defaultSelection, scanRows, type Route, type ScanData } from "@/lib/scan-routes";
 import type { ScannerAsset, SpotRow } from "@/lib/scanner-model";
 
-/** Phoenix's market data is too old (freshnessOf's stale window) to feature or count a Cash & carry market from. */
-export function phoenixStale(earn: Pick<EarnData, "freshness">, nowMs: number): boolean {
-  return freshnessBySource(earn.freshness, nowMs).market === "stale";
+/**
+ * Phoenix's market data is too old to feature or count a Cash & carry market
+ * from: past freshnessOf's stale window, the same rule as Scan's live status.
+ * `checked`: the browser has fetched it since the page loaded (usePolledData's
+ * `settled`). Until then it is never called stale: a server render can be
+ * handed an older cache entry that the browser's first fetch replaces, and
+ * judging that entry would skip Cash & carry while Scan shows it live.
+ */
+export function phoenixStale(earn: Pick<EarnData, "freshness">, nowMs: number, checked = true): boolean {
+  return checked && freshnessBySource(earn.freshness, nowMs).market === "stale";
 }
 
-/** The featured Cash & carry market (featuredRow); null when none pays after fees or Phoenix's data is stale. */
-export function featuredCarry(earn: EarnData, nowMs: number): SpotRow | null {
-  return phoenixStale(earn, nowMs) ? null : featuredRow(earn.rows);
+/** The featured Cash & carry market (featuredRow, Scan's first market with an Earn button); null when none pays after fees or Phoenix's data is stale. */
+export function featuredCarry(earn: EarnData, nowMs: number, checked = true): SpotRow | null {
+  return phoenixStale(earn, nowMs, checked) ? null : featuredRow(earn.rows);
 }
 
 /** How many Cash & carry markets pay after fees (payingRows); null while Phoenix's data is stale, so nothing is claimed. */
-export function payingCount(earn: EarnData, nowMs: number): number | null {
-  return phoenixStale(earn, nowMs) ? null : payingRows(earn.rows).length;
+export function payingCount(earn: EarnData, nowMs: number, checked = true): number | null {
+  return phoenixStale(earn, nowMs, checked) ? null : payingRows(earn.rows).length;
 }
 
 /** Hours of stored funding behind a Cash & carry row's basis (avgDays × 24, at most HISTORY_HOURS); 0 when it fell back to the current rate. */
@@ -67,29 +74,25 @@ export function featuredRoute(scan: Pick<ScanData, "venues" | "markets">): Featu
 /** Scan's perp-to-perp tab with this route's market expanded. */
 export const routeHref = (marketKey: string) => `/scan?tab=perp&route=${encodeURIComponent(marketKey)}`;
 
-/**
- * What Overview's featured card shows. `carryUnavailable`: no Cash & carry
- * market was considered because Phoenix's data is stale or didn't load (rather
- * than none paying after fees).
- */
+/** What Overview's featured card shows. */
 export type Featured =
   | { kind: "carry"; row: SpotRow; fetchedAt: number }
-  | { kind: "perp"; route: FeaturedRoute; fetchedAt: number; carryUnavailable: boolean }
-  | { kind: "none"; fetchedAt: number; carryUnavailable: boolean };
+  | { kind: "perp"; route: FeaturedRoute; fetchedAt: number }
+  | { kind: "none"; fetchedAt: number };
 
 /**
  * The featured market: (A) the best Cash & carry market paying after fees on
  * fresh Phoenix data; else (B) the best perp-to-perp route (featuredRoute);
- * else (C) none. Null while it can't be told yet: no Cash & carry market and
+ * else (C) none; stale Phoenix data falls back quietly (phoenixStale,
+ * `checked`). Null while it can't be told yet: no Cash & carry market and
  * no Scan data, or no route and no Earn data (so "nothing pays" is never
  * claimed without both).
  */
-export function pickFeatured(earn: EarnData | null, scan: ScanData | null, nowMs: number): Featured | null {
-  const row = earn ? featuredCarry(earn, nowMs) : null;
+export function pickFeatured(earn: EarnData | null, scan: ScanData | null, nowMs: number, checked = true): Featured | null {
+  const row = earn ? featuredCarry(earn, nowMs, checked) : null;
   if (earn && row) return { kind: "carry", row, fetchedAt: earn.fetchedAt };
   if (!scan) return null;
-  const carryUnavailable = !earn || phoenixStale(earn, nowMs);
   const route = featuredRoute(scan);
-  if (route) return { kind: "perp", route, fetchedAt: scan.fetchedAt, carryUnavailable };
-  return earn ? { kind: "none", fetchedAt: scan.fetchedAt, carryUnavailable } : null;
+  if (route) return { kind: "perp", route, fetchedAt: scan.fetchedAt };
+  return earn ? { kind: "none", fetchedAt: scan.fetchedAt } : null;
 }

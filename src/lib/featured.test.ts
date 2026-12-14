@@ -25,26 +25,42 @@ const symbolOf = (f: Featured | null) => (f?.kind === "carry" ? f.row.asset.symb
 
 describe("pickFeatured", () => {
   it("features the best paying Cash & carry market, lower risk first, without needing Scan's data", () => {
-    // WIF pays more but is graded C; JUP pays most but its funding just flipped.
+    // Scan's order: JUP (grade A, its warning shows in its risk line), then SOL (B), then WIF (C).
     const featured = pickFeatured(earnPaying, null, NOW);
     expect(featured?.kind).toBe("carry");
-    expect(symbolOf(featured)).toBe("SOL");
+    expect(symbolOf(featured)).toBe("JUP");
     expect(featured?.fetchedAt).toBe(earnPaying.fetchedAt);
+  });
+
+  it("features Cash & carry on fresh Phoenix data with one positive market, whatever its warnings", () => {
+    // Scan shows a closed stock market at +1.7% after fees with an Earn button: Overview features it too.
+    const closed = { ...earnPaying.rows.find((r) => r.asset.symbol === "SOL")!, flags: ["marketClosed" as const, "thinBook" as const] };
+    const fresh: EarnData = { ...earnNone, rows: [...earnNone.rows, closed] };
+    const featured = pickFeatured(fresh, scanRoutes, NOW);
+    expect(featured?.kind).toBe("carry");
+    expect(symbolOf(featured)).toBe("SOL");
+    expect(payingCount(fresh, NOW)).toBe(1);
+  });
+
+  it("judges staleness only once the browser has fetched the data", () => {
+    // A server render can be handed an older cache entry: it features Cash & carry and lets the browser check.
+    expect(pickFeatured(earnPaying, null, STALE_NOW, false)?.kind).toBe("carry");
+    expect(payingCount(earnPaying, STALE_NOW, false)).toBe(3);
   });
 
   it("prefers a paying Cash & carry market over any perp-to-perp route", () => {
     expect(pickFeatured(earnPaying, scanRoutes, NOW)?.kind).toBe("carry");
   });
 
-  it("skips Cash & carry on stale Phoenix data and features a route instead, saying why", () => {
+  it("falls back quietly to a route on stale Phoenix data", () => {
     const featured = pickFeatured(earnPaying, scanRoutes, STALE_NOW);
-    expect(featured).toMatchObject({ kind: "perp", carryUnavailable: true, fetchedAt: scanRoutes.fetchedAt });
+    expect(featured).toEqual({ kind: "perp", route: expect.anything(), fetchedAt: scanRoutes.fetchedAt });
     expect(symbolOf(featured)).toBe("ETH");
   });
 
   it("features a route when no Cash & carry market pays after fees", () => {
     const featured = pickFeatured(earnNone, scanRoutes, NOW);
-    expect(featured).toMatchObject({ kind: "perp", carryUnavailable: false });
+    expect(featured?.kind).toBe("perp");
     expect(symbolOf(featured)).toBe("ETH");
   });
 
@@ -54,13 +70,13 @@ describe("pickFeatured", () => {
   });
 
   it("features a route without Earn's data, but never claims nothing pays without it", () => {
-    expect(pickFeatured(null, scanRoutes, NOW)).toMatchObject({ kind: "perp", carryUnavailable: true });
+    expect(pickFeatured(null, scanRoutes, NOW)?.kind).toBe("perp");
     expect(pickFeatured(null, scanNone, NOW)).toBeNull();
   });
 
   it("shows neither when no Cash & carry market pays and no route qualifies", () => {
-    expect(pickFeatured(earnNone, scanNone, NOW)).toEqual({ kind: "none", fetchedAt: scanNone.fetchedAt, carryUnavailable: false });
-    expect(pickFeatured(earnPaying, scanNone, STALE_NOW)).toEqual({ kind: "none", fetchedAt: scanNone.fetchedAt, carryUnavailable: true });
+    expect(pickFeatured(earnNone, scanNone, NOW)).toEqual({ kind: "none", fetchedAt: scanNone.fetchedAt });
+    expect(pickFeatured(earnPaying, scanNone, STALE_NOW)).toEqual({ kind: "none", fetchedAt: scanNone.fetchedAt });
   });
 });
 
@@ -94,7 +110,7 @@ describe("featuredRoute", () => {
 
 describe("featuredCarry and payingCount", () => {
   it("count the markets paying after fees on fresh Phoenix data only", () => {
-    expect(payingCount(earnPaying, NOW)).toBe(2);
+    expect(payingCount(earnPaying, NOW)).toBe(3);
     expect(payingCount(earnNone, NOW)).toBe(0);
     expect(payingCount(earnPaying, STALE_NOW)).toBeNull();
     expect(featuredCarry(earnPaying, STALE_NOW)).toBeNull();

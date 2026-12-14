@@ -24,7 +24,8 @@ const FIGURE = "text-[28px] leading-tight font-semibold tabular-nums";
 
 /**
  * Overview's featured market, kept live: the best paying Cash & carry market
- * (Earn's data, polled); when there's none, or Phoenix's data is stale, the
+ * (Earn's data, polled, as Scan's Cash & carry tab); when there's none, or
+ * Phoenix's data is stale once the browser has fetched it, the
  * best perp-to-perp route (Scan's data, fetched only then); else neither
  * (src/lib/featured.ts pickFeatured). `initialFallback` is the server's pick
  * when it found no Cash & carry market, shown until Scan's data arrives;
@@ -41,28 +42,32 @@ export function FeaturedOpportunity({
 }) {
   const earn = useEarnData(initialEarn);
   const now = useNow(renderedAt);
-  const row = earn.data ? featuredCarry(earn.data, now) : null;
+  const row = earn.data ? featuredCarry(earn.data, now, earn.settled) : null;
   if (earn.data && row) return <FeaturedCard featured={{ kind: "carry", row, fetchedAt: earn.data.fetchedAt }} now={now} />;
   if (!earn.data && !earn.error && !initialFallback) return <FeaturedSkeleton />;
-  return <PerpFallback earn={earn.data} earnError={earn.error !== null} refreshEarn={earn.refresh} initial={initialFallback} now={now} />;
+  return (
+    <PerpFallback earn={earn.data} checked={earn.settled} earnError={earn.error !== null} refreshEarn={earn.refresh} initial={initialFallback} now={now} />
+  );
 }
 
 /** No Cash & carry market to feature: Scan's routes, polled only while this shows. */
 function PerpFallback({
   earn,
+  checked,
   earnError,
   refreshEarn,
   initial,
   now,
 }: {
   earn: EarnData | null;
+  checked: boolean;
   earnError: boolean;
   refreshEarn: () => void;
   initial: Featured | null;
   now: number;
 }) {
   const scan = useScanData(null);
-  const featured = pickFeatured(earn, scan.data, now) ?? (initial?.kind === "carry" ? null : initial);
+  const featured = pickFeatured(earn, scan.data, now, checked) ?? (initial?.kind === "carry" ? null : initial);
   if (featured) return <FeaturedCard featured={featured} now={now} />;
   if (scan.error !== null || (scan.data && earnError)) {
     return (
@@ -98,22 +103,13 @@ export function FeaturedCard({ featured, now }: { featured: Featured; now: numbe
       return <CarryCard row={featured.row} updated={<Updated source="Phoenix" at={featured.fetchedAt} now={now} />} />;
     case "perp":
       return (
-        <PerpCard
-          route={featured.route}
-          carryUnavailable={featured.carryUnavailable}
-          updated={<Updated source="Venue" at={featured.fetchedAt} now={now} />}
-        />
+        <PerpCard route={featured.route} updated={<Updated source="Venue" at={featured.fetchedAt} now={now} />} />
       );
     case "none":
       return (
         <section aria-labelledby="featured-title" className={CARD}>
           <Heading>Featured market</Heading>
-          <p className="text-pretty text-muted-foreground">
-            {featured.carryUnavailable
-              ? "Phoenix data isn’t up to date and no perp-to-perp route pays right now."
-              : "No market pays after fees right now."}{" "}
-            Funding changes every hour.
-          </p>
+          <p className="text-pretty text-muted-foreground">No market pays after fees right now. Funding changes every hour.</p>
           <NavLink href="/scan" className={cn(buttonVariants({ variant: "outline" }), "h-11 self-start")}>
             View markets
           </NavLink>
@@ -163,16 +159,11 @@ function CarryCard({ row, updated }: { row: SpotRow; updated: React.ReactNode })
   );
 }
 
-function PerpCard({ route: featured, carryUnavailable, updated }: { route: FeaturedRoute; carryUnavailable: boolean; updated: React.ReactNode }) {
+function PerpCard({ route: featured, updated }: { route: FeaturedRoute; updated: React.ReactNode }) {
   const { route } = featured;
   return (
     <section aria-labelledby="featured-title" className={cn(CARD, "animate-in duration-300 fade-in")}>
-      <div className="flex flex-col gap-1">
-        <Heading>Featured perp to perp</Heading>
-        <p className="text-sm text-pretty text-muted-foreground">
-          {carryUnavailable ? "Phoenix data isn’t up to date, so no cash & carry market is featured." : "No cash & carry market pays after fees right now."}
-        </p>
-      </div>
+      <Heading>Featured perp to perp</Heading>
       <Market asset={featured.asset} legs={`Long ${featured.longVenue} · Short ${featured.shortVenue}`} />
       <dl>
         <dt className="text-[13px] text-muted-foreground">Gross APR</dt>

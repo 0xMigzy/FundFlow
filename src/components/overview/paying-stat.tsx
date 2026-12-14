@@ -21,7 +21,7 @@ export function PayingStat({ initial, renderedAt }: { initial: EarnData | null; 
   const earn = useEarnData(initial);
   const now = useNow(renderedAt);
   if (!earn.data) return earn.error ? <Unknown why="Market data isn’t available right now" /> : <PayingStatSkeleton />;
-  const count = payingCount(earn.data, now);
+  const count = payingCount(earn.data, now, earn.settled);
   return count === null ? <Unknown why="Phoenix data is out of date" /> : <Stat value={formatInteger(count)} label={LABEL} note={NOTE} />;
 }
 

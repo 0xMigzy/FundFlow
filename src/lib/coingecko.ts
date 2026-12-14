@@ -132,7 +132,8 @@ export async function getOtherPerpTickers(): Promise<{ tickers: PerpTicker[]; fe
  */
 export async function getSolanaPerpTickers(): Promise<{ tickers: PerpTicker[]; fetchedAt: number }> {
   "use cache";
-  cacheLife({ stale: 30, revalidate: 30, expire: 600 });
+  // Expires inside freshnessOf's 5-minute stale window, like MARKET_CACHE (market-data.ts).
+  cacheLife({ stale: 30, revalidate: 30, expire: 240 });
   return { tickers: await fetchSolanaPerpTickers(), fetchedAt: Date.now() };
 }
 

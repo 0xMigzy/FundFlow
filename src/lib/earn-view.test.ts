@@ -365,13 +365,14 @@ describe("Cash & carry rows", () => {
     expect(keys(carryRows([mid, high, safe], DEFAULT_CARRY_FILTERS, [], { key: "apr", dir: "asc" }))).toEqual(["k-mid", "k-safe", "k-high"]);
   });
 
-  it("features the lowest-risk open, unflipped market that nets above zero over 7 days", () => {
+  it("features the lowest-risk market that nets above zero over 7 days, warnings or not", () => {
     expect(featuredRow([mid, high, safe])?.key).toBe("k-safe");
-    // A thin book can be featured (its risk shows); a closed market or flipped funding can't.
+    // Like Scan's Earn button: a thin book, closed market or flipped funding shows in the risk line, it doesn't rule a market out.
     expect(featuredRow([thin, high])?.key).toBe("k-thin");
-    const closed = { ...thin, flags: ["marketClosed" as const] };
-    const flipped = { ...thin, key: "k-flip", flags: ["fundingFlipped" as const] };
-    expect(featuredRow([closed, flipped, high])?.key).toBe("k-high");
+    const closed = { ...high, key: "k-closed", flags: ["marketClosed" as const] };
+    expect(featuredRow([closed])?.key).toBe("k-closed");
+    const flipped = { ...high, key: "k-flip", flags: ["fundingFlipped" as const] };
+    expect(payingRows([flipped, closed]).map((r) => r.key).sort()).toEqual(["k-closed", "k-flip"]);
     // Fees the 7-day example can't pay back: not featured.
     const costly = carry({ key: "k-costly", hourlyRate: 0.00001, feesBps: 500 });
     expect(featuredRow([costly])).toBeNull();
