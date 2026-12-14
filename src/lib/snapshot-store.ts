@@ -122,6 +122,34 @@ export async function markHourCompleted(db: Client, hour: number, finishedAt: nu
   );
 }
 
+/**
+ * Every authorised call to the snapshot route and how it ended, so a missed
+ * hour can be traced to its scheduler without Vercel's short log retention:
+ * `caller` is the request's User-Agent (cron-job.org's names itself),
+ * `outcome` "started" | "skipped" | "completed" | "failed". Keeps 8 days.
+ */
+export type CronCall = { calledAt: number; hour: number; caller: string; outcome: "started" | "skipped" | "completed" | "failed"; detail: string | null };
+
+export async function recordCronCall(db: Client, call: CronCall): Promise<void> {
+  await db.batch(
+    [
+      `CREATE TABLE IF NOT EXISTS cron_calls (
+        called_at INTEGER NOT NULL,
+        hour INTEGER NOT NULL,
+        caller TEXT NOT NULL,
+        outcome TEXT NOT NULL,
+        detail TEXT
+      )`,
+      {
+        sql: "INSERT INTO cron_calls (called_at, hour, caller, outcome, detail) VALUES (?, ?, ?, ?, ?)",
+        args: [call.calledAt, call.hour, call.caller.slice(0, 120), call.outcome, call.detail === null ? null : call.detail.slice(0, 500)],
+      },
+      { sql: "DELETE FROM cron_calls WHERE called_at < ?", args: [call.calledAt - RETENTION_SECONDS] },
+    ],
+    "write"
+  );
+}
+
 /** The newest stored snapshot hour, and how many of the 24 hours up to now have one. */
 export type SnapshotHealth = { lastTakenAt: number | null; hoursLast24h: number };
 

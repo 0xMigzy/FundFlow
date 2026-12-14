@@ -285,9 +285,18 @@ export type CarryFilters = {
   minApr: number;
   watchOnly: boolean;
   hedgeableOnly: boolean;
+  /** Until the user sets Hedgeable only: on while a market passes, off when none does (appliedCarryFilters). */
+  hedgeableAuto: boolean;
 };
 
-export const DEFAULT_CARRY_FILTERS: CarryFilters = { query: "", category: "all", minApr: CASH_CARRY_MIN_APR, watchOnly: false, hedgeableOnly: true };
+export const DEFAULT_CARRY_FILTERS: CarryFilters = {
+  query: "",
+  category: "all",
+  minApr: CASH_CARRY_MIN_APR,
+  watchOnly: false,
+  hedgeableOnly: true,
+  hedgeableAuto: true,
+};
 
 const byRowKey = (a: { key: string }, b: { key: string }) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0);
 
@@ -321,6 +330,25 @@ export function carryRows(
   });
   return sort.key === "recommended" ? recommended(kept) : sortRows(kept, sort.key, sort.dir, EXAMPLE_HOLD_DAYS);
 }
+
+/**
+ * The filters Cash & carry applies. Hedgeable only on auto (the default,
+ * until the user sets it) stays on while at least one market matching the
+ * other filters passes the risk rules, and turns off when none does but some
+ * match the rest: `autoOff` says so, for the "Showing all markets" line.
+ */
+export function appliedCarryFilters(
+  rows: readonly SpotRow[],
+  filters: CarryFilters,
+  watchlist: readonly string[]
+): { filters: CarryFilters; autoOff: boolean } {
+  if (!filters.hedgeableAuto || !filters.hedgeableOnly) return { filters, autoOff: false };
+  const rest = carryRows(rows, { ...filters, hedgeableOnly: false }, watchlist, BY_ASSET);
+  if (rest.length === 0 || rest.some(isHedgeableRow)) return { filters, autoOff: false };
+  return { filters: { ...filters, hedgeableOnly: false }, autoOff: true };
+}
+
+const BY_ASSET = { key: "asset", dir: "asc" } as const;
 
 /**
  * Markets that pay after fees: open, funding unflipped in a day and a

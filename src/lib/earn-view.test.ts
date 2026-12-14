@@ -9,6 +9,7 @@ import {
   EXAMPLE_HOLD_DAYS,
   featuredRow,
   payingRows,
+  appliedCarryFilters,
   freshnessBySource,
   fundingAprOf,
   freshnessOf,
@@ -329,6 +330,24 @@ describe("Cash & carry rows", () => {
   it("follows a changed threshold both ways", () => {
     expect(keys(carryRows(all, { ...DEFAULT_CARRY_FILTERS, hedgeableOnly: false, minApr: 0.2 }, [], recommended)).sort()).toEqual(["k-high", "k-stock", "k-thin"]);
     expect(keys(carryRows(all, { ...DEFAULT_CARRY_FILTERS, hedgeableOnly: false, minApr: 0 }, [], recommended))).toHaveLength(all.length);
+  });
+
+  it("keeps Hedgeable only on while a market passes, and turns it off on its own when none does", () => {
+    const thinHigh = { ...high, flags: ["thinBook" as const] };
+    // A clean market passes: stays on, the thin one is hidden.
+    expect(appliedCarryFilters([thin, high], DEFAULT_CARRY_FILTERS, [])).toEqual({ filters: DEFAULT_CARRY_FILTERS, autoOff: false });
+    // None passes: off, and says so.
+    const none = appliedCarryFilters([thin, thinHigh], DEFAULT_CARRY_FILTERS, []);
+    expect(none).toEqual({ filters: { ...DEFAULT_CARRY_FILTERS, hedgeableOnly: false }, autoOff: true });
+    expect(keys(carryRows([thin, thinHigh], none.filters, [], recommended)).sort()).toEqual(["k-high", "k-thin"]);
+    // Judged on the markets the other filters keep: a clean market below the minimum doesn't keep it on.
+    const cleanLow = carry({ key: "k-cleanlow", hourlyRate: 0.000001 });
+    expect(appliedCarryFilters([thin, cleanLow], DEFAULT_CARRY_FILTERS, []).autoOff).toBe(true);
+    // Nothing matches the other filters either: left on, the empty state explains.
+    expect(appliedCarryFilters([thin], { ...DEFAULT_CARRY_FILTERS, query: "zzz" }, []).autoOff).toBe(false);
+    // The user's own choice is kept, even when it lists nothing.
+    const chosen = { ...DEFAULT_CARRY_FILTERS, hedgeableAuto: false };
+    expect(appliedCarryFilters([thin, thinHigh], chosen, [])).toEqual({ filters: chosen, autoOff: false });
   });
 
   it("filters by search, category, watchlist and hedgeable-only", () => {

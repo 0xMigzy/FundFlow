@@ -24,6 +24,7 @@ import { useWatchlist } from "@/components/scanner/use-watchlist";
 import { useNow } from "@/components/use-polled-data";
 import { useSessionState } from "@/components/use-session-state";
 import {
+  appliedCarryFilters,
   carryRows,
   DEFAULT_CARRY_FILTERS,
   DEFAULT_SIZE_USD,
@@ -69,9 +70,10 @@ export function CarryPanel({ initial }: { initial: EarnData | null }) {
   const watchlist = useWatchlist();
   const now = useNow(data?.fetchedAt ?? 0);
 
-  const ranked = useMemo(() => (data ? carryRows(data.rows, filters, watchlist.keys, sort) : []), [data, filters, watchlist.keys, sort]);
+  const applied = useMemo(() => appliedCarryFilters(data?.rows ?? [], filters, watchlist.keys), [data, filters, watchlist.keys]);
+  const ranked = useMemo(() => (data ? carryRows(data.rows, applied.filters, watchlist.keys, sort) : []), [data, applied, watchlist.keys, sort]);
   // Re-ranked when the user changes sort or filters, or refreshes by hand; polling keeps rows in place.
-  const shown = useStableOrder(ranked, JSON.stringify([sort, filters, earn.manualCount]), rowKey, stableOrder);
+  const shown = useStableOrder(ranked, JSON.stringify([sort, applied.filters, earn.manualCount]), rowKey, stableOrder);
 
   const onFilters = (next: Partial<CarryFilters>) => setFilters((f) => ({ ...f, ...next }));
   const toggle = (key: string) => setExpandedKeys((keys) => (keys.includes(key) ? keys.filter((k) => k !== key) : [...keys, key]));
@@ -117,7 +119,7 @@ export function CarryPanel({ initial }: { initial: EarnData | null }) {
           <span className="font-normal text-muted-foreground tabular-nums">{formatInteger(watchlist.keys.length)}</span>
         </ToggleChip>
         <span className="inline-flex flex-none items-center gap-1.5">
-          <ToggleChip on={filters.hedgeableOnly} onChange={(hedgeableOnly) => onFilters({ hedgeableOnly })}>
+          <ToggleChip on={applied.filters.hedgeableOnly} onChange={(hedgeableOnly) => onFilters({ hedgeableOnly, hedgeableAuto: false })}>
             Hedgeable only
           </ToggleChip>
           <InfoTip label="What hedgeable means">No warnings right now: the Phoenix book isn&apos;t thin, funding hasn&apos;t flipped in the last day, and the market is open.</InfoTip>
@@ -132,8 +134,13 @@ export function CarryPanel({ initial }: { initial: EarnData | null }) {
           />
         </span>
       </section>
+      {applied.autoOff && (
+        <p role="status" className="text-sm text-pretty text-muted-foreground">
+          No market meets the risk rules right now. Showing all markets.
+        </p>
+      )}
       {shown.length === 0 ? (
-        <CarryEmpty data={data} filters={filters} watched={watchlist.keys} onFilters={onFilters} />
+        <CarryEmpty data={data} filters={applied.filters} watched={watchlist.keys} onFilters={onFilters} />
       ) : (
         <CarryTable rows={shown} sort={sort} onSort={setSort} expanded={expanded} onToggle={toggle} watched={watchlist.keys} onStar={watchlist.toggle} />
       )}
@@ -180,7 +187,7 @@ function CarryEmpty({
   }
   if (filters.hedgeableOnly && carryRows(data.rows, { ...filters, hedgeableOnly: false }, watched, DEFAULT_CARRY_SORT).length > 0) {
     return (
-      <EmptyState action={{ label: "Turn off Hedgeable only", onClick: () => onFilters({ hedgeableOnly: false }) }}>
+      <EmptyState action={{ label: "Turn off Hedgeable only", onClick: () => onFilters({ hedgeableOnly: false, hedgeableAuto: false }) }}>
         Every market matching these filters has a warning right now (thin book, funding flipped in the last day or market closed), and Hedgeable only hides
         markets with warnings.
       </EmptyState>

@@ -1,6 +1,6 @@
 import { createClient, type Client } from "@libsql/client";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { hourBucket, hourCompleted, markHourCompleted, migrate, recordSnapshot, snapshotHealth, snapshotKey, snapshotNear } from "./snapshot-store";
+import { hourBucket, hourCompleted, markHourCompleted, migrate, recordCronCall, recordSnapshot, snapshotHealth, snapshotKey, snapshotNear } from "./snapshot-store";
 
 const HOUR = 3600;
 const DAY = 24 * HOUR;
@@ -88,6 +88,17 @@ describe("cron runs", () => {
     expect(await hourCompleted(db, NOW + HOUR)).toBe(false);
     const rows = await db.execute("SELECT COUNT(*) AS n FROM cron_runs");
     expect(Number(rows.rows[0].n)).toBe(1);
+  });
+
+  it("logs each call with its caller and outcome, keeping eight days", async () => {
+    await recordCronCall(db, { calledAt: NOW - 9 * DAY, hour: NOW - 9 * DAY, caller: "old", outcome: "completed", detail: null });
+    await recordCronCall(db, { calledAt: NOW + 1, hour: NOW, caller: "Mozilla/5.0 (compatible; cron-job.org)", outcome: "started", detail: null });
+    await recordCronCall(db, { calledAt: NOW + 90, hour: NOW, caller: "Mozilla/5.0 (compatible; cron-job.org)", outcome: "failed", detail: "x".repeat(900) });
+    const rows = await db.execute("SELECT caller, outcome, LENGTH(detail) AS len FROM cron_calls ORDER BY called_at");
+    expect(rows.rows.map((r) => [r.outcome, r.len])).toEqual([
+      ["started", null],
+      ["failed", 500],
+    ]);
   });
 });
 

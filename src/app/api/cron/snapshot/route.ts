@@ -8,10 +8,10 @@ import { withFundingIntervals } from "@/lib/funding-intervals";
 import { buildMarketData } from "@/lib/market-data";
 import { snapshotPortfolios } from "@/lib/portfolio-data";
 import { recordOtherVenueHour, refreshFundingIntervals, refreshHistory, refreshSpotQuotes } from "@/lib/refresh";
-import { hourBucket, hourCompleted, markHourCompleted, migrate, recordSnapshot } from "@/lib/snapshot-store";
+import { hourBucket, hourCompleted, markHourCompleted, migrate, recordCronCall, recordSnapshot, type CronCall } from "@/lib/snapshot-store";
 import { fetchSolanaFunding, withVenueFunding } from "@/lib/solana-funding";
 
-// Called hourly by cron-job.org, and at minute 41 by the GitHub workflow as a
+// Called hourly by cron-job.org, and at minutes 17 and 41 by the GitHub workflow as a
 // backup (.github/workflows/snapshot.yml):
 //   GET /api/cron/snapshot  with  Authorization: Bearer <CRON_SECRET>
 // Once a run has completed an hour, later calls in that hour return
@@ -39,19 +39,37 @@ function authorized(request: Request): boolean {
 }
 
 export async function GET(request: Request) {
-  if (!authorized(request)) return Response.json({ error: "Unauthorized" }, { status: 401 });
+  const caller = request.headers.get("user-agent") ?? "unknown";
+  if (!authorized(request)) {
+    // Never the header's value: only whether one came, so a scheduler sending none or a wrong scheme shows in the logs.
+    const auth = request.headers.get("authorization");
+    console.warn("Snapshot: unauthorized call", JSON.stringify({ caller, authorization: auth === null ? "missing" : auth.startsWith("Bearer ") ? "wrong token" : "not Bearer" }));
+    return Response.json({ error: "Unauthorized" }, { status: 401 });
+  }
 
   const db = getDb();
   if (!db) return Response.json({ error: "Turso is not configured" }, { status: 503 });
 
   const hour = hourBucket(Date.now());
-  if (await hourCompleted(db, hour)) return Response.json({ takenAt: hour, skipped: true });
+  const log = (outcome: CronCall["outcome"], detail: string | null = null) =>
+    recordCronCall(db, { calledAt: Math.floor(Date.now() / 1000), hour, caller, outcome, detail }).catch((error) =>
+      console.error("Snapshot: call not logged:", error instanceof Error ? error.message : error)
+    );
+  if (await hourCompleted(db, hour)) {
+    await log("skipped");
+    return Response.json({ takenAt: hour, skipped: true });
+  }
 
+  await log("started");
   after(async () => {
     try {
-      console.log("Snapshot:", JSON.stringify(await snapshot(db, hour)));
+      const summary = await snapshot(db, hour);
+      console.log("Snapshot:", JSON.stringify(summary));
+      await log("completed", JSON.stringify(summary));
     } catch (error) {
-      console.error("Snapshot failed:", error instanceof Error ? error.message : error);
+      const message = error instanceof Error ? error.message : String(error);
+      console.error("Snapshot failed:", message);
+      await log("failed", message);
     }
   });
   return Response.json({ takenAt: hour, started: true }, { status: 202 });

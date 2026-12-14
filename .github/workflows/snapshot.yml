@@ -2,9 +2,10 @@ name: Funding snapshot
 
 on:
   # Backup for cron-job.org, which calls the route at the start of each hour.
-  # GitHub's schedule is best effort; the route skips an hour already recorded.
+  # GitHub's schedule is best effort (it drops many runs), so it tries twice an
+  # hour; the route skips an hour already recorded.
   schedule:
-    - cron: "41 * * * *"
+    - cron: "17,41 * * * *"
   workflow_dispatch:
 
 permissions:

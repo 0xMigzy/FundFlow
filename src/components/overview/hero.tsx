@@ -18,8 +18,7 @@ export function Hero({ featured, paying }: { featured: React.ReactNode; paying: 
   return (
     <section aria-labelledby="hero-title" className="grid items-center gap-10 pt-6 lg:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)] max-sm:gap-8 max-sm:pt-2">
       <div className="flex flex-col items-start gap-6">
-        <p className="inline-flex items-center gap-2 text-[13px] font-medium text-muted-foreground">
-          <span aria-hidden="true" className="h-px w-6 bg-muted-foreground/40" />
+        <p className="text-[13px] font-medium text-muted-foreground">
           Funding arbitrage on Solana
         </p>
         <h1 id="hero-title" className="text-[44px] leading-[1.08] font-semibold tracking-[-0.02em] text-balance max-sm:text-[34px]">
