@@ -76,7 +76,7 @@ Other sources: Phoenix (funding intervals, fees, the short, the wallet's positio
 ## How Solana is used
 
 - **Wallets:** Solana Wallet Adapter with Wallet Standard (Phantom, Solflare, Backpack; Mobile Wallet Adapter on Android); the user signs every transaction.
-- **RPC:** RPC_PROVIDER, proxied through `/api/rpc` so the key stays on the server.
+- **RPC:** Helius, proxied through `/api/rpc` so the key stays on the server.
 - **Programs used:** FundFlow deploys no smart contract. Its transactions call:
   - Jupiter Aggregator v6: [`JUP6LkbZbjS1jKKwapdHNy74zcZ3tLUZoi5QNyVTaV4`](https://solscan.io/account/JUP6LkbZbjS1jKKwapdHNy74zcZ3tLUZoi5QNyVTaV4), the spot leg.
   - Phoenix: [`EtrnLzgbS7nMMy5fbD42kXiUzGg8XQzJ972Xtk1cjWih`](https://solscan.io/account/EtrnLzgbS7nMMy5fbD42kXiUzGg8XQzJ972Xtk1cjWih), the short.
