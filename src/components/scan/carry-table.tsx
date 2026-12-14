@@ -134,7 +134,7 @@ function CarryDetails({ row }: { row: SpotRow }) {
       </dl>
       <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
         <section aria-label={`Checks for ${row.asset.symbol}`} className="flex flex-col gap-1.5">
-          <h4 className="text-xs font-medium tracking-wide text-muted-foreground uppercase">CoinGecko checks on {size}</h4>
+          <h4 className="text-xs font-medium text-muted-foreground">CoinGecko checks on {size}</h4>
           <ul className="flex flex-col gap-1 text-[13px]">
             {lines.map((l) => (
               <li key={l.key}>
@@ -147,7 +147,7 @@ function CarryDetails({ row }: { row: SpotRow }) {
           </ul>
         </section>
         <section aria-label={`Risk for ${row.asset.symbol}`} className="flex flex-col gap-1.5 text-[13px]">
-          <h4 className="text-xs font-medium tracking-wide text-muted-foreground uppercase">Risk</h4>
+          <h4 className="text-xs font-medium text-muted-foreground">Risk</h4>
           <p>
             <GradeBadge state={row} labels="risk" /> <span className="text-muted-foreground">· Will it last: {lastingLabel(row.lasting)}</span>
           </p>

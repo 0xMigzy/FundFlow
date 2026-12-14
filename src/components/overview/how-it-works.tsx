@@ -17,12 +17,7 @@ export function HowItWorks() {
       <ol className="grid gap-px overflow-hidden rounded-lg border bg-border shadow-sm sm:grid-cols-2 lg:grid-cols-4">
         {STEPS.map((s, i) => (
           <li key={s.title} className="flex flex-col gap-2 bg-card p-5">
-            <span className="flex items-center justify-between">
-              <s.icon aria-hidden="true" className="size-5 text-primary-ink" />
-              <span aria-hidden="true" className="text-xs font-medium text-muted-foreground tabular-nums">
-                0{i + 1}
-              </span>
-            </span>
+            <s.icon aria-hidden="true" className="size-[18px] text-muted-foreground" />
             <span className="font-semibold">
               <span className="sr-only">Step {i + 1}: </span>
               {s.title}

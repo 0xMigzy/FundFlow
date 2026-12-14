@@ -95,7 +95,7 @@ function RouteChoices({
   const { market, routes, best } = row;
   return (
     <fieldset className="flex min-w-0 flex-col gap-1.5">
-      <legend className="mb-1.5 text-xs font-medium tracking-wide text-muted-foreground uppercase">Compare routes</legend>
+      <legend className="mb-1.5 text-xs font-medium text-muted-foreground">Compare routes</legend>
       <div aria-hidden="true" className="grid grid-cols-[1rem_minmax(0,1fr)_minmax(0,1fr)_5.5rem_6.5rem_5rem] gap-2 px-2 text-xs text-muted-foreground max-md:hidden">
         <span />
         <span>Long</span>
@@ -161,7 +161,7 @@ function LegFacts({ side, leg, assetSymbol, venues }: { side: "Long" | "Short"; 
   return (
     <section aria-label={`${side} leg on ${venue.name}`} className="flex min-w-0 flex-col">
       <h4 className="flex items-center gap-1.5 font-medium">
-        <span className="text-xs font-normal text-muted-foreground uppercase">{side}</span>
+        <span className="text-xs font-normal text-muted-foreground">{side}</span>
         <VenueIcon name={venue.name} logo={venue.logo} />
         {venue.name}
       </h4>
@@ -214,7 +214,7 @@ function MedianComparison({ market, route, venues }: { market: ScanMarket; route
   ] as const;
   return (
     <section aria-label="Cross-venue comparison" className="flex flex-col gap-1 text-[13px]">
-      <h4 className="text-xs font-medium tracking-wide text-muted-foreground uppercase">Cross-venue comparison</h4>
+      <h4 className="text-xs font-medium text-muted-foreground">Cross-venue comparison</h4>
       {median === null ? (
         <p className="text-muted-foreground">
           No market median: fewer than three ranked venues report funding on {market.asset.symbol}, so there&apos;s nothing to compare against.

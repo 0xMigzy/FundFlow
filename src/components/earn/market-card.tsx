@@ -56,14 +56,14 @@ export function MarketSummary({
 
       <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm">
         <span className="inline-flex items-center gap-1.5">
-          <span aria-hidden="true" className="size-2 rounded-full bg-positive" />
+          <span aria-hidden="true" className="size-2 rounded-full bg-muted-foreground" />
           Buy {row.asset.symbol} on <b className="font-semibold">Jupiter</b>
         </span>
         <span aria-hidden="true" className="text-muted-foreground">
           +
         </span>
         <span className="inline-flex items-center gap-1.5">
-          <span aria-hidden="true" className="size-2 rounded-full bg-destructive" />
+          <span aria-hidden="true" className="size-2 rounded-full bg-muted-foreground" />
           Short {row.asset.symbol} on <b className="font-semibold">Phoenix</b>
         </span>
       </p>

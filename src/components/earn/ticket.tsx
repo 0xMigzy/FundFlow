@@ -161,7 +161,7 @@ export function Ticket({
         <h3 className="text-[13px] text-muted-foreground">The two legs</h3>
         <dl className="flex flex-col gap-2 rounded-md border p-3 text-sm">
           <div className="flex items-start gap-2">
-            <TrendingUp aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-positive" />
+            <TrendingUp aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
             <dt className="sr-only">Leg 1</dt>
             <dd className="font-medium">
               Buy <Flash>{tokens ? `≈ ${tokens}` : `${DASH} ${symbol}`}</Flash> on Jupiter
@@ -169,7 +169,7 @@ export function Ticket({
             </dd>
           </div>
           <div className="flex items-start gap-2">
-            <TrendingDown aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-destructive" />
+            <TrendingDown aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
             <dt className="sr-only">Leg 2</dt>
             <dd className="font-medium">
               Short <Flash>{tokens ? `≈ ${tokens}` : `${DASH} ${symbol}`}</Flash> on Phoenix, in whole lots

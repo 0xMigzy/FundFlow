@@ -96,8 +96,7 @@ export function TradeLink({
       target="_blank"
       rel="noopener noreferrer"
       className={cn(
-        // Design: 36px min-height plus borders (content-box), so 38px.
-        "inline-flex min-h-[38px] items-center justify-center gap-1 rounded-lg border border-input px-3 font-medium whitespace-nowrap hover:bg-muted max-sm:min-h-11",
+        "inline-flex min-h-9 items-center justify-center gap-1 rounded-lg border border-input px-3 font-medium whitespace-nowrap hover:bg-muted max-sm:min-h-11",
         className
       )}
     >
@@ -114,7 +113,7 @@ export function TradeLink({
 /** Rows of shimmering bars while rates load (design: five rows in a card). */
 export function ScannerSkeleton() {
   return (
-    <div className="flex flex-col gap-[18px] rounded-md border bg-card px-4 py-[18px]">
+    <div className="flex flex-col gap-4 rounded-md border bg-card px-4 py-4">
       <span className="sr-only" role="status">
         Loading rates from CoinGecko
       </span>

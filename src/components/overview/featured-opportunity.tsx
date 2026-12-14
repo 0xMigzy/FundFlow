@@ -126,7 +126,7 @@ export function FeaturedOpportunity({ initial }: { initial: EarnData | null }) {
 
 function Heading() {
   return (
-    <h2 id="featured-title" className="text-xs font-semibold tracking-wider text-muted-foreground uppercase">
+    <h2 id="featured-title" className="text-sm font-medium text-muted-foreground">
       Featured cash &amp; carry
     </h2>
   );
