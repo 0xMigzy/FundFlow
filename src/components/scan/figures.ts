@@ -30,14 +30,14 @@ export const WARNING_LABEL: Record<CriticalWarning, string> = {
 };
 
 export const SORT_OPTIONS: readonly { key: ScanSortKey; label: string }[] = [
-  { key: "spread", label: "Best eligible funding spread" },
+  { key: "spread", label: "Best funding spread" },
   { key: "aprDesc", label: "Highest Gross APR" },
   { key: "aprAsc", label: "Lowest Gross APR" },
   { key: "risk", label: "Lowest risk" },
   { key: "liquidity", label: "Highest liquidity" },
   { key: "openInterest", label: "Highest open interest" },
   { key: "volume", label: "Highest 24h volume" },
-  { key: "asset", label: "Asset name" },
+  { key: "asset", label: "Name" },
 ];
 
 export const sortLabel = (key: ScanSortKey) => SORT_OPTIONS.find((o) => o.key === key)?.label ?? key;

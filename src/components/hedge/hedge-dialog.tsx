@@ -19,8 +19,7 @@ export function parseAmountUsd(text: string): number | null {
 const MAX_AMOUNT_USD = 10_000_000;
 const TOKEN_DECIMALS_SHOWN = 6;
 
-const OPEN_DESCRIPTION =
-  "One transaction: buy on Jupiter, then margin and short on Phoenix. Built with a fresh quote and simulated again before your wallet opens.";
+const OPEN_DESCRIPTION = "Buy on Jupiter, then deposit margin and short on Phoenix.";
 
 /**
  * Open a hedge: the Earn ticket's amount and leverage → one transaction (Jupiter buy, Phoenix deposit and short), one signature.
@@ -83,7 +82,7 @@ export function HedgeDialog({
           </Button>
         ) : kind === "fundingChanged" || kind === "exitLiquidity" || kind === "mismatch" ? (
           <Button variant="outline" className="h-11" onClick={() => onOpenChange(false)}>
-            Pick another market
+            Change market
           </Button>
         ) : null
       }
@@ -92,7 +91,7 @@ export function HedgeDialog({
           <OpenPreview row={row} p={p} quote={build.quote}>
             {stale && (
               <p role="alert" className="font-medium text-pretty">
-                Prices are out of date. Refresh before you open the hedge.
+                Prices are out of date. Refresh before you open.
               </p>
             )}
             <Confirmations
@@ -106,7 +105,7 @@ export function HedgeDialog({
       }
       done={(build) =>
         build.flow === "open"
-          ? `Hedge open: you hold ≈${formatTokenAmount(sumTokenUnits([build.quote.tokensOutUnits], build.quote.decimals), TOKEN_DECIMALS_SHOWN)} ${symbol} and a ${build.quote.baseUnits} ${build.quote.symbol} short on Phoenix, opened in one transaction.`
+          ? `Hedge open: you hold ≈${formatTokenAmount(sumTokenUnits([build.quote.tokensOutUnits], build.quote.decimals), TOKEN_DECIMALS_SHOWN)} ${symbol} and a ${build.quote.baseUnits} ${build.quote.symbol} short on Phoenix.`
           : null
       }
       doneActions={doneActions}

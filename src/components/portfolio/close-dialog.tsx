@@ -35,8 +35,8 @@ export function CloseDialog({
       title={<TokenTitle action={sale ? "Sell" : "Close"} symbol={symbol} />}
       description={
         sale
-          ? "One transaction: sell on Jupiter for USDC. Simulated again before your wallet opens."
-          : "One transaction: buy back the short and withdraw on Phoenix, then sell on Jupiter. Simulated again before your wallet opens."
+          ? "Sells on Jupiter for USDC in one transaction, simulated before your wallet opens."
+          : "Buys back the short, withdraws from Phoenix and sells on Jupiter in one transaction, simulated before your wallet opens."
       }
       open={open}
       onOpenChange={onOpenChange}
@@ -44,8 +44,8 @@ export function CloseDialog({
       preview={(build) => (build.flow === "close" ? <ClosePreview symbol={symbol} quote={build.quote} /> : null)}
       done={(build) =>
         build.flow === "close" && build.quote.kind === "spotOnly"
-          ? `Done: your ${symbol} is sold for USDC.`
-          : `Hedge closed: the short is bought back, its margin withdrawn and your ${symbol} sold for USDC, in one transaction.`
+          ? `${symbol} sold for USDC`
+          : `Hedge closed. Your ${symbol} is sold and the margin is back in your wallet as USDC.`
       }
       onRecorded={onRecorded}
     />
@@ -77,11 +77,11 @@ function ClosePreview({ symbol, quote }: { symbol: string; quote: CloseQuote }) 
           <dl className="flex flex-col gap-2.5">
             <Leg term="Buy back on Phoenix">
               {quote.baseUnits} {quote.symbol}-PERP{quote.priceLimitUsd !== null && ` at ${formatUsd(quote.priceLimitUsd)} or better`}
-              <Sub>Reduce-only: it can only shrink the short, never open a new position.</Sub>
+              <Sub>Reduce-only: it can&apos;t open a new position.</Sub>
             </Leg>
             <Leg term="Withdraw from Phoenix">
               {usdc(quote.withdrawUnits)} USDC
-              <Sub>This hedge&apos;s margin and result at the worst fill allowed; anything above that stays on Phoenix.</Sub>
+              <Sub>Margin and result at the worst allowed fill. Anything extra stays on Phoenix.</Sub>
             </Leg>
             {sale}
           </dl>
@@ -104,12 +104,12 @@ export function WithdrawDialog({ open, onOpenChange, onRecorded }: { open: boole
       flow="withdraw"
       params={{ symbol: "USDC", amountUsd: 0, leverage: DEFAULT_LEVERAGE }}
       title="Withdraw"
-      description="Phoenix's USDC that no open position needs, back to your wallet in one transaction. Simulated before your wallet opens."
+      description="Moves unused Phoenix USDC to your wallet in one transaction, simulated before your wallet opens."
       open={open}
       onOpenChange={onOpenChange}
       signLabel="Withdraw"
       preview={(build) => (build.flow === "withdraw" ? <WithdrawPreview quote={build.quote} /> : null)}
-      done={() => "Done: the USDC is back in your wallet."}
+      done={() => "USDC is back in your wallet"}
       onRecorded={onRecorded}
     />
   );

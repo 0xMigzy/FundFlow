@@ -83,7 +83,7 @@ function workedExamples() {
       term: "Hourly rate",
       formula: "rate per funding interval ÷ hours in the interval",
       plain:
-        "Each venue quotes funding per its own funding interval: 1, 4 or 8 hours, sometimes different for each market. FundFlow turns every rate into an hourly rate with that market's own interval before comparing two venues. Where a venue sets the interval per market, FundFlow reads it from the venue every hour and leaves a market out until it's known.",
+        "Each venue quotes funding per its own interval: 1, 4 or 8 hours, sometimes set per market. FundFlow converts every rate to an hourly rate with that market's interval before comparing venues. Where a venue sets the interval per market, FundFlow reads it from the venue every hour and leaves the market out until it's known.",
       example: `${formatPercent(perInterval / 100, { decimals: 4 })} per ${formatInteger(intervalHours)}h ÷ ${formatInteger(intervalHours)} = ${formatPercent(
         hourlyRateFromPercent(perInterval, intervalHours),
         { decimals: 4 }
@@ -117,7 +117,7 @@ function workedExamples() {
     {
       term: "Net APR",
       formula: `(${hold} days of earnings − fees) ÷ amount × 365 ÷ ${hold}`,
-      plain: `What you keep over a ${hold}-day hold, as a yearly figure. On Earn the hourly rate is the average of Phoenix's hourly payments over the last 7 days (or the hours stored so far, labelled with their span); the live rate shows as the next-hour estimate and isn't used in the yield. Earn's Hold toggle spreads the fees over 7, 30 or 90 days instead.`,
+      plain: `What you keep over a ${hold}-day hold, as a yearly figure. On Earn, the hourly rate is the average of Phoenix's hourly payments over the last 7 days (or the hours stored so far, labelled with their span). The live rate shows as the next-hour estimate and isn't used in the yield.`,
       example: `(${formatUsd(week)} − ${formatUsd(fees)}) ÷ ${formatUsd(amount)} × 365 ÷ ${hold} ≈ ${formatPercent(
         netApr({ amountUsd: amount, hourlyRate, feesUsd: fees, holdDays: EXAMPLE_HOLD_DAYS })
       )}`,
@@ -126,7 +126,7 @@ function workedExamples() {
       term: "Return on capital",
       formula: `(${hold} days of funding − fees) ÷ capital × 365 ÷ ${hold}`,
       plain:
-        "Net APR divides by the hedge size; this divides by everything it ties up: the spot plus the USDC margin, which is the size ÷ leverage (the same as the spot at 1×, half at 2×, a third at 3×).",
+        "Net APR divides by the hedge size. This divides by all the capital the hedge ties up: the spot plus the USDC margin. Margin is the size ÷ leverage (equal to the spot at 1×, half at 2×, a third at 3×).",
       example: `(${formatUsd(week)} − ${formatUsd(fees)}) ÷ ${formatUsd(standardCapitalUsd(amount))} × 365 ÷ ${hold} ≈ ${formatPercent(
         returnOnCapital({ fundingUsd: week, stakingUsd: 0, feesUsd: fees, capitalUsd: standardCapitalUsd(amount), holdDays: EXAMPLE_HOLD_DAYS }) ?? 0
       )}`,
@@ -330,7 +330,7 @@ export default function MethodologyPage() {
       <div className="flex flex-col gap-1">
         <PageHeading id="method-title">Data &amp; methodology</PageHeading>
         <p className="text-muted-foreground">
-          Where every number in FundFlow comes from, how it is worked out, and what it can&apos;t tell you.
+          Where each number in FundFlow comes from and how it&apos;s calculated.
         </p>
         <DataSources />
       </div>
@@ -355,21 +355,16 @@ export default function MethodologyPage() {
         </h2>
         <p className={LEAD}>One position cancels the other&apos;s price moves, so what&apos;s left is the funding.</p>
         <div className="flex flex-col gap-1.5 rounded-md border bg-card px-4 py-3.5">
-          <h3 className="font-semibold">Cash and carry: buy on Jupiter, short on Phoenix</h3>
+          <h3 className="font-semibold">Cash &amp; carry: buy on Jupiter, short on Phoenix</h3>
           <p className="text-sm text-muted-foreground">
-            Buy a coin&apos;s Solana token on Jupiter with USDC, deposit USDC on Phoenix as margin and short the same
-            amount of the coin&apos;s perpetual there: a price-neutral hedge. If the price rises, the spot gains what the
-            short loses, and the other way round. While shorts are paid, you collect funding every hour. The margin is the
-            size ÷ leverage (1× to {formatInteger(MAX_HEDGE_LEVERAGE)}×, within Phoenix&apos;s live limit for the market), so at 1× a hedge ties up twice its
-            size; hedges are ranked by return on capital: {formatInteger(EXAMPLE_HOLD_DAYS)} days of funding minus fees, over
-            the spot plus the margin, as a yearly figure. The {formatInteger(EXAMPLE_HOLD_DAYS)}-day hold is only an example
-            (&ldquo;hold {formatInteger(EXAMPLE_HOLD_DAYS)} days and you&apos;d earn this&rdquo;): it never hides a market or
-            blocks one, and you can close any time. Scan&apos;s Cash &amp; carry tab lists every market whose Solana token checks
-            out on Jupiter and whose funding APR (on the 7-day average) is at least the minimum you set, 5% by default, even
-            when its fees take longer than {formatInteger(EXAMPLE_HOLD_DAYS)} days to pay back (its example return is then
-            negative); break-even shows how long. A funding APR is earned on the short alone, so it is not the return on the
-            capital the hedge ties up. Both legs open in one transaction with one signature. Before you sign, Earn reruns
-            the CoinGecko checks on fresh data and checks the quote, price impact, wallet balances, collateral and
+            Buy a coin&apos;s Solana token on Jupiter with USDC. Deposit USDC on Phoenix as margin and short the same
+            amount of the coin&apos;s perpetual there. While shorts are paid, you collect funding every hour. The margin is
+            the size ÷ leverage (1× to {formatInteger(MAX_HEDGE_LEVERAGE)}×, within Phoenix&apos;s live limit for the
+            market), so at 1× a hedge ties up twice its size. Hedges are ranked by return on capital over a{" "}
+            {formatInteger(EXAMPLE_HOLD_DAYS)}-day example hold. The hold is only an example: it never hides or blocks a
+            market, and you can close any time. A funding APR is earned on the short alone, so it isn&apos;t the return on
+            the capital the hedge ties up. Both legs open in one transaction with one signature. Before you sign, Earn
+            reruns the CoinGecko checks on fresh data and checks the quote, price impact, wallet balances, collateral and
             leverage.
           </p>
         </div>
@@ -381,20 +376,21 @@ export default function MethodologyPage() {
         </h2>
         <ul className="mt-2 flex list-disc flex-col gap-2 pl-5 text-sm text-muted-foreground">
           <li>
-            <b className="font-semibold text-foreground">Overview.</b> What FundFlow does, its two strategies, one live
-            featured Cash &amp; carry market (or a note that none qualifies right now) and how it works.
+            <b className="font-semibold text-foreground">Overview.</b> What FundFlow does, its two strategies and one live
+            Cash &amp; carry market, or a note when none qualifies.
           </li>
           <li>
             <b className="font-semibold text-foreground">Scan, Cash &amp; carry.</b> Every Phoenix market whose spot token
-            Jupiter can trade and whose funding APR meets your minimum (5% by default): funding APR, estimated net return on
-            capital after fees over the 7-day example, break-even, risk and the CoinGecko checks, with a watchlist kept in
-            this browser.
+            Jupiter can trade and whose funding APR (7-day average) meets your minimum, 5% by default. Markets stay listed
+            even when fees take longer than the 7-day example to pay back; their example return is then negative and
+            break-even shows how long. Each row shows funding APR, estimated net return on capital after fees, break-even,
+            risk and the CoinGecko checks. Your watchlist is kept in this browser.
           </li>
           <li>
-            <b className="font-semibold text-foreground">Scan, Perp to perp.</b> View-only funding routes: long one venue and
-            short another on the same asset, every route touching at least one of {supportedNames}, with the funding spread,
-            Gross APR per leg (at least 15% by default), a risk grade and how fresh each venue&apos;s data is. Trades open on
-            the venues themselves.
+            <b className="font-semibold text-foreground">Scan, Perp to perp.</b> View-only funding routes: long on one venue,
+            short on another, same asset. Every route touches at least one of {supportedNames}. Each shows the funding
+            spread, Gross APR per leg (at least 15% by default), a risk grade and how fresh each venue&apos;s data is. You
+            open trades on the venues themselves.
           </li>
           <li>
             <b className="font-semibold text-foreground">Earn.</b> One Cash &amp; carry hedge: size, leverage, capital, fees
@@ -402,12 +398,11 @@ export default function MethodologyPage() {
           </li>
           <li>
             <b className="font-semibold text-foreground">Portfolio.</b> Active positions with funding earned, both legs&apos;
-            price PnL, fees, unrealised net PnL, leverage, liquidation price and margin health; closed positions with their
-            realised net PnL (spot result + short result + funding − every fee); a coin an earlier hedge left without its
-            short (&ldquo;Not hedged&rdquo;, with Sell for USDC), idle
-            margin on Phoenix, an hourly equity chart (missing hours are shown as gaps, not filled in), a history of opens,
-            closes and funding payments, and shareable PnL cards built from those figures. Deposits and withdrawals never
-            count as profit.
+            price PnL, fees, unrealised net PnL, leverage, liquidation price and margin health. Closed positions with their
+            realised net PnL (spot result + short result + funding − every fee). A coin an earlier hedge left without its
+            short shows as &ldquo;Not hedged&rdquo;, with Sell for USDC. Also idle margin on Phoenix, an hourly equity
+            chart (missing hours show as gaps), a history of opens, closes and funding payments, and shareable PnL cards
+            built from those figures. Deposits and withdrawals never count as profit.
           </li>
         </ul>
       </section>
@@ -425,7 +420,7 @@ export default function MethodologyPage() {
             CoinGecko lists a Solana mint for the coin. Stocks and ETFs use their xStocks token; anything without a
             Solana token is left out.
           </li>
-          <li>Jupiter lists that exact mint as verified and not suspicious. Tokens are matched by mint address, not ticker.</li>
+          <li>Jupiter lists that exact mint as verified and not suspicious. Tokens are matched by mint address only.</li>
           <li>
             A Jupiter quote to buy {formatUsd(SPOT_PERP_SIZE_USD)} of that mint and sell it back is under{" "}
             {formatInteger(SPOT_QUOTE_MAX_AGE_SECONDS / 3600)} hours old.
@@ -435,7 +430,7 @@ export default function MethodologyPage() {
             Phoenix&apos;s price at the same moment, so the token tracks the same asset as the perp.
           </li>
         </ul>
-        <p className="text-sm text-muted-foreground">Markets that fail a check are left out, not estimated.</p>
+        <p className="text-sm text-muted-foreground">Markets that fail a check are left out and never estimated.</p>
       </section>
 
       <section aria-labelledby="method-scan" className={SECTION}>
@@ -492,7 +487,7 @@ export default function MethodologyPage() {
           <li>
             <b className="font-semibold">{formatInteger(EXAMPLE_HOLD_DAYS)}-day example.</b> Today&apos;s spread on{" "}
             {formatUsd(ROUTE_SIZE_USD)} a leg for {formatInteger(EXAMPLE_HOLD_DAYS)} days, minus both legs&apos; taker fees,
-            shown only with verified fees and enough history. It&apos;s an example, not a forecast.
+            shown only with verified fees and enough history. It&apos;s an example only, never a forecast.
           </li>
           <li>
             <b className="font-semibold">Refresh.</b> The {solanaCount} Solana venues&apos; rates every 30 seconds (their
@@ -544,8 +539,7 @@ export default function MethodologyPage() {
           Every source in detail
         </h2>
         <p className={LEAD}>
-          Market data is from the CoinGecko API, with fees and funding history from Jupiter and the venues. Your balances
-          come from your wallet&apos;s public address.
+          Every API FundFlow calls and how often. Your balances come from your wallet&apos;s public address.
         </p>
         <Suspense fallback={<p className="mb-4 text-sm text-muted-foreground">Checking snapshot health…</p>}>
           <SnapshotHealthLine />
@@ -613,9 +607,9 @@ export default function MethodologyPage() {
           Risk grades
         </h2>
         <p className={LEAD}>
-          Every hedge gets four checks, and four more from CoinGecko. The grade counts the failures, and
-          its tooltip says it in plain words, e.g. &ldquo;B: funding paid 6 of 7 days, exit liquidity $2.1M, peg gap
-          0.3%&rdquo;. A failed check warns you before you sign; it never blocks a hedge.
+          Every hedge gets four checks, plus four from CoinGecko. The grade counts the failures. Its tooltip explains
+          them in plain words, e.g. &ldquo;B: funding paid 6 of 7 days, exit liquidity $2.1M, peg gap 0.3%&rdquo;. A
+          failed check warns you before you sign but never blocks a hedge.
         </p>
         <ul className="mb-4 flex list-disc flex-col gap-1.5 pl-5">
           {CHECKS.map((c) => (
@@ -652,7 +646,7 @@ export default function MethodologyPage() {
 
       <section aria-labelledby="method-execution" className={SECTION}>
         <h2 id="method-execution" className={H2}>
-          What you can do in FundFlow today
+          What FundFlow does today
         </h2>
         <ul className="mt-2 flex list-disc flex-col gap-2 pl-5 text-sm text-muted-foreground">
           <li>
@@ -721,8 +715,8 @@ export default function MethodologyPage() {
           Real transactions
         </h2>
         <p className={LEAD}>
-          Two mainnet transactions FundFlow sent from a real wallet, on Solscan. They were made with an earlier version of
-          FundFlow, before the current atomic open and close.
+          Two mainnet transactions FundFlow sent from a real wallet, on Solscan. Both used an earlier version of FundFlow,
+          before the current atomic open and close.
         </p>
         <ul className="mt-2 flex flex-col gap-1 text-sm">
           {REAL_TRANSACTIONS.map((t) => (
@@ -769,8 +763,8 @@ export default function MethodologyPage() {
               price rise can liquidate it unless you rebalance.
             </li>
             <li>
-              <b className="font-semibold text-foreground">Rates are estimates.</b> APRs are based on past rates and are
-              not a promise of future returns.
+              <b className="font-semibold text-foreground">Rates are estimates.</b> APRs come from past rates and
+              don&apos;t promise future returns.
             </li>
             <li>
               <b className="font-semibold text-foreground">Thin books.</b> Markets under{" "}
@@ -792,8 +786,8 @@ export default function MethodologyPage() {
               <b className="font-semibold text-foreground">You approve every trade</b> in your own wallet.
             </li>
             <li>
-              <b className="font-semibold text-foreground">FundFlow can never move your money.</b> Every deposit, trade
-              and withdrawal is a transaction you sign in your wallet.
+              <b className="font-semibold text-foreground">FundFlow can never move your money.</b> It has no access to
+              your funds without your signature.
             </li>
             <li>
               <b className="font-semibold text-foreground">No keys stored.</b> FundFlow never sees your seed phrase or
@@ -806,7 +800,7 @@ export default function MethodologyPage() {
           </ul>
         </section>
       </div>
-      <p className="text-[13px] text-muted-foreground">Methodology v1 · worked examples use round, hypothetical numbers.</p>
+      <p className="text-[13px] text-muted-foreground">Methodology v1</p>
     </section>
   );
 }

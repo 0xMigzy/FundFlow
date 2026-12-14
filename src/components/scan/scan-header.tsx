@@ -3,7 +3,7 @@ import { PageHeader } from "@/components/page-header";
 
 /** Scan's page header: title and one-line description; each tab shows its own data status. */
 export function ScanHeader() {
-  return <PageHeader title="Scan" subtitle="Discover funding opportunities across perpetual markets and find your next hedge." />;
+  return <PageHeader title="Scan" subtitle="Compare funding rates and find markets worth hedging" />;
 }
 
 /** Scan while its data loads: the header, the tabs' footprint and skeleton rows. */

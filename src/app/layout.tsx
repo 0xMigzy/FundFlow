@@ -32,7 +32,7 @@ export const metadata: Metadata = {
     template: "%s · FundFlow",
   },
   description:
-    "Discover funding opportunities, open price-neutral hedges and track your earnings — all in one place. Built on Solana.",
+    "Find Solana markets where funding pays, then earn it with a price-neutral hedge.",
 };
 
 export const viewport: Viewport = {

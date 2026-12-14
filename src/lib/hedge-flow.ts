@@ -10,9 +10,9 @@ import type { CloseQuote, WithdrawQuote } from "@/lib/hedge-close";
 import type { Leg } from "@/lib/hedge-tx";
 
 export const CANCELLED_MESSAGE = "Cancelled. Nothing was sent.";
-export const EXPIRED_NOTICE = "The quote expired, so here's a fresh one.";
+export const EXPIRED_NOTICE = "The quote expired. Here's a fresh one.";
 export const WALLET_NOT_OPENED = "Your wallet wasn't opened.";
-export const SIGNED_TOO_LATE_NOTICE = "You were in your wallet for a while, so here's a fresh quote. Nothing was sent; sign again.";
+export const SIGNED_TOO_LATE_NOTICE = "The quote expired while your wallet was open. Nothing was sent. Sign again with this fresh quote.";
 /** What an opening or closing transaction promises, shown wherever one is signed. */
 export const ATOMIC_NOTE = "Both legs in one transaction. If any part fails, neither leg executes.";
 /** What a failed transaction can still cost. */
@@ -109,8 +109,8 @@ export function startFlow(flow: FlowName): FlowState {
 /** What a transaction that reverted on-chain means for this flow. */
 export function revertedMessage(flow: FlowName): string {
   return flow === "withdraw"
-    ? "Nothing changed: Solana reverted the transaction. Its network fee was still paid."
-    : "Nothing changed: Solana reverted the whole transaction, so neither leg executed. Its network fee was still paid.";
+    ? "Solana reverted the transaction, so nothing changed. The network fee was still paid."
+    : "Solana reverted the transaction, so neither leg executed. The network fee was still paid.";
 }
 
 export const NOT_LANDED_MESSAGE = "It didn't reach Solana before its quote expired, so nothing changed. Get a fresh quote to try again.";

@@ -110,7 +110,7 @@ export function CarryPanel({ initial }: { initial: EarnData | null }) {
         <span className="inline-flex flex-none items-center gap-1.5">
           <MinAprField label="Funding APR" value={filters.minApr} onChange={(minApr) => onFilters({ minApr })} presets={MIN_APR_PRESETS} />
           <InfoTip label="About the minimum funding APR">
-            Lists only markets whose funding APR (the 7-day average on the short, not a return) is at least this.
+            Show only markets whose funding APR (7-day average) is at least this.
           </InfoTip>
         </span>
         <ToggleChip on={filters.watchOnly} onChange={(watchOnly) => onFilters({ watchOnly })} title="Watchlist only">
@@ -122,7 +122,7 @@ export function CarryPanel({ initial }: { initial: EarnData | null }) {
           <ToggleChip on={filters.hedgeableOnly} onChange={(hedgeableOnly) => onFilters({ hedgeableOnly })}>
             Hedgeable only
           </ToggleChip>
-          <InfoTip label="What hedgeable means">Nothing flags the market right now: its Phoenix book isn&apos;t thin, funding hasn&apos;t flipped in the last day, and its market is open.</InfoTip>
+          <InfoTip label="What hedgeable means">No warnings right now: the Phoenix book isn&apos;t thin, funding hasn&apos;t flipped in the last day, and the market is open.</InfoTip>
         </span>
         <span className="flex flex-none items-center xl:ml-auto">
           <ChoiceMenu
@@ -140,7 +140,7 @@ export function CarryPanel({ initial }: { initial: EarnData | null }) {
         <CarryTable rows={shown} sort={sort} onSort={setSort} expanded={expanded} onToggle={toggle} watched={watchlist.keys} onStar={watchlist.toggle} />
       )}
       <p className="text-[13px] text-pretty text-muted-foreground">
-        Est. Net ROC assumes {formatUsd(DEFAULT_SIZE_USD)} per leg at 1×, Phoenix taker fees plus spread and a Jupiter round trip, over a{" "}
+        Est. Net ROC assumes {formatUsd(DEFAULT_SIZE_USD)} per leg at 1×, Phoenix taker fees and spread, a Jupiter round trip and a{" "}
         {formatInteger(EXAMPLE_HOLD_DAYS)}-day example hold.
       </p>
     </section>
@@ -160,12 +160,12 @@ function CarryEmpty({
   onFilters: (next: Partial<CarryFilters>) => void;
 }) {
   if (data.rows.length === 0) {
-    return <EmptyState>No Phoenix market can be hedged with a verified Jupiter spot token right now. Markets show up here as soon as one can.</EmptyState>;
+    return <EmptyState>No Phoenix market has a verified Jupiter spot token to hedge with right now.</EmptyState>;
   }
   if (filters.watchOnly && watched.length === 0) {
     return (
       <EmptyState action={{ label: "Show all markets", onClick: () => onFilters({ watchOnly: false }) }}>
-        Nothing on your watchlist yet. Tap the star next to a market to add it.
+        Your watchlist is empty. Star a market to add it.
       </EmptyState>
     );
   }

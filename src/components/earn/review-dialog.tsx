@@ -135,14 +135,14 @@ export function ReviewDialog({
         <DialogHeader>
           <DialogTitle>Review hedge: {row.asset.symbol}</DialogTitle>
           <DialogDescription>
-            {formatUsd(amountUsd)} per leg at {formatLeverage(leverage)} · USDC margin. Live checks first, then the transaction.
+            {formatUsd(amountUsd)} per leg at {formatLeverage(leverage)} · USDC margin
           </DialogDescription>
         </DialogHeader>
 
         {stage === "checks" ? (
           <>
-            <CheckSection title="CoinGecko market checks" note="From a fresh market data fetch, at this size." checks={market} />
-            <CheckSection title="Execution checks" note="Jupiter, Phoenix and Solana, for your wallet at this size." checks={execution} />
+            <CheckSection title="CoinGecko market checks" note="Fresh data at this size" checks={market} />
+            <CheckSection title="Execution checks" note="Jupiter, Phoenix and Solana, for your wallet" checks={execution} />
 
             <div aria-live="polite" className="flex flex-col gap-2 text-sm">
               {verdict.state === "checking" && <p className="text-muted-foreground">Waiting for the remaining checks…</p>}
@@ -167,12 +167,12 @@ export function ReviewDialog({
                     className="mt-0.5 size-5 shrink-0 accent-primary"
                   />
                   <span>
-                    I&apos;ve read the {verdict.warnings.length === 1 ? "warning" : `${verdict.warnings.length} warnings`} and missing data above (
-                    {verdict.warnings.map((w) => w.label).join(", ")}) and want to continue.
+                    I&apos;ve read the {verdict.warnings.length === 1 ? "warning" : `${verdict.warnings.length} warnings`} above (
+                    {verdict.warnings.map((w) => w.label).join(", ")}) and want to continue
                   </span>
                 </label>
               )}
-              {verdict.state === "clear" && <p className="font-medium text-positive">Every check that can run now passed.</p>}
+              {verdict.state === "clear" && <p className="font-medium text-positive">Every check that can run now passed</p>}
             </div>
 
             <DialogFooter className="-mx-5 -mb-5 p-4">
@@ -183,7 +183,7 @@ export function ReviewDialog({
                 </Button>
               ) : (
                 <Button className="h-11" disabled={!canContinue} onClick={() => setStage("transaction")}>
-                  Continue to transaction review
+                  Continue
                 </Button>
               )}
             </DialogFooter>
@@ -289,7 +289,7 @@ function TransactionReview({
           <p className="font-medium tabular-nums">
             Short ≈ {tokens} at {formatLeverage(leverage)}, {formatUsd(fees.marginUsd)} USDC margin
           </p>
-          <p className="text-xs text-muted-foreground">In whole lots, rounded down; it fills completely or the whole transaction fails.</p>
+          <p className="text-xs text-muted-foreground">Whole lots, rounded down. Fills completely or not at all.</p>
         </li>
       </ol>
 
@@ -313,9 +313,9 @@ function TransactionReview({
       <div className="flex flex-col gap-1.5 rounded-md bg-muted p-3 text-sm text-pretty">
         <p className="font-semibold">{ATOMIC_NOTE}</p>
         <ul className="list-disc pl-5 text-[13px] text-muted-foreground">
-          <li>Signing rebuilds it with a fresh quote and simulates it again; your wallet opens only if that passes.</li>
+          <li>Signing gets a fresh quote and simulates again. Your wallet opens only if that passes.</li>
           <li>{NETWORK_FEE_NOTE}</li>
-          <li>Funding can flip: then the short pays instead of earning.</li>
+          <li>Funding can flip, and then the short pays.</li>
           <li>
             {p.liquidation
               ? `A rise to about ${formatUsd(p.liquidation.priceUsd)} liquidates the short at ${formatLeverage(leverage)}.`
@@ -326,15 +326,15 @@ function TransactionReview({
 
       <label className="flex min-h-11 cursor-pointer items-start gap-2.5 text-sm font-medium">
         <input type="checkbox" checked={confirmed} onChange={(e) => setConfirmed(e.target.checked)} className="mt-0.5 size-5 shrink-0 accent-primary" />
-        I&apos;ve reviewed the transaction and the risks above.
+        I&apos;ve reviewed the transaction and its risks
       </label>
 
       <DialogFooter className="-mx-5 -mb-5 p-4">
         <Button variant="outline" className="h-11" onClick={onBack}>
-          Back to checks
+          Back
         </Button>
         <Button className="h-11" disabled={!confirmed} onClick={onContinue}>
-          Continue to sign
+          Continue
         </Button>
       </DialogFooter>
     </section>

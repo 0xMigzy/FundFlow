@@ -43,7 +43,7 @@ export function ChecksCell({ lines }: { lines: readonly CheckLine[] }) {
             </li>
           ))}
         </ul>
-        <p>They run again live before you sign.</p>
+        <p>Checks run again live before you sign.</p>
       </TooltipContent>
     </Tooltip>
   );

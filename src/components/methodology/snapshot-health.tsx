@@ -34,7 +34,7 @@ export async function SnapshotHealthLine() {
           hours recorded.
         </>
       )}{" "}
-      Taken hourly by an external cron, with GitHub Actions as a backup; hours without one are left as gaps.
+      Snapshots run hourly from an external cron, with GitHub Actions as a backup. Missed hours stay as gaps.
     </p>
   );
 }

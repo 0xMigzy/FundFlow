@@ -43,7 +43,7 @@ export function Equity({ view }: { view: PortfolioPayload }) {
             )}
           >
             {change === null || !first
-              ? "Equity history starts with the next hourly snapshot."
+              ? "Chart starts at the next hourly snapshot"
               : `${formatUsdFine(change, { signed: true })} (${formatPercent(change / first.equityUsd, { signed: true, decimals: 2 })}) ${spec.since}`}
           </p>
         </div>
@@ -105,12 +105,12 @@ function rowLinks(row: Exclude<HistoryRow, { kind: "funding" }>): { signature: s
 
 export function History({ rows }: { rows: WithLogo<HistoryRow>[] }) {
   if (rows.length === 0) {
-    return <p className={cn(BOX, "p-6 text-muted-foreground")}>Nothing yet. Positions you open with FundFlow and Phoenix funding payments show here.</p>;
+    return <p className={cn(BOX, "p-6 text-muted-foreground")}>No history yet. Your trades and funding payments show here.</p>;
   }
   return (
     <div role="region" aria-label="History table, scrolls sideways" tabIndex={0} className={cn(BOX, "relative overflow-x-auto")}>
       <table className={cn(TABLE, "min-w-[760px]")}>
-        <caption className="sr-only">Positions opened, closed and sold back with FundFlow, and Phoenix funding payments, newest first.</caption>
+        <caption className="sr-only">Trades and funding payments, newest first.</caption>
         <thead>
           <tr>
             <th scope="col" className={TH}>

@@ -137,7 +137,7 @@ export function Ticket({
         </div>
         {amountUsd === null && (
           <p id={`${ids}-amount-error`} className="text-[13px] text-destructive">
-            Enter an amount above $0, up to $10,000,000.
+            Enter an amount above $0, up to $10,000,000
           </p>
         )}
         <div role="group" aria-label="Quick sizes" className="grid grid-cols-4 gap-1.5">
@@ -176,7 +176,7 @@ export function Ticket({
             </dd>
           </div>
           <p className="text-xs text-muted-foreground text-pretty">
-            Short {symbol}-PERP on Phoenix (whole lots, rounded down) and buy the same notional of {symbol} on Jupiter.{" "}
+            The buy matches the short&apos;s notional.{" "}
             {ATOMIC_NOTE}
           </p>
         </dl>
@@ -223,11 +223,11 @@ export function Ticket({
               <Flash>{formatPercent(q.priceImpactPct, { signed: true, decimals: 2 })}</Flash>
             )}
           </Line>
-          <Line label="Slippage tolerance" tip="The most the swap and the short may slip when built; past it the transaction fails and nothing happens.">
+          <Line label="Slippage tolerance" tip="The most the swap and the short may slip; past it the transaction fails.">
             {formatPercent(slippageBps / 10_000, { decimals: 2 })}
           </Line>
           <p className="px-3 py-2 text-xs text-muted-foreground text-pretty">
-            Solana&apos;s network fee comes on top, in SOL, and is shown before you sign. {NETWORK_FEE_NOTE}
+            Plus Solana&apos;s network fee in SOL, shown before you sign. {NETWORK_FEE_NOTE}
           </p>
         </dl>
       </section>
@@ -256,7 +256,7 @@ export function Ticket({
           <Line label="Break-even">
             <Flash>{amountUsd === null ? DASH : breakEven === null ? "Not at this funding" : formatDecimalDays(breakEven)}</Flash>
           </Line>
-          <p className="px-3 py-2 text-xs text-muted-foreground">Not a lock-up: you can close any time. Funding changes every hour and can flip.</p>
+          <p className="px-3 py-2 text-xs text-muted-foreground">No lock-up: close any time.</p>
         </dl>
       </section>
 
@@ -267,7 +267,7 @@ export function Ticket({
           Trade on Phoenix
         </TradeLink>
       )}
-      <p className="-mt-2 text-center text-xs text-muted-foreground">No wallet needed to explore. Reviewing runs live checks before anything is signed.</p>
+      <p className="-mt-2 text-center text-xs text-muted-foreground">Review runs live checks before you sign</p>
     </section>
   );
 }

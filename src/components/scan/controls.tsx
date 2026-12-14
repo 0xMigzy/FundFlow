@@ -184,7 +184,7 @@ export function RefreshWarning({ fetchedAt, refreshing, onRetry }: { fetchedAt: 
         <time dateTime={new Date(fetchedAt).toISOString()} suppressHydrationWarning className="tabular-nums">
           {new Date(fetchedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
         </time>
-        ; it may be out of date.
+        .
       </p>
       <button
         type="button"

@@ -72,7 +72,7 @@ export function ScanFiltersBar({
       <span className="inline-flex flex-none items-center gap-1.5">
         <MinAprField label="Gross APR" value={filters.minApr} onChange={(minApr) => onFilters({ minApr })} presets={MIN_APR_PRESETS} />
         <InfoTip label="About the minimum Gross APR">
-          Lists only routes whose funding spread, annualised per leg before fees, is at least this. A market&apos;s best route is the best one meeting it.
+          Show only routes whose Gross APR is at least this. Each market shows its best route that qualifies.
         </InfoTip>
       </span>
       <span className="inline-flex flex-none items-center gap-1.5">

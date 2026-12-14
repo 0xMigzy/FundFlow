@@ -32,7 +32,7 @@ export function ReviewHedgeButton({
   if (activation === "inactive") {
     return (
       <a href={PHOENIX_ACTIVATE_URL} target="_blank" rel="noopener noreferrer" className={cn(ACTION, "border border-input hover:bg-muted")}>
-        Activate on Phoenix first
+        Activate on Phoenix
         <span className="sr-only"> to hedge {symbol} (opens in a new tab)</span>
         <span aria-hidden="true">↗</span>
       </a>
@@ -48,10 +48,10 @@ export function ReviewHedgeButton({
       className={cn(ACTION, "bg-primary text-primary-foreground transition-colors duration-200 hover:bg-primary/90 disabled:opacity-50")}
     >
       {connect ? (
-        "Connect wallet to review"
+        "Connect wallet"
       ) : (
         <span>
-          Review hedge<span className="sr-only"> on {symbol}</span>
+          Review<span className="sr-only"> the {symbol} hedge</span>
         </span>
       )}
     </button>

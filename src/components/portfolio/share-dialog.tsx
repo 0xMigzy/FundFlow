@@ -77,7 +77,7 @@ export function ShareDialog({
       setTimeout(() => URL.revokeObjectURL(url), 1_000);
       toast.success("Image saved", { description: fileName });
     } catch {
-      toast.error("Couldn't save the image.");
+      toast.error("Couldn't save the image");
     }
   };
 
@@ -88,7 +88,7 @@ export function ShareDialog({
       await navigator.clipboard.write([new ClipboardItem({ "image/png": pngOf(canvas) })]);
       toast.success("Image copied");
     } catch {
-      toast.error("Your browser didn't allow copying the image. Export it instead.");
+      toast.error("Couldn't copy the image. Export it instead.");
     }
   };
 
@@ -97,13 +97,13 @@ export function ShareDialog({
       await navigator.clipboard.writeText(caption);
       toast.success("Caption copied");
     } catch {
-      toast.error("Your browser didn't allow copying. Select the caption and copy it.");
+      toast.error("Couldn't copy. Select the caption and copy it by hand.");
     }
   };
 
   const set = (key: keyof ShareToggles) => (on: boolean) => setToggles((t) => ({ ...t, [key]: on }));
   const options: { key: keyof ShareToggles; label: string; hidden?: boolean }[] = [
-    { key: "pnl", label: "Dollar earnings" },
+    { key: "pnl", label: "Net earnings" },
     { key: "capital", label: "Capital deployed" },
     { key: "held", label: "Time held" },
     { key: "leverage", label: "Leverage", hidden: subject.leverage === null },
@@ -113,9 +113,9 @@ export function ShareDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto duration-200 sm:max-w-3xl">
         <DialogHeader>
-          <DialogTitle>Share PnL</DialogTitle>
+          <DialogTitle>Share</DialogTitle>
           <DialogDescription>
-            {subject.symbol ? `Your ${subject.symbol} position` : "Your portfolio"}, from FundFlow&apos;s records and Phoenix. The card never shows your wallet.
+            {subject.symbol ? `Your ${subject.symbol} position` : "Your portfolio"}. The card never shows your wallet.
           </DialogDescription>
         </DialogHeader>
         <canvas
@@ -161,7 +161,7 @@ export function ShareDialog({
               </Button>
             </div>
             <p className="text-xs text-muted-foreground text-pretty">
-              X doesn&apos;t attach the image for you: {copyImage ? "copy or export it" : "export it (this browser can't copy images)"} first, then add it to your post.
+              X won&apos;t attach the image. {copyImage ? "Copy or export it" : "Export it"} first, then add it to your post.
             </p>
           </div>
         </div>

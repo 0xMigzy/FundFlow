@@ -22,7 +22,7 @@ export function EarnHeader({ fetchedAt }: { fetchedAt: number | null }) {
       </NavLink>
       <PageHeader
         title="Earn"
-        subtitle="Size, check and open one Cash & carry hedge: buy on Jupiter, short on Phoenix."
+        subtitle="Size, check and open a Cash & carry hedge"
         status={<DataStatus fetchedAt={fetchedAt} staleAfterMs={STALE_AFTER_MS} label="Phoenix perps" />}
       />
     </div>

@@ -23,7 +23,7 @@ export function ClosedPositions({ view, onShare }: { view: PortfolioPayload; onS
     return (
       <div className={cn(BOX, "flex flex-col gap-1 p-6")}>
         <p className="font-medium">No closed positions</p>
-        <p className="text-muted-foreground text-pretty">Positions you close with FundFlow show here with what they realised: both legs, funding and fees.</p>
+        <p className="text-muted-foreground text-pretty">Closed positions show here with their realised PnL.</p>
       </div>
     );
   }
@@ -31,7 +31,7 @@ export function ClosedPositions({ view, onShare }: { view: PortfolioPayload; onS
     <div className="flex flex-col gap-2">
       <div className={cn(BOX, "overflow-x-auto")}>
         <table className={cn(TABLE, "min-w-[1000px]")}>
-          <caption className="sr-only">Closed positions: the spot bought on Jupiter and sold back, the short on Phoenix and bought back, funding and fees.</caption>
+          <caption className="sr-only">Closed positions: both legs, funding and fees.</caption>
           <thead>
             <tr>
               <th scope="col" className={TH}>

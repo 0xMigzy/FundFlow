@@ -64,7 +64,7 @@ function fundingCheck(row: NonNullable<MarketReviewInput["row"]>): ReviewCheck {
   const now = formatPercent(fundingAprFromHourlyRate(row.hourlyRate));
   const label = "Funding pays the short";
   if (row.avgHourlyRate <= 0) {
-    return { key: "funding", label, status: "failed", detail: `The 7-day average is ${average} APR: the short would pay funding, not earn it.` };
+    return { key: "funding", label, status: "failed", detail: `The 7-day average is ${average} APR: the short would pay funding.` };
   }
   if (row.hourlyRate < 0) {
     return { key: "funding", label, status: "warning", detail: `${average} APR on the 7-day average, but ${now} now: shorts are paying this hour.` };
@@ -300,7 +300,7 @@ function fundsChecks(input: ExecutionReviewInput): ReviewCheck[] {
 }
 
 function leverageCheck(input: ExecutionReviewInput): ReviewCheck {
-  const label = "Leverage within Phoenix's limit";
+  const label = "Leverage limit";
   const lev = formatLeverage(input.leverage);
   if (input.leverage > input.marketMax) {
     return { key: "leverage", label, status: "failed", detail: `${lev} is over the ${formatLeverage(input.marketMax)} Phoenix allows at this size.` };

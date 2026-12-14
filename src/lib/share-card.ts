@@ -146,7 +146,7 @@ export function shareCard(subject: ShareSubject, toggles: ShareToggles): ShareCa
     tone: toneOf(toggles.pnl ? subject.netPnlUsd : pnlReturn(subject.netPnlUsd, subject.capitalUsd)),
     subline: toggles.pnl && roc !== null ? `${roc} ROC` : null,
     stats,
-    note: subject.fundingPending ? "Excludes funding Phoenix hasn't reported yet" : null,
+    note: subject.fundingPending ? "Excludes funding Phoenix hasn't reported" : null,
     curve: subject.curve.length >= MIN_CURVE_POINTS ? subject.curve : null,
   };
 }
@@ -174,7 +174,7 @@ export function shareCaption(subject: ShareSubject, toggles: ShareToggles, host:
     ]
       .filter(Boolean)
       .join(" ") + ".";
-  return [lead, sentence, "Powered by Solana.", host].filter(Boolean).join(" ");
+  return [lead, sentence, host].filter(Boolean).join(" ");
 }
 
 /** X's compose page with `caption` filled in (X can't take an image this way). */

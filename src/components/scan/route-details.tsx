@@ -28,7 +28,7 @@ const DASH = (
 );
 
 export const GROSS_APR_NOTE =
-  "Gross APR is per leg: gross annualised funding on one leg's notional. Both legs need margin, so the return on total capital at 1× is about half. Before trading fees, slippage, borrowing costs and collateral requirements.";
+  "Funding spread annualised on one leg's size. Both legs need margin, so the return on total capital at 1× is about half. Before trading fees, slippage, borrowing costs and collateral requirements.";
 
 function Figure({ label, hint, children }: { label: string; hint?: string; children: React.ReactNode }) {
   return (
@@ -65,13 +65,13 @@ function RouteSummary({ row }: { row: ScanRowView }) {
       <Stat label="Best Gross APR" scope="Best route, per leg">
         <SignedRate value={best.grossApr} />
       </Stat>
-      <Stat label="Eligible routes" scope="This market, current venues and filters">
+      <Stat label="Eligible routes" scope="With current venues and filters">
         {formatInteger(routes.length)}
       </Stat>
-      <Stat label="Open interest" scope={oi ? `Aggregate, ${venueCount(oi.count)}` : "Aggregate · not reported"}>
+      <Stat label="Open interest" scope={oi ? `Across ${venueCount(oi.count)}` : "Not reported"}>
         {oi ? formatCompactUsd(oi.total) : DASH}
       </Stat>
-      <Stat label="24h volume" scope={volume ? `Aggregate, ${venueCount(volume.count)}` : "Aggregate · not reported"}>
+      <Stat label="24h volume" scope={volume ? `Across ${venueCount(volume.count)}` : "Not reported"}>
         {volume ? formatCompactUsd(volume.total) : DASH}
       </Stat>
     </dl>
@@ -190,10 +190,10 @@ function LegFacts({ side, leg, assetSymbol, venues }: { side: "Long" | "Short"; 
         <Figure label="24h volume">
           {leg.volume24hUsd === null ? DASH : formatCompactUsd(leg.volume24hUsd)}
         </Figure>
-        <Figure label="Entry and exit liquidity" hint="Bid-ask spread">
+        <Figure label="Bid-ask spread" hint="Lower is cheaper to enter and exit">
           {leg.spreadPercent === null ? DASH : `${leg.spreadPercent.toFixed(3)}%`}
         </Figure>
-        <Figure label="Taker fee" hint={leg.takerFeeBps === null ? "Not verified by FundFlow" : `${venue.name} fee schedule`}>
+        <Figure label="Taker fee" hint={leg.takerFeeBps === null ? "Not verified" : `${venue.name} fee schedule`}>
           {leg.takerFeeBps === null ? DASH : formatBps(leg.takerFeeBps)}
         </Figure>
         <Figure label="Funding history" hint="Stored hourly">
@@ -217,7 +217,7 @@ function MedianComparison({ market, route, venues }: { market: ScanMarket; route
       <h4 className="text-xs font-medium text-muted-foreground">Cross-venue comparison</h4>
       {median === null ? (
         <p className="text-muted-foreground">
-          No market median: fewer than three ranked venues report funding on {market.asset.symbol}, so there&apos;s nothing to compare against.
+          No market median: fewer than three ranked venues report funding on {market.asset.symbol}.
         </p>
       ) : (
         <>
@@ -264,10 +264,10 @@ function SelectedRoute({ market, route, venues, titleId }: { market: ScanMarket;
       </div>
 
       <dl className="divide-y text-[13px]">
-        <Figure label="Funding spread / 8h" hint="Short leg minus long leg, both normalised to 8h">
+        <Figure label="Funding spread / 8h" hint="Short minus long">
           <SignedRate value={route.spread8h} decimals={RATE_DECIMALS} />
         </Figure>
-        <Figure label="Gross APR, per leg" hint="≈ half on total capital at 1×, before fees">
+        <Figure label="Gross APR, per leg" hint="Before fees">
           <span className="inline-flex items-center gap-1.5">
             <SignedRate value={route.grossApr} className="font-semibold" />
             <InfoTip label="About Gross APR">{GROSS_APR_NOTE}</InfoTip>
@@ -335,7 +335,7 @@ function SelectedRoute({ market, route, venues, titleId }: { market: ScanMarket;
             ))}
           </ul>
         )}
-        <p className="text-xs text-muted-foreground">Lower risk means fewer warning signs, never no risk.</p>
+        <p className="text-xs text-muted-foreground">Lower risk means fewer warning signs, not zero risk.</p>
       </section>
 
       <MedianComparison market={market} route={route} venues={venues} />

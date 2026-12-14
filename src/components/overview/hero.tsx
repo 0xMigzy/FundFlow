@@ -1,10 +1,7 @@
-import Image from "next/image";
-import { Suspense } from "react";
 import { ArrowRight } from "lucide-react";
 import { cn } from "cn";
 
 import { NavLink } from "@/components/nav-link";
-import { SolanaLogo } from "@/components/site-footer";
 import { buttonVariants } from "@/components/ui/button";
 import { formatInteger } from "@/lib/math";
 import { SUPPORTED_VENUE_IDS } from "@/lib/scan-routes";
@@ -32,14 +29,14 @@ export function Hero({ featured }: { featured: React.ReactNode }) {
           Capture funding. <span className="text-muted-foreground">Hedge your exposure.</span>
         </h1>
         <p className="max-w-[520px] text-lg text-pretty text-muted-foreground max-sm:text-base">
-          Discover funding opportunities, open price-neutral hedges and track your earnings — all in one place.
+          Find markets where funding pays, then earn it with the price risk hedged.
         </p>
         <div className="flex flex-col items-start gap-2">
           <NavLink href="/scan?tab=carry" className={cn(buttonVariants(), "group h-11 gap-2 px-5 text-[15px]")}>
-            Explore opportunities
+            Scan markets
             <ArrowRight aria-hidden="true" className="size-4 transition-transform duration-200 group-hover:translate-x-0.5" />
           </NavLink>
-          <p className="text-[13px] text-muted-foreground">No wallet required to explore.</p>
+          <p className="text-[13px] text-muted-foreground">No wallet needed</p>
         </div>
         <dl className="grid w-full max-w-[560px] grid-cols-3 gap-px overflow-hidden rounded-lg border bg-border shadow-sm">
           {STATS.map((s) => (
@@ -51,18 +48,6 @@ export function Hero({ featured }: { featured: React.ReactNode }) {
         </dl>
         <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[13px] text-muted-foreground">
           <span>Spot on Jupiter · perps on Phoenix</span>
-          <span aria-hidden="true">·</span>
-          <span className="inline-flex items-center gap-1.5">
-            <Image src="/coingecko-symbol-64.png" alt="" width={16} height={16} className="size-4" />
-            Data by CoinGecko
-          </span>
-          <span aria-hidden="true">·</span>
-          <span className="inline-flex items-center gap-1.5">
-            <Suspense>
-              <SolanaLogo />
-            </Suspense>
-            Built on Solana
-          </span>
         </p>
       </div>
       {featured}

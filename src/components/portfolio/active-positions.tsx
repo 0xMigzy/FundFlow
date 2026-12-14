@@ -162,11 +162,11 @@ function PositionCard({
               variant="outline"
               className="h-9 max-sm:h-11"
               disabled={!share}
-              title={share ? undefined : "Shown once both legs are priced"}
+              title={share ? undefined : "Available once both legs are priced"}
               onClick={() => share && onShare({ subject: share, logoUrl: card.logoUrl })}
             >
               <Share2 aria-hidden="true" />
-              Share PnL<span className="sr-only"> for {symbol}</span>
+              Share<span className="sr-only"> {symbol} PnL</span>
             </Button>
             <DropdownMenu>
               <DropdownMenuTrigger render={<Button variant="outline" className="h-9 max-sm:h-11" />}>
@@ -188,7 +188,7 @@ function PositionCard({
                       )}
                       {idle !== null && (
                         <DropdownMenuItem className="max-sm:min-h-11" onClick={() => onAction({ kind: "withdraw" })}>
-                          Withdraw idle margin ({formatUsdFine(idle)})
+                          Withdraw unused margin ({formatUsdFine(idle)})
                         </DropdownMenuItem>
                       )}
                     </DropdownMenuGroup>
@@ -217,7 +217,7 @@ function PositionCard({
       <dl className="grid grid-cols-6 gap-x-4 gap-y-3 px-4 py-3 max-lg:grid-cols-3 max-sm:grid-cols-2">
         <Detail term="Net PnL (unrealised)" tone={toneOf(card.netPnlUsd)}>
           <span className="text-base font-semibold">
-            {card.netPnlUsd === null ? <Missing reason="A price or the short is missing" /> : formatUsdFine(card.netPnlUsd, { signed: true })}
+            {card.netPnlUsd === null ? <Missing reason="Missing a price or the short" /> : formatUsdFine(card.netPnlUsd, { signed: true })}
           </span>
           <span className="block text-xs text-muted-foreground">
             {card.netReturn === null ? "ROC once priced" : `${formatPercent(card.netReturn, { signed: true, decimals: 2 })} ROC`}
@@ -241,7 +241,7 @@ function PositionCard({
         </Detail>
         <Detail term="Leverage">
           <span className={cn("text-base font-semibold", card.leverage !== null && leverageTone(Math.round(card.leverage)))}>
-            {card.leverage === null ? <Missing reason="No margin on Phoenix for it" /> : formatLeverage(card.leverage)}
+            {card.leverage === null ? <Missing reason="No Phoenix margin" /> : formatLeverage(card.leverage)}
           </span>
           <span className="block text-xs text-muted-foreground">
             {card.liquidationRise === null || !short?.liquidationUsd
@@ -277,9 +277,9 @@ function PositionCard({
             <Detail term="Collateral (USDC margin)">{formatUsdFine(card.marginUsd)}</Detail>
             <Detail term="Trading fees">{formatUsdFine(-card.feesUsd)}</Detail>
             <Detail term="Funding pays back fees in">
-              {card.breakEvenDays === null ? "Not at today's rate" : card.breakEvenDays === 0 ? "Paid back" : formatDecimalDays(card.breakEvenDays)}
+              {card.breakEvenDays === null ? "Never at today's rate" : card.breakEvenDays === 0 ? "Paid back" : formatDecimalDays(card.breakEvenDays)}
             </Detail>
-            <Detail term="Yearly return so far">{card.returnOnCapital === null ? "After a full day" : `${formatPercent(card.returnOnCapital)} a year, funding after fees`}</Detail>
+            <Detail term="Yearly return so far">{card.returnOnCapital === null ? "After a full day" : `${formatPercent(card.returnOnCapital)} a year after fees`}</Detail>
             <Detail term="Net delta">
               {card.netDeltaUnits >= 0 ? "+" : "−"}
               {tokens(Math.abs(card.netDeltaUnits))} {symbol}

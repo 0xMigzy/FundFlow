@@ -78,18 +78,18 @@ export function OpenPreview({
         <Leg term="Buy on Jupiter">
           ≈ {tokens} {symbol} for {usdc(quote.usdcInUnits)} USDC
           <Sub>
-            At least {minTokens} {symbol}, or the whole transaction fails. Price impact{" "}
+            At least {minTokens} {symbol}, or the transaction fails. Price impact{" "}
             {formatPercent(quote.priceImpactPct, { decimals: 2 })}. {quote.route === "direct" ? "Straight from USDC to the token." : "Through more than one pool."}
           </Sub>
         </Leg>
         <Leg term="Margin on Phoenix">
-          {deposit > BigInt(0) ? `Deposit ${usdc(quote.depositUnits)} USDC` : "Margin covered by idle USDC already on Phoenix"}
+          {deposit > BigInt(0) ? `Deposit ${usdc(quote.depositUnits)} USDC` : "Covered by free Phoenix collateral"}
           <Sub>Margin needed: {usdc(quote.marginUnits)} USDC.</Sub>
         </Leg>
         <Leg term="Short on Phoenix">
           {quote.baseUnits} {quote.symbol}-PERP at ≈ {formatUsd(quote.markPriceUsd)}
           <Sub>
-            Fills completely at {formatUsd(quote.priceLimitUsd)} or better, or the whole transaction fails.{" "}
+            Fills completely at {formatUsd(quote.priceLimitUsd)} or better, or the transaction fails.{" "}
             <span className={leverageTone(quote.leverage)}>
               {formatLeverage(quote.leverage)} leverage. Liquidation at{" "}
               {quote.liquidation === null

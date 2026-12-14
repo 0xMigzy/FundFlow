@@ -334,7 +334,7 @@ export function ComparisonVenuePicker({
           <DialogHeader className="pr-10">
             <DialogTitle>Comparison venues</DialogTitle>
             <DialogDescription>
-              Venues a route can pair with a supported hedge venue.
+              Venues to pair with a hedge venue
             </DialogDescription>
           </DialogHeader>
           {panel("flex-1")}

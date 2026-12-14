@@ -31,11 +31,11 @@ import { earnHref } from "@/lib/overview-model";
 import type { SpotRow } from "@/lib/scanner-model";
 
 export const FUNDING_APR_TIP =
-  "Gross funding the short earns on its notional, annualised from the 7-day average of Phoenix's hourly funding (the current rate without history). Not a return: the hedge also ties up the spot, and fees come off.";
+  "Yearly funding the short earns on its size, from the 7-day average of Phoenix's hourly rate (the current rate if there's no history). Before fees, and not your return: the hedge also holds the spot.";
 export const NET_ROC_TIP = `Estimated yearly return on capital (the spot plus USDC margin at 1×) after round-trip fees, from a ${formatInteger(EXAMPLE_HOLD_DAYS)}-day example hold at the 7-day average funding. Illustrative, not a guarantee; you don't have to hold ${formatInteger(EXAMPLE_HOLD_DAYS)} days.`;
-const ROC_SUB = `after fees · ${formatInteger(EXAMPLE_HOLD_DAYS)}-day example`;
+const ROC_SUB = "after fees";
 const RISK_TIP =
-  "From FundFlow's grade: funding history, liquidity and the CoinGecko checks (will it last, exit liquidity, entry basis, stock peg). Lower risk means fewer warning signs, never no risk.";
+  "FundFlow's grade from funding history, liquidity and the CoinGecko checks. Lower risk means fewer warning signs, not zero risk.";
 
 const toneOf = (v: number | null) => (v === null ? undefined : v > 0 ? ("text-positive" as const) : v < 0 ? ("text-destructive" as const) : undefined);
 const percentOrDash = (v: number | null) => (v === null ? "—" : formatPercent(v, { signed: v < 0 }));
@@ -116,7 +116,7 @@ function CarryDetails({ row }: { row: SpotRow }) {
   return (
     <div className="flex flex-col gap-4 text-sm">
       <dl className="grid grid-cols-2 gap-3 md:grid-cols-5">
-        <Fact label="Funding APR now" hint="Phoenix's current hourly rate">
+        <Fact label="Funding APR now" hint="Current Phoenix rate">
           <span className={toneOf(row.apr)}>{formatPercent(row.apr, { signed: true })}</span>
         </Fact>
         <Fact label="Round-trip cost" hint={`On ${size} per leg`}>

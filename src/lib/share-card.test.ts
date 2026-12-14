@@ -58,7 +58,7 @@ describe("shareCard", () => {
     const card = shareCard({ ...subject, symbol: null, leverage: null, fundingPending: true }, DEFAULT_SHARE_TOGGLES);
     expect(card.title).toBe("Portfolio · Cash & carry");
     expect(card.stats.map((s) => s.label)).toEqual(["Capital", "Time held"]);
-    expect(card.note).toBe("Excludes funding Phoenix hasn't reported yet");
+    expect(card.note).toBe("Excludes funding Phoenix hasn't reported");
   });
 
   it("charts funding only from enough real payments", () => {
@@ -74,19 +74,19 @@ describe("shareCard", () => {
 describe("shareCaption", () => {
   it("says the shown metrics in one post", () => {
     expect(shareCaption(subject, DEFAULT_SHARE_TOGGLES, "fundflow.app")).toBe(
-      "Collecting SOL funding with cash & carry on FundFlow. +$128.40 net (+1.28% return on capital) on $10,000 at 1× over 30 days. Powered by Solana. fundflow.app"
+      "Collecting SOL funding with cash & carry on FundFlow. +$128.40 net (+1.28% return on capital) on $10,000 at 1× over 30 days. fundflow.app"
     );
   });
 
   it("leaves out every hidden metric", () => {
     const caption = shareCaption({ ...subject, status: "closed", netPnlUsd: -43 }, { ...hidden, held: true }, null);
-    expect(caption).toBe("Collected SOL funding with cash & carry on FundFlow. −0.43% return on capital over 30 days. Powered by Solana.");
+    expect(caption).toBe("Collected SOL funding with cash & carry on FundFlow. −0.43% return on capital over 30 days.");
     expect(caption).not.toContain("$");
   });
 
   it("flags a net figure missing its pending funding", () => {
     expect(shareCaption({ ...subject, symbol: null, leverage: null, fundingPending: true }, { ...hidden, pnl: true }, null)).toBe(
-      "Collecting funding with cash & carry on FundFlow. +$128.40 net (+1.28% return on capital) before pending funding. Powered by Solana."
+      "Collecting funding with cash & carry on FundFlow. +$128.40 net (+1.28% return on capital) before pending funding."
     );
   });
 

@@ -145,7 +145,7 @@ export function PerpPanel({ initial }: { initial: ScanWire | null }) {
         />
       )}
       <p className="text-[13px] text-muted-foreground">
-        Rates normalised to 8 hours · Gross APR is per leg, annualised, before fees.{" "}
+        View only: trade each leg on its venue. Rates are per 8 hours; Gross APR is per leg, before fees.{" "}
         <Link href="/methodology" className="inline-flex items-center text-foreground underline underline-offset-2 max-sm:min-h-11">
           Data &amp; methodology
         </Link>
@@ -174,12 +174,12 @@ function PerpEmpty({
 }) {
   if (selection.supported.length === 0) {
     return (
-      <EmptyState action={{ label: "Select all hedge venues", onClick: onSelectAll }}>
+      <EmptyState action={{ label: "Select all", onClick: onSelectAll }}>
         Select at least one hedge venue above: every route includes Phoenix, BULK, Pacifica or Backpack.
       </EmptyState>
     );
   }
-  if (data.length === 0) return <EmptyState>No routes are available right now. When the venues report funding, they show up here.</EmptyState>;
+  if (data.length === 0) return <EmptyState>No routes right now. They appear when venues report funding.</EmptyState>;
   const query = filters.query.trim();
   if (query && scanRows(data, { selection, filters: { ...DEFAULT_SCAN_FILTERS, query, hedgeableOnly: false, minApr: -Infinity }, sort }).length === 0) {
     return <EmptyState action={{ label: "Clear search", onClick: () => onFilters({ query: "" }) }}>No market matches “{query}”.</EmptyState>;
@@ -193,7 +193,7 @@ function PerpEmpty({
   }
   if (filters.hedgeableOnly) {
     return (
-      <EmptyState action={{ label: "Show every route", onClick: () => onFilters({ hedgeableOnly: false }) }}>
+      <EmptyState action={{ label: "Show all routes", onClick: () => onFilters({ hedgeableOnly: false }) }}>
         No hedgeable routes match these filters.
       </EmptyState>
     );

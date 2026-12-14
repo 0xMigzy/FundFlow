@@ -71,7 +71,7 @@ export function Portfolio() {
         const view = asPortfolioPayload(await res.json().catch(() => null));
         if (cancelled) return;
         if (res.ok && view) setLoaded({ wallet, view });
-        else setLoaded((prev) => (prev?.wallet === wallet && "view" in prev ? prev : { wallet, error: "Phoenix or Jupiter isn't answering right now." }));
+        else setLoaded((prev) => (prev?.wallet === wallet && "view" in prev ? prev : { wallet, error: "Phoenix or Jupiter isn't responding." }));
       } catch {
         if (!cancelled) setLoaded((prev) => (prev?.wallet === wallet && "view" in prev ? prev : { wallet, error: "Couldn't reach FundFlow." }));
       }
@@ -90,15 +90,15 @@ export function Portfolio() {
     <PageView>
       <PageHeader
         title="Portfolio"
-        subtitle="Manage your cash & carry positions: what they've earned, their risk, and every step you've signed."
+        subtitle="Track your cash & carry hedges and close them"
         status={wallet && <DataStatus fetchedAt={view ? view.asOf * 1000 : null} staleAfterMs={STALE_AFTER_MS} label="Phoenix perps" />}
       />
       {!wallet ? (
         <div className={cn(BOX, "flex flex-col items-start gap-3 p-6")}>
           <p className="font-medium">Connect a wallet to see your positions</p>
           <p className="max-w-prose text-muted-foreground text-pretty">
-            Your positions live on-chain under your wallet: the spot on Jupiter and the short on Phoenix. FundFlow reads them with your public address only.
-            Nothing is signed or sent unless you confirm it, like closing a hedge.
+            Your positions live on-chain: the coin on Jupiter, the short on Phoenix. FundFlow reads them with your public address.
+            Nothing is sent unless you sign it.
           </p>
           <Button className="h-11" onClick={() => setVisible(true)}>
             Connect wallet
@@ -158,21 +158,21 @@ function PortfolioBody({
             variant="outline"
             className="h-9 max-sm:h-11"
             disabled={!portfolioShare}
-            title={portfolioShare ? undefined : "Shown once you have a priced position"}
+            title={portfolioShare ? undefined : "Available once a position is priced"}
             onClick={() => portfolioShare && onShare({ subject: portfolioShare, logoUrl: null })}
           >
             <Share2 aria-hidden="true" />
-            Share portfolio PnL
+            Share<span className="sr-only"> portfolio PnL</span>
           </Button>
         </div>
         <dl className="grid grid-cols-5 gap-3 max-lg:grid-cols-3 max-sm:grid-cols-2">
-          <Stat label="Deployed capital" sub="Open: spot cost + margin">
+          <Stat label="Deployed capital" sub="Spot cost plus margin of open positions">
             {formatUsd(view.inHedgesUsd)}
           </Stat>
           <Stat
             label="Funding earned"
             tone={toneOf(view.totalFundingUsd)}
-            sub={view.realisedPending > 0 ? `Open + closed; ${formatInteger(view.realisedPending)} pending on Phoenix` : "Open + closed, from Phoenix"}
+            sub={view.realisedPending > 0 ? `Open and closed; ${formatInteger(view.realisedPending)} pending on Phoenix` : "Open and closed"}
           >
             {formatUsdFine(view.totalFundingUsd, { signed: true })}
           </Stat>
@@ -189,7 +189,7 @@ function PortfolioBody({
               <span className={cn("text-lg font-semibold tabular-nums", toneOf(view.realisedPnlUsd))}>{formatUsdFine(view.realisedPnlUsd, { signed: true })}</span>
             </dd>
           </div>
-          <Stat label="Return on capital" tone={toneOf(view.netReturn)} sub="Net PnL over capital, open and closed">
+          <Stat label="Return on capital" tone={toneOf(view.netReturn)} sub="Net PnL ÷ capital, open and closed">
             {view.netReturn === null ? <Missing reason="Waiting for a live price, or no position yet" /> : formatPercent(view.netReturn, { signed: true, decimals: 2 })}
           </Stat>
           <Stat
@@ -200,12 +200,12 @@ function PortfolioBody({
           </Stat>
         </dl>
         <p className="text-[13px] text-muted-foreground text-pretty">
-          From FundFlow&apos;s records of each step, Phoenix&apos;s account and funding, and live prices. Deposits, withdrawals and transfers are never counted as profit.
+          Based on FundFlow&apos;s records, your Phoenix account and live prices. Deposits, withdrawals and transfers don&apos;t count as profit.
         </p>
         {idle !== null && (
           <div className={cn(BOX, "flex flex-wrap items-center justify-between gap-3 px-4 py-2")}>
             <p className="text-sm">
-              <span className="font-medium tabular-nums">{formatUsdFine(idle)}</span> of margin on Phoenix isn&apos;t used by any open position.
+              <span className="font-medium tabular-nums">{formatUsdFine(idle)}</span> of Phoenix margin is unused.
             </p>
             <Button variant="outline" className="h-9 max-sm:h-11 max-sm:w-full" onClick={() => onAction({ kind: "withdraw" })}>
               Withdraw<span className="sr-only"> the margin no open position needs</span>

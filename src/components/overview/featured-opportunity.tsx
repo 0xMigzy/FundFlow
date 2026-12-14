@@ -64,11 +64,11 @@ export function FeaturedOpportunity({ initial }: { initial: EarnData | null }) {
       <section aria-labelledby="featured-title" className={CARD}>
         <Heading />
         <p className="text-pretty text-muted-foreground">
-          No market pays at least {formatPercent(CASH_CARRY_MIN_APR, { decimals: 0 })} funding with a positive return over a{" "}
-          {EXAMPLE_HOLD_DAYS}-day example right now. Funding changes every hour.
+          No market pays {formatPercent(CASH_CARRY_MIN_APR, { decimals: 0 })}+ funding with a positive{" "}
+          {EXAMPLE_HOLD_DAYS}-day return right now. Funding changes every hour.
         </p>
         <NavLink href="/scan?tab=carry" className={cn(buttonVariants({ variant: "outline" }), "h-11 self-start")}>
-          Browse every market
+          View markets
         </NavLink>
         {updated}
       </section>
@@ -115,8 +115,8 @@ export function FeaturedOpportunity({ initial }: { initial: EarnData | null }) {
       </div>
       <div className="flex flex-col gap-1">
         <p className="text-xs text-pretty text-muted-foreground">
-          Estimates, not a promise: funding changes every hour and can turn negative. A {formatPercent(fundingAprOf(row), { decimals: 0 })} funding APR is earned on
-          the short; capital also covers the spot and margin.
+          Estimates only. Funding changes every hour and can turn negative. The {formatPercent(fundingAprOf(row), { decimals: 0 })} APR is earned on
+          the short; your capital also covers the spot and margin.
         </p>
         {updated}
       </div>

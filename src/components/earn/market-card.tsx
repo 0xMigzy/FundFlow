@@ -93,7 +93,7 @@ export function MarketSummary({
 
       <p className="flex gap-2 text-[13px] text-muted-foreground">
         <Activity aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" />
-        Funding changes every hour and can turn negative; these are estimates from the {basis === "now" ? "current rate" : `${basis} average`}, not a promise.
+        Estimates from the {basis === "now" ? "current rate" : `${basis} average`}. Funding changes every hour.
       </p>
     </section>
   );
@@ -188,8 +188,7 @@ export function MarketRisk({ row }: { row: SpotRow }) {
 
         <RiskLine />
         <p className="text-[13px] text-muted-foreground">
-          The short can be liquidated if the price rises far enough; the ticket shows where at your leverage. Funding can flip, and then the short pays
-          instead of earning.
+          The short can be liquidated if the price rises far enough. The ticket shows where at your leverage.
         </p>
       </div>
     </section>

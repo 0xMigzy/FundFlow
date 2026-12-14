@@ -3,7 +3,6 @@ import Image from "next/image";
 import Link from "next/link";
 import { connection } from "next/server";
 
-import { DataSources } from "@/components/data-sources";
 import { RemoteLogo } from "@/components/remote-logo";
 import { getCoinImageUrl } from "@/lib/coingecko";
 
@@ -29,16 +28,14 @@ export function SiteFooter() {
   return (
     <footer className="border-t text-[13px] text-muted-foreground">
       <div className="mx-auto box-content flex max-w-[1248px] flex-wrap items-center gap-x-3 gap-y-1 px-6 py-4 max-sm:gap-x-4 max-sm:px-4">
-        <p className="text-foreground">Not risk-free: funding can flip.</p>
-        <span aria-hidden="true" className="max-sm:hidden">·</span>
-        <DataSources className="" />
+        <p className="text-foreground">Not risk-free: funding can flip</p>
         <span aria-hidden="true" className="max-sm:hidden">·</span>
         <Link href="/methodology" className={LINK}>
           Data &amp; methodology
         </Link>
         <span aria-hidden="true" className="max-sm:hidden">·</span>
         <Link href={REAL_TRANSACTIONS_HREF} className={LINK}>
-          View real transactions <span aria-hidden="true">↗</span>
+          Real transactions <span aria-hidden="true">↗</span>
         </Link>
         <span aria-hidden="true" className="max-sm:hidden">·</span>
         <a
