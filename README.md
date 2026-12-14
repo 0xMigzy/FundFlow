@@ -2,7 +2,7 @@
 
 FundFlow helps you earn funding payments on Solana without betting on the price. It opens a price-neutral hedge in one transaction: buy a coin on Jupiter and short it on Phoenix. Before you sign, it checks both legs with CoinGecko data.
 
-[Live demo](https://fundflow-sol.vercel.app) · [Video](VIDEO_URL) · [Methodology](https://fundflow-sol.vercel.app/methodology)
+[Live demo](https://fundflow-sol.vercel.app) · [Video](https://youtu.be/PFnNg9HQ238) · [Methodology](https://fundflow-sol.vercel.app/methodology)
 
 Built for CoinGecko's Long Tail hackathon on Superteam Earn, from 8 Dec 2026.
 
