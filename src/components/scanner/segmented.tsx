@@ -37,7 +37,7 @@ export function Segmented<T extends string>({
           value={o.value}
           disabled={o.disabled}
           className={cn(
-            "h-auto min-h-[30px] rounded-md border border-transparent px-3 py-1 text-sm font-medium text-muted-foreground hover:bg-transparent hover:text-foreground aria-pressed:border-primary/40 aria-pressed:bg-primary/10 aria-pressed:text-primary-ink disabled:opacity-50 max-sm:min-h-11 max-sm:min-w-11",
+            "h-auto min-h-[30px] rounded-md border border-transparent px-3 py-1 text-sm font-medium text-muted-foreground hover:bg-transparent hover:text-foreground aria-pressed:border-primary/40 aria-pressed:bg-accent aria-pressed:text-accent-foreground disabled:opacity-50 max-sm:min-h-11 max-sm:min-w-11",
             itemClassName
           )}
         >

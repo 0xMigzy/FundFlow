@@ -48,10 +48,10 @@ export function StrategyCards() {
           <li key={s.title}>
             <NavLink
               href={s.href}
-              className="group flex h-full flex-col gap-4 rounded-lg border bg-card p-6 transition-colors duration-200 hover:border-primary/60 hover:bg-primary/[0.03] max-sm:p-5"
+              className="group flex h-full flex-col gap-4 rounded-lg border bg-card p-6 shadow-sm transition-colors duration-200 hover:border-primary/60 max-sm:p-5"
             >
               <span className="flex items-center gap-3">
-                <span aria-hidden="true" className="inline-flex size-9 items-center justify-center rounded-md bg-primary/10 text-primary-ink">
+                <span aria-hidden="true" className="inline-flex size-9 items-center justify-center rounded-md bg-accent text-accent-foreground">
                   <s.icon className="size-[18px]" />
                 </span>
                 <span className="text-lg font-semibold">{s.title}</span>

@@ -1,5 +1,5 @@
 import type { Metadata, Viewport } from "next";
-import { Inter } from "next/font/google";
+import { Inter, JetBrains_Mono } from "next/font/google";
 
 import { SiteFooter } from "@/components/site-footer";
 import { SiteHeader } from "@/components/site-header";
@@ -9,13 +9,20 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { WalletProviders } from "@/components/wallet/wallet-providers";
 import "./globals.css";
 
-// Same stack as the design (Inter, system-ui, sans-serif), so glyphs Inter's
-// subset lacks, such as →, fall back to the same font. Numbers use Inter's
-// tabular figures; nothing user-facing is set in a monospace font.
+// Same stacks as the design (Inter, system-ui, sans-serif / 'JetBrains Mono',
+// monospace), so glyphs Inter's subset lacks, such as →, fall back to the same
+// font. Figures (`tabular-nums`) are set in JetBrains Mono.
 const inter = Inter({
   variable: "--font-sans",
   subsets: ["latin"],
   fallback: ["system-ui", "sans-serif"],
+  adjustFontFallback: false,
+});
+
+const jetbrainsMono = JetBrains_Mono({
+  variable: "--font-jetbrains-mono",
+  subsets: ["latin"],
+  fallback: ["monospace"],
   adjustFontFallback: false,
 });
 
@@ -31,8 +38,8 @@ export const metadata: Metadata = {
 export const viewport: Viewport = {
   viewportFit: "cover",
   themeColor: [
-    { media: "(prefers-color-scheme: light)", color: "#ffffff" },
-    { media: "(prefers-color-scheme: dark)", color: "#0b0d11" },
+    { media: "(prefers-color-scheme: light)", color: "#f1f4f6" },
+    { media: "(prefers-color-scheme: dark)", color: "#090b10" },
   ],
 };
 
@@ -43,7 +50,7 @@ export default function RootLayout({
     <html
       lang="en"
       suppressHydrationWarning
-      className={`${inter.variable} antialiased`}
+      className={`${inter.variable} ${jetbrainsMono.variable} antialiased`}
     >
       <body className="flex min-h-dvh flex-col max-sm:pb-[calc(64px+env(safe-area-inset-bottom))]">
         <ThemeProvider attribute="class" defaultTheme="system" enableSystem disableTransitionOnChange>

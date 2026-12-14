@@ -79,7 +79,7 @@ export function ToggleChip({ on, onChange, children, title }: { on: boolean; onC
       aria-pressed={on}
       title={title}
       onClick={() => onChange(!on)}
-      className={cn(CONTROL, "transition-colors duration-200", on ? "border-primary bg-primary/10" : "hover:bg-muted")}
+      className={cn(CONTROL, "transition-colors duration-200", on ? "border-primary bg-accent text-accent-foreground" : "hover:bg-muted")}
     >
       {children}
     </button>
@@ -215,7 +215,7 @@ export function EmptyState({ children, action }: { children: React.ReactNode; ac
 /** The first load failed: the error and Try again. */
 export function LoadError({ message, refreshing, onRetry }: { message: string; refreshing: boolean; onRetry: () => void }) {
   return (
-    <div role="alert" className="flex flex-col items-center gap-3 rounded-md border p-6 text-center">
+    <div role="alert" className="flex flex-col items-center gap-3 rounded-md border bg-card p-6 text-center">
       <p className="text-muted-foreground">{message}</p>
       <button type="button" onClick={onRetry} disabled={refreshing} className={cn(CONTROL, "hover:bg-muted disabled:opacity-60")}>
         {refreshing ? "Trying again…" : "Try again"}

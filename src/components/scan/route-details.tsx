@@ -115,7 +115,7 @@ function RouteChoices({
               className={cn(
                 "relative grid min-h-11 cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-sm has-[:focus-visible]:ring-3 has-[:focus-visible]:ring-ring/50 max-md:grid-cols-[1rem_minmax(0,1fr)_minmax(0,1fr)] max-md:gap-y-1",
                 "md:grid-cols-[1rem_minmax(0,1fr)_minmax(0,1fr)_5.5rem_6.5rem_5rem]",
-                checked ? "bg-primary/10" : "hover:bg-muted/60"
+                checked ? "bg-accent" : "hover:bg-muted/60"
               )}
             >
               <input type="radio" name={name} value={route.key} checked={checked} onChange={() => onSelect(route.key)} className="sr-only" />

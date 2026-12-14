@@ -41,9 +41,9 @@ export function Hero({ featured }: { featured: React.ReactNode }) {
           </NavLink>
           <p className="text-[13px] text-muted-foreground">No wallet required to explore.</p>
         </div>
-        <dl className="grid w-full max-w-[560px] grid-cols-3 gap-px overflow-hidden rounded-lg border bg-border">
+        <dl className="grid w-full max-w-[560px] grid-cols-3 gap-px overflow-hidden rounded-lg border bg-border shadow-sm">
           {STATS.map((s) => (
-            <div key={s.label} className="flex flex-col gap-0.5 bg-background px-4 py-3 max-sm:px-3" title={s.note}>
+            <div key={s.label} className="flex flex-col gap-0.5 bg-card px-4 py-3 max-sm:px-3" title={s.note}>
               <dt className="order-2 text-[13px] text-muted-foreground max-sm:text-xs">{s.label}</dt>
               <dd className="order-1 text-2xl font-semibold tabular-nums max-sm:text-xl">{formatInteger(s.value)}</dd>
             </div>

@@ -10,18 +10,17 @@
   --text-sm--line-height: 1.5;
   --text-base--line-height: 1.5;
   --text-lg--line-height: 1.5;
-
-  /* Flat look: no shadow utilities at all. */
-  --shadow-*: initial;
-  --inset-shadow-*: initial;
-  --drop-shadow-*: initial;
 }
 
 @theme inline {
   --color-background: var(--background);
   --color-foreground: var(--foreground);
   --font-sans: var(--font-sans);
-  --font-mono: ui-monospace, SFMono-Regular, Menlo, monospace;
+  --font-mono: var(--font-jetbrains-mono);
+  --shadow-xs: var(--shadow-xs);
+  --shadow-sm: var(--shadow-sm);
+  --shadow-md: var(--shadow-md);
+  --shadow-lg: var(--shadow-lg);
   --font-heading: var(--font-sans);
   --color-ring: var(--ring);
   --color-input: var(--input);
@@ -60,9 +59,9 @@
   --radius-4xl: var(--radius);
 }
 
-/* Plain white with grey lines; purple is kept for the page's main button only. */
+/* Brand theme (8ea8dfa): grey page over the brand background, white cards, purple accent for selection. */
 :root {
-  --background: #ffffff;
+  --background: #f1f4f6;
   --foreground: #0f172a;
   --card: #ffffff;
   --card-foreground: #0f172a;
@@ -71,12 +70,12 @@
   --primary: #7b2fd6;
   --primary-foreground: #ffffff;
   --primary-ink: #7b2fd6;
-  --secondary: #f1f4f7;
+  --secondary: #e8ecf0;
   --secondary-foreground: #0f172a;
-  --muted: #f1f4f7;
+  --muted: #e8ecf0;
   --muted-foreground: #475569;
-  --accent: #eceff3;
-  --accent-foreground: #0f172a;
+  --accent: #f3ecfd;
+  --accent-foreground: #6d28c9;
   --destructive: #b42318;
   --border: #e2e8f0;
   --input: #7a8699;
@@ -89,27 +88,33 @@
   --negative: #b42318;
   --warning: #8a4b00;
   --warning-bg: #fef3c7;
+  --overlay: rgba(241, 244, 246, 0.86);
+  --bg-image: url(/fundflow-bg-light.webp);
+
+  --shadow-xs: 0 1px 2px 0 rgb(0 0 0 / 0.05);
+  --shadow-sm: 0 1px 3px 0 rgb(0 0 0 / 0.08), 0 1px 2px -1px rgb(0 0 0 / 0.08);
+  --shadow-md: 0 4px 6px -1px rgb(0 0 0 / 0.08), 0 2px 4px -2px rgb(0 0 0 / 0.06);
+  --shadow-lg: 0 10px 15px -3px rgb(0 0 0 / 0.08), 0 4px 6px -4px rgb(0 0 0 / 0.06);
 }
 
-/* Plain near-black. */
 .dark {
-  --background: #0b0d11;
+  --background: #090b10;
   --foreground: #f1f5f9;
-  --card: #0b0d11;
+  --card: #141922;
   --card-foreground: #f1f5f9;
-  --popover: #14181f;
+  --popover: #141922;
   --popover-foreground: #f1f5f9;
   --primary: #8b3df5;
   --primary-foreground: #ffffff;
   --primary-ink: #b48cff;
-  --secondary: #1a1f27;
+  --secondary: #1a202b;
   --secondary-foreground: #f1f5f9;
-  --muted: #1a1f27;
+  --muted: #1a202b;
   --muted-foreground: #b0bac9;
-  --accent: #222833;
-  --accent-foreground: #f1f5f9;
+  --accent: #241a38;
+  --accent-foreground: #c4a1ff;
   --destructive: #ff8a80;
-  --border: #2a313d;
+  --border: #232b38;
   --input: #6b778a;
   --ring: #cbd5e1;
 
@@ -119,6 +124,13 @@
   --negative: #ff8a80;
   --warning: #fbbf24;
   --warning-bg: #33260a;
+  --overlay: rgba(9, 11, 16, 0.85);
+  --bg-image: url(/fundflow-bg-dark.webp);
+
+  --shadow-xs: 0 1px 2px 0 rgb(0 0 0 / 0.35);
+  --shadow-sm: 0 1px 3px 0 rgb(0 0 0 / 0.45), 0 1px 2px -1px rgb(0 0 0 / 0.45);
+  --shadow-md: 0 4px 6px -1px rgb(0 0 0 / 0.5), 0 2px 4px -2px rgb(0 0 0 / 0.4);
+  --shadow-lg: 0 10px 15px -3px rgb(0 0 0 / 0.55), 0 4px 6px -4px rgb(0 0 0 / 0.45);
 }
 
 @layer base {
@@ -129,10 +141,18 @@
     @apply font-sans;
   }
   body {
-    @apply bg-background text-foreground;
+    @apply text-foreground;
     font-size: 15px;
     line-height: 1.5;
     font-variant-numeric: tabular-nums;
+    background:
+      linear-gradient(var(--overlay), var(--overlay)),
+      var(--bg-image) center top / cover no-repeat fixed,
+      var(--background);
+  }
+  /* Figures in JetBrains Mono, tabular. */
+  .tabular-nums {
+    font-family: var(--font-mono);
   }
   ::placeholder {
     color: var(--subtle-foreground);
@@ -367,6 +387,9 @@
     transition: none !important;
     animation: none !important;
     scroll-behavior: auto !important;
+  }
+  body {
+    background-attachment: scroll;
   }
 }
 

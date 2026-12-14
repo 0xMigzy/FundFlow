@@ -72,7 +72,7 @@ export function MarketPicker({
       <PopoverTrigger
         aria-haspopup="listbox"
         aria-label={selected ? `Market: ${selected.asset.symbol}, ${selected.asset.name}. Change market` : "Choose a market"}
-        className="flex min-h-12 w-full items-center gap-3 rounded-md border border-input bg-background px-3 py-2 text-left outline-none transition-colors duration-200 hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50 sm:w-auto sm:min-w-[320px]"
+        className="flex min-h-12 w-full items-center gap-3 rounded-md border border-input bg-card px-3 py-2 text-left outline-none transition-colors duration-200 hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50 sm:w-auto sm:min-w-[320px]"
       >
         {selected ? (
           <>
@@ -128,7 +128,7 @@ export function MarketPicker({
                 onMouseMove={() => setActive(i)}
                 className={cn(
                   "flex min-h-11 cursor-pointer items-center gap-3 rounded-md px-2 py-1.5 text-sm",
-                  i === activeIndex && "bg-muted"
+                  i === activeIndex && "bg-accent"
                 )}
               >
                 <RemoteLogo src={r.asset.image} size={24} className="size-6" />

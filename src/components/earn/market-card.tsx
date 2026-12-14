@@ -13,7 +13,7 @@ import { LIQUIDITY_MIN_OPEN_INTEREST_USD, LIQUIDITY_MIN_VOLUME_24H_USD } from "@
 import { formatCompactUsd, formatDecimalDays, formatInteger, formatLeverage, formatPercent, formatUsd } from "@/lib/math";
 import type { Flag, SpotRow } from "@/lib/scanner-model";
 
-export const CARD = "rounded-lg border bg-card";
+export const CARD = "rounded-lg border bg-card shadow-sm";
 const DASH = "—";
 
 const FLAG_TEXT: Record<Flag, string> = {

@@ -103,7 +103,7 @@ export function Ticket({
   const v = (text: string) => (amountUsd === null ? DASH : text);
 
   return (
-    <section aria-labelledby={`${ids}-title`} className="flex flex-col gap-5 rounded-lg border bg-card p-5 max-sm:p-4">
+    <section aria-labelledby={`${ids}-title`} className="flex flex-col gap-5 rounded-lg border bg-card p-5 shadow-sm max-sm:p-4">
       <div className="flex items-center justify-between gap-3">
         <h2 id={`${ids}-title`} className="text-lg font-semibold">
           Hedge ticket
@@ -129,7 +129,7 @@ export function Ticket({
             onChange={(e) => onAmount(e.target.value)}
             aria-invalid={amountUsd === null}
             aria-describedby={amountUsd === null ? `${ids}-amount-error` : undefined}
-            className="h-12 w-full rounded-md border border-input bg-background pr-16 pl-3 text-xl tabular-nums outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 aria-invalid:border-destructive"
+            className="h-12 w-full rounded-md border border-input bg-card pr-16 pl-3 text-xl tabular-nums outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 aria-invalid:border-destructive"
           />
           <span aria-hidden="true" className="pointer-events-none absolute top-1/2 right-3 -translate-y-1/2 text-xs text-muted-foreground">
             USDC
@@ -147,7 +147,7 @@ export function Ticket({
               type="button"
               aria-pressed={amountUsd === s}
               onClick={() => onAmount(formatInteger(s))}
-              className="inline-flex min-h-9 items-center justify-center rounded-md border px-2 text-sm font-medium tabular-nums outline-none transition-colors duration-200 hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50 aria-pressed:border-primary aria-pressed:bg-primary/10 max-sm:min-h-11"
+              className="inline-flex min-h-9 items-center justify-center rounded-md border px-2 text-sm font-medium tabular-nums outline-none transition-colors duration-200 hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50 aria-pressed:border-primary aria-pressed:bg-accent aria-pressed:text-accent-foreground max-sm:min-h-11"
             >
               {formatUsd(s)}
             </button>

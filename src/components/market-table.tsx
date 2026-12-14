@@ -14,7 +14,7 @@ export const TH = "h-10 px-3 text-left align-middle text-[13px] font-normal whit
 export const TD = "px-3 py-2 align-middle first:pl-4 last:pr-4";
 /** Body row: ~56px, hover tint, keyboard ring when the row itself is focusable. */
 export const ROW =
-  "h-14 border-t max-sm:h-auto hover:bg-muted/50 focus-visible:bg-muted/50 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring";
+  "h-14 border-t max-sm:h-auto hover:bg-accent/60 focus-visible:bg-accent/60 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring";
 
 /** Small grey bordered label, e.g. a market's category. */
 export function Tag({ children, className }: { children: React.ReactNode; className?: string }) {

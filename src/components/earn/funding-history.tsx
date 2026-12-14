@@ -17,7 +17,7 @@ export function FundingHistoryCard({ row }: { row: SpotRow }) {
   const history = useJson(`/api/funding-history?symbol=${encodeURIComponent(row.symbol)}`, parseFundingHistory);
 
   return (
-    <section aria-labelledby="funding-history-title" className="rounded-lg border bg-card">
+    <section aria-labelledby="funding-history-title" className="rounded-lg border bg-card shadow-sm">
       <div className="flex items-center justify-between gap-3 border-b px-5 py-3 max-sm:px-4">
         <h2 id="funding-history-title" className="font-semibold">
           Funding history

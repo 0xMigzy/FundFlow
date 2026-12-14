@@ -7,9 +7,9 @@ import { limitReason } from "@/components/hedge/hedge-plan";
 import { formatLeverage, formatPercent, formatUsd, MAX_HEDGE_LEVERAGE } from "@/lib/math";
 import { LEVERAGE_OPTIONS } from "@/lib/venues";
 
-/** Segmented look (scanner/segmented.tsx): the chosen leverage outlined in the text colour on the page colour. */
+/** Segmented look (scanner/segmented.tsx): the chosen leverage on the purple accent. */
 const OPTION =
-  "inline-flex min-h-[30px] items-center justify-center rounded-md border border-transparent px-3 py-1 text-sm font-medium text-muted-foreground aria-pressed:border-foreground aria-pressed:bg-background aria-pressed:text-foreground disabled:cursor-not-allowed disabled:opacity-50 focus-visible:ring-3 focus-visible:ring-ring/50 outline-none max-sm:min-h-11 max-sm:min-w-11";
+  "inline-flex min-h-[30px] items-center justify-center rounded-md border border-transparent px-3 py-1 text-sm font-medium text-muted-foreground aria-pressed:border-primary/40 aria-pressed:bg-accent aria-pressed:text-accent-foreground disabled:cursor-not-allowed disabled:opacity-50 focus-visible:ring-3 focus-visible:ring-ring/50 outline-none max-sm:min-h-11 max-sm:min-w-11";
 
 /** Neutral at 1×, amber at 2×, red at 3×. */
 export function leverageTone(leverage: number): string | undefined {

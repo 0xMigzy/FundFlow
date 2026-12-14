@@ -20,11 +20,11 @@ export function ScanTabsList() {
   return (
     <TabsList aria-label="Strategy" className="h-auto p-1 max-sm:w-full">
       {TABS.map((t) => (
-        <TabsTrigger key={t.value} value={t.value} className="min-h-11 px-5 text-[15px] data-active:text-primary-ink max-sm:flex-1 max-sm:px-3">
+        <TabsTrigger key={t.value} value={t.value} className="min-h-11 px-5 text-[15px] data-active:text-accent-foreground max-sm:flex-1 max-sm:px-3">
           {t.label}
         </TabsTrigger>
       ))}
-      <TabsIndicator className="border-primary/40 bg-primary/10" />
+      <TabsIndicator className="border-primary/40 bg-accent shadow-none" />
     </TabsList>
   );
 }

@@ -114,7 +114,7 @@ export function TradeLink({
 /** Rows of shimmering bars while rates load (design: five rows in a card). */
 export function ScannerSkeleton() {
   return (
-    <div className="flex flex-col gap-[18px] rounded-md border px-4 py-[18px]">
+    <div className="flex flex-col gap-[18px] rounded-md border bg-card px-4 py-[18px]">
       <span className="sr-only" role="status">
         Loading rates from CoinGecko
       </span>

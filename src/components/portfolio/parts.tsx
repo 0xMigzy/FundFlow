@@ -6,7 +6,7 @@ import { solscanTransactionUrl } from "@/lib/hedge-flow";
 import { historyCsv, type HistoryRow } from "@/lib/portfolio";
 import type { ShareSubject } from "@/lib/share-card";
 
-export const BOX = "rounded-md border";
+export const BOX = "rounded-md border bg-card shadow-sm";
 export const TOKEN_DECIMALS_SHOWN = 4;
 
 /**

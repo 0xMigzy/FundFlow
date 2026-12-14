@@ -216,11 +216,11 @@ function PortfolioBody({
 
       <Tabs value={tab} onValueChange={(next) => startTransition(() => setTab(next as Tab))} className="gap-3">
         <TabsList aria-label="Positions" className="h-auto p-1 max-sm:w-full">
-          <TabsIndicator className="border-primary/40 bg-primary/10" />
-          <TabsTrigger value="active" className="min-h-10 px-4 data-active:text-primary-ink max-sm:flex-1">
+          <TabsIndicator className="border-primary/40 bg-accent shadow-none" />
+          <TabsTrigger value="active" className="min-h-10 px-4 data-active:text-accent-foreground max-sm:flex-1">
             Active positions <span className="text-muted-foreground tabular-nums">{formatInteger(view.cards.length + view.unhedged.length)}</span>
           </TabsTrigger>
-          <TabsTrigger value="closed" className="min-h-10 px-4 data-active:text-primary-ink max-sm:flex-1">
+          <TabsTrigger value="closed" className="min-h-10 px-4 data-active:text-accent-foreground max-sm:flex-1">
             Closed positions <span className="text-muted-foreground tabular-nums">{formatInteger(view.closedPositions.length)}</span>
           </TabsTrigger>
         </TabsList>

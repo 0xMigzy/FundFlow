@@ -25,7 +25,7 @@ async function WalletWithPrices() {
 export function SiteHeader() {
   return (
     <header style={{ viewTransitionName: "site-header" }} className="px-6 pt-4 max-sm:px-3 max-sm:pt-3">
-      <div className="mx-auto flex max-w-[1248px] items-center gap-4 rounded-lg border bg-background px-3 py-2 max-sm:gap-2 max-sm:px-2 max-sm:py-1.5">
+      <div className="mx-auto flex max-w-[1248px] items-center gap-4 rounded-lg border bg-card px-3 shadow-sm py-2 max-sm:gap-2 max-sm:px-2 max-sm:py-1.5">
         <NavLink href="/" aria-label="FundFlow, go to Overview" className="flex min-h-11 min-w-0 shrink items-center px-1">
           <Image
             src="/fundflow-logo-light.png"

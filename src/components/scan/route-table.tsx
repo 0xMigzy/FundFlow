@@ -91,7 +91,7 @@ export function RouteTable({ rows, venues, sort, onSort, expanded, onToggle, sel
   const cols = sortables(sort);
   const sourceTip = fundingSourceTip(venues);
   return (
-    <div className="relative overflow-x-auto rounded-md border">
+    <div className="relative overflow-x-auto rounded-md border bg-card shadow-sm">
       <table className={TABLE}>
         <caption className="sr-only">Perp to perp routes, one row per market with its best route, sorted by {sortLabel(sort)}.</caption>
         <thead>

@@ -354,7 +354,7 @@ export default function MethodologyPage() {
           How the hedge works
         </h2>
         <p className={LEAD}>One position cancels the other&apos;s price moves, so what&apos;s left is the funding.</p>
-        <div className="flex flex-col gap-1.5 rounded-md border px-4 py-3.5">
+        <div className="flex flex-col gap-1.5 rounded-md border bg-card px-4 py-3.5">
           <h3 className="font-semibold">Cash and carry: buy on Jupiter, short on Phoenix</h3>
           <p className="text-sm text-muted-foreground">
             Buy a coin&apos;s Solana token on Jupiter with USDC, deposit USDC on Phoenix as margin and short the same
@@ -595,7 +595,7 @@ export default function MethodologyPage() {
         </p>
         <dl className="grid grid-cols-[repeat(auto-fit,minmax(min(380px,100%),1fr))] gap-3">
           {formulas.map((f) => (
-            <div key={f.term} className="flex flex-col gap-1.5 rounded-md border px-4 py-3.5">
+            <div key={f.term} className="flex flex-col gap-1.5 rounded-md border bg-card px-4 py-3.5">
               <dt className="font-semibold">{f.term}</dt>
               <dd className="text-[13px] tabular-nums">{f.formula}</dd>
               <dd className="text-sm text-muted-foreground">{f.plain}</dd>

@@ -15,7 +15,7 @@ import { CASH_CARRY_MIN_APR, EXAMPLE_HOLD_DAYS, featuredRow, fundingAprOf, fundi
 import { formatAge, formatPercent, secondsSince } from "@/lib/math";
 import { earnHref } from "@/lib/overview-model";
 
-const CARD = "flex flex-col gap-5 rounded-lg border bg-card p-6 max-sm:p-5";
+const CARD = "flex flex-col gap-5 rounded-lg border bg-card p-6 shadow-sm max-sm:p-5";
 
 /**
  * One live Cash & carry market, picked by featuredRow from Phoenix's current

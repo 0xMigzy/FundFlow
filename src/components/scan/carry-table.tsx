@@ -186,7 +186,7 @@ export function CarryTable({ rows, sort, onSort, expanded, onToggle, watched, on
   const sortLabel = CARRY_SORT_OPTIONS.find((o) => o.key === sort.key)?.label ?? sort.key;
   return (
     <>
-      <div className="relative overflow-x-auto rounded-md border max-md:hidden">
+      <div className="relative overflow-x-auto rounded-md border bg-card shadow-sm max-md:hidden">
         <table className={TABLE}>
           <caption className="sr-only">Cash &amp; carry markets, sorted by {sortLabel}.</caption>
           <thead>
@@ -266,7 +266,7 @@ export function CarryTable({ rows, sort, onSort, expanded, onToggle, watched, on
           const roc = netRocOf(r);
           const apr = fundingAprOf(r);
           return (
-            <li key={r.key} className={cn("rounded-lg border bg-card transition-colors duration-200", open && "border-input")}>
+            <li key={r.key} className={cn("rounded-lg border bg-card shadow-sm transition-colors duration-200", open && "border-input")}>
               <div className="flex items-start gap-1 p-2 pl-2.5">
                 <span className="pt-2">
                   <StarButton starred={watched.includes(r.asset.key)} symbol={r.asset.symbol} onToggle={() => onStar(r.asset.key)} />

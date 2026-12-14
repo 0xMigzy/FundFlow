@@ -55,7 +55,7 @@ export function SupportedVenueCards({
             className={cn(
               "flex min-h-14 w-44 shrink-0 snap-start items-center gap-2.5 rounded-lg border px-3 py-2 text-left transition-colors duration-200 md:w-auto",
               FOCUS,
-              on ? "border-primary bg-primary/10" : "border-border bg-card hover:bg-muted/60"
+              on ? "border-primary bg-accent" : "border-border bg-card hover:bg-muted/60"
             )}
           >
             <VenueIcon name={v.name} logo={v.logo} className={cn("size-7 text-xs sm:size-7 sm:text-xs", !on && "opacity-60 grayscale")} />
