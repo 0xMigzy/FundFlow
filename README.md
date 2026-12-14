@@ -11,8 +11,8 @@ Built for CoinGecko's Long Tail hackathon on Superteam Earn, from 8 Dec 2026.
 Hedges opened and closed on mainnet from the live site. Each took one wallet signature.
 
 **Current version.** Both legs go in one atomic transaction:
-- Open: [OPEN_TX on Solscan](https://solscan.io/tx/OPEN_TX)
-- Close: [CLOSE_TX on Solscan](https://solscan.io/tx/CLOSE_TX)
+- Open: [4i69BC4H…qHWQh5WL on Solscan](https://solscan.io/tx/4i69BC4H2ZY42MMW19MeKDXCfiEELsonefC7sEmXY1m8z9tEdiMKoQKWPaxHYBz64s8DiYFGo23raVc3qHWQh5WL). Bought 0.1702 SOL ($9.66) on Jupiter and shorted 0.17 SOL-PERP on Phoenix at 2× (14 Dec 2026, 16:50 UTC).
+- Close: [61cmZjgy…TJF4pqHY on Solscan](https://solscan.io/tx/61cmZjgymdT5WvGFtvaTEduKfp5DMpAzMh3gaQGFnpRxusfP3MpHc2bsphfqNGFgwtqvQGCxhksH1Bo7TJF4pqHY). Bought the short back on Phoenix (reduce-only), withdrew 4.75 USDC of margin and sold the SOL on Jupiter (14 Dec 2026, 16:51 UTC).
 
 **Earlier version, 9 Dec 2026.** Made before the current atomic build:
 - Open: [2mcGkoXr…cayz3525U on Solscan](https://solscan.io/tx/2mcGkoXrABhMEgTu6qCvJ8gdam49hXA3XqVHYCTsXsK6ekc7qU51fbGKtTjQeL6WhKCUgH2Ef29QY2ccayz3525U). Bought 0.1615 SOL on Jupiter for 10 USDC, deposited 10 USDC on Phoenix and shorted 0.16 SOL at $61.95 (14:17 UTC).
