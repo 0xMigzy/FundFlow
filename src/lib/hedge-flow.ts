@@ -266,7 +266,7 @@ const PHASE_STATUS: Record<Phase["phase"], string> = {
   quoting: "Getting a live quote…",
   preview: "Ready to sign",
   refreshing: "Getting a fresh quote…",
-  checking: "Simulating the final transaction before your wallet opens…",
+  checking: "Testing the final transaction before your wallet opens…",
   signing: "Waiting for your signature…",
   confirming: "Sent. Waiting for Solana to confirm…",
   recording: "Confirmed. Saving it to your Portfolio…",

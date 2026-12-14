@@ -266,7 +266,7 @@ function PortfolioBody({
         </div>
         <History rows={view.history} />
         <p className="text-[13px] text-muted-foreground">
-          FundFlow tags trades it sends for you. Funding payments and trades you place on a venue&apos;s own site show that venue.
+          &ldquo;Sent from&rdquo; shows FundFlow for trades FundFlow sent for you. Funding payments and trades you place on a venue&apos;s own site show that venue.
         </p>
       </section>
 

@@ -70,7 +70,7 @@ export function Equity({ view }: { view: PortfolioPayload }) {
           </svg>
           <div className="flex justify-between gap-3 text-xs text-muted-foreground">
             <span>{formatDateTime(first.takenAt)}</span>
-            {coverage.recorded < coverage.total && <span>{coverageText}; gaps are missing snapshots</span>}
+            {coverage.recorded < coverage.total && <span>{coverageText}; gaps are hours with no snapshot</span>}
             <span>Now</span>
           </div>
         </>

@@ -67,7 +67,7 @@ export function ClosedPositions({ view, onShare }: { view: PortfolioPayload; onS
         </table>
       </div>
       {view.realisedPending > 0 && (
-        <p className="text-[13px] text-muted-foreground">Pending: Phoenix hasn&apos;t reported that position&apos;s funding yet. Its net PnL leaves funding out until it does.</p>
+        <p className="text-[13px] text-muted-foreground">Pending means Phoenix hasn&apos;t reported a position&apos;s funding yet. Its net PnL leaves funding out until then.</p>
       )}
     </div>
   );
@@ -150,7 +150,7 @@ function ClosedRow({ position: p, view, onShare }: { position: WithLogo<ClosedPo
           <DropdownMenu>
             <DropdownMenuTrigger render={<Button variant="ghost" size="icon" className="max-sm:size-11" />}>
               <Ellipsis aria-hidden="true" />
-              <span className="sr-only">More for the {p.symbol} position closed {formatDateTime(p.closedAt)}</span>
+              <span className="sr-only">More actions for the {p.symbol} position closed {formatDateTime(p.closedAt)}</span>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="w-56">
               <DropdownMenuGroup>

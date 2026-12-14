@@ -31,11 +31,11 @@ import { earnHref } from "@/lib/overview-model";
 import type { SpotRow } from "@/lib/scanner-model";
 
 export const FUNDING_APR_TIP =
-  "Yearly funding the short earns on its size, from the 7-day average of Phoenix's hourly rate (the current rate if there's no history). Before fees, and not your return: the hedge also holds the spot.";
-export const NET_ROC_TIP = `Estimated yearly return on capital (the spot plus USDC margin at 1×) after round-trip fees, from a ${formatInteger(EXAMPLE_HOLD_DAYS)}-day example hold at the 7-day average funding. Illustrative, not a guarantee; you don't have to hold ${formatInteger(EXAMPLE_HOLD_DAYS)} days.`;
+  "Yearly funding the short earns on its size, from the 7-day average of Phoenix's hourly rate (or the current rate if there's no history). It's before fees. It isn't your return, because the hedge also holds the spot.";
+export const NET_ROC_TIP = `Estimated yearly return on capital (the spot plus USDC margin at 1×) after round-trip fees. It's based on a ${formatInteger(EXAMPLE_HOLD_DAYS)}-day example hold at the 7-day average funding. It's only an example and isn't guaranteed. You don't have to hold for ${formatInteger(EXAMPLE_HOLD_DAYS)} days.`;
 const ROC_SUB = "after fees";
 const RISK_TIP =
-  "FundFlow's risk rating from funding history, liquidity and the CoinGecko checks, with any current warnings. Lower risk means fewer warning signs, not zero risk.";
+  "FundFlow rates risk from funding history, liquidity and the CoinGecko checks, and lists any current warnings. Lower risk means fewer warning signs. It never means no risk.";
 
 const toneOf = (v: number | null) => (v === null ? undefined : v > 0 ? ("text-positive" as const) : v < 0 ? ("text-destructive" as const) : undefined);
 const percentOrDash = (v: number | null) => (v === null ? "—" : formatPercent(v, { signed: v < 0 }));
@@ -157,7 +157,7 @@ function CarryDetails({ row }: { row: SpotRow }) {
           </p>
           <p className="text-muted-foreground">{row.summary}</p>
           <p className="text-muted-foreground">
-            {example} on {size} per leg. An example, not a forecast.
+            {example} on {size} per leg. This is only an example. It doesn&apos;t predict future funding.
           </p>
         </section>
       </div>

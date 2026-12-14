@@ -3,7 +3,7 @@ import { ChartLine, Search, ShieldCheck, SlidersHorizontal, type LucideIcon } fr
 const STEPS: { icon: LucideIcon; title: string; body: string }[] = [
   { icon: Search, title: "Find a market", body: "Scan Phoenix markets for cash & carry, or compare perp funding across venues." },
   { icon: SlidersHorizontal, title: "Set up the hedge", body: "On Earn, pick a size and leverage to see capital, fees and a 7-day example." },
-  { icon: ShieldCheck, title: "Review and sign", body: "CoinGecko data and execution are rechecked before you sign." },
+  { icon: ShieldCheck, title: "Review and sign", body: "FundFlow checks the CoinGecko data and the trade again before you sign." },
   { icon: ChartLine, title: "Track earnings", body: "Follow funding, PnL and return on capital in Portfolio, and share them." },
 ];
 

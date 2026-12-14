@@ -159,7 +159,7 @@ function ConnectedWallet({ address, walletName, prices }: { address: string; wal
           </Button>
         </div>
         <p className="text-xs text-muted-foreground">
-          FundFlow only reads your public address. Every signature happens in your wallet.
+          FundFlow only reads your public address. You sign every transaction in your wallet.
         </p>
       </PopoverContent>
     </Popover>

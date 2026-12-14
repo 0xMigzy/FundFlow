@@ -259,7 +259,7 @@ function Flow({
         const verdict = parseSimulationCheck(json);
         const kind = typeof json === "object" && json !== null && "kind" in json && typeof json.kind === "string" ? json.kind : null;
         setCheckKind(verdict && !verdict.ok ? kind : null);
-        if (!verdict) return dispatch({ type: "checkFailed", expired: false, reason: "other", message: "Couldn't check the transaction one last time." });
+        if (!verdict) return dispatch({ type: "checkFailed", expired: false, reason: "other", message: "Couldn't run the final check on the transaction." });
         dispatch(verdict.ok ? { type: "checked" } : { type: "checkFailed", ...verdict });
       })
       .catch(() => {
@@ -394,7 +394,7 @@ function Flow({
     case "checking":
       return (
         <>
-          <Status>Simulating the final transaction before your wallet opens…</Status>
+          <Status>Testing the final transaction before your wallet opens…</Status>
           <Footer />
         </>
       );
@@ -411,7 +411,7 @@ function Flow({
       return state.stalled ? (
         <>
           <p role="alert" className="rounded-lg bg-muted px-3 py-2.5 text-pretty">
-            It landed on Solana, but FundFlow can&apos;t see it yet. Try again in a moment.
+            The transaction went through on Solana, but FundFlow can&apos;t see it yet. Try again in a moment.
           </p>
           <SolscanLink signature={state.signature} />
           <Footer close="Close">
@@ -499,7 +499,7 @@ function TransactionDetails({ build }: { build: FlowBuild }) {
         <Row term="Wallet signatures">1</Row>
         <Row term="Size">
           {formatInteger(q.bytes)} of {formatInteger(MAX_TRANSACTION_BYTES)} bytes
-          <Sub>FundFlow keeps it at or under {formatInteger(HEDGE_TARGET_BYTES)} for wallet checks</Sub>
+          <Sub>FundFlow keeps it at or under {formatInteger(HEDGE_TARGET_BYTES)} bytes so your wallet can run its safety checks</Sub>
         </Row>
         <Row term="Accounts">
           {formatInteger(q.staticAccounts)} static + {formatInteger(q.lookupAccounts)} from lookup tables

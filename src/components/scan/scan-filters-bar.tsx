@@ -82,7 +82,7 @@ export function ScanFiltersBar({
           Meets risk rules
         </ToggleChip>
         <InfoTip label="What meets risk rules means">
-          Both legs are tradeable perps with current funding data and a verified settlement interval, and the route meets the liquidity and execution requirements.
+          Both legs are tradeable perps with current funding data and a verified settlement interval. The route also meets the liquidity and execution requirements.
         </InfoTip>
       </span>
       <span className="inline-flex flex-none items-center gap-1.5">
@@ -90,7 +90,7 @@ export function ScanFiltersBar({
           Show outliers
         </ToggleChip>
         <InfoTip label="About outliers">
-          Routes above {formatPercent(SCAN_OUTLIER_APR, { decimals: 0 })} Gross APR are hidden: rates that high are usually a venue data error or a market about to be
+          Routes above {formatPercent(SCAN_OUTLIER_APR, { decimals: 0 })} Gross APR are hidden. Rates that high usually mean a venue data error or a market about to be
           delisted.
         </InfoTip>
       </span>

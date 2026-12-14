@@ -33,12 +33,12 @@ export type RouteTableProps = {
 const SPREAD_TIP =
   "Short leg's funding minus the long leg's, each converted to an 8-hour rate (rate per interval ÷ interval hours × 8). Positive means the short earns more than the long pays.";
 const RISK_TIP =
-  "FundFlow's risk rating from checks on both legs: funding persistence and volatility, open interest, liquidity, price basis, market hours, data freshness and history. Open interest, volume, bid-ask spreads and prices via CoinGecko. Until a route has 7 days of hourly history it shows Collecting history. Lower risk means fewer warning signs, not zero risk.";
+  "FundFlow rates risk from checks on both legs: funding persistence and volatility, open interest, liquidity, price basis, market hours, data freshness and history. Open interest, volume, bid-ask spreads and prices come from CoinGecko. Until a route has 7 days of hourly history, it shows Collecting history. Lower risk means fewer warning signs. It never means no risk.";
 
 /** Where the venue columns' funding rates come from right now: the venues answering from their own APIs, the rest via CoinGecko. */
 function fundingSourceTip(venues: VenueLookup): string {
   const own = [...venues.values()].filter((v) => v.source === "venue").map((v) => v.name);
-  const basis = "Each rate converted to 8 hours from its venue's settlement interval.";
+  const basis = "Each rate is converted to 8 hours using its venue's settlement interval.";
   if (own.length === 0) return `Funding via CoinGecko. ${basis}`;
   return `Funding: ${nameList(own)} from ${own.length === 1 ? "its" : "their"} own API${own.length === 1 ? "" : "s"}; other venues via CoinGecko. ${basis}`;
 }

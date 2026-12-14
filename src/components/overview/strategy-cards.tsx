@@ -12,7 +12,7 @@ const STRATEGIES: Strategy[] = [
   {
     title: "Cash & carry",
     icon: Layers,
-    body: "Buy the coin on Jupiter and short it on Phoenix. You earn funding while price moves mostly offset.",
+    body: "Buy the coin on Jupiter and short it on Phoenix. You earn funding, and the two positions mostly cancel out price moves.",
     points: [
       `Minimum funding APR: ${formatPercent(CASH_CARRY_MIN_APR, { decimals: 0 })} by default`,
       "Watchlist",

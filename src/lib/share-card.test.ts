@@ -86,7 +86,7 @@ describe("shareCaption", () => {
 
   it("flags a net figure missing its pending funding", () => {
     expect(shareCaption({ ...subject, symbol: null, leverage: null, fundingPending: true }, { ...hidden, pnl: true }, null)).toBe(
-      "Collecting funding with cash & carry on FundFlow. +$128.40 net (+1.28% return on capital) before pending funding."
+      "Collecting funding with cash & carry on FundFlow. +$128.40 net (+1.28% return on capital) not counting funding still pending."
     );
   });
 

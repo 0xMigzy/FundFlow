@@ -69,7 +69,7 @@ export async function recordHedgeStep(
   const landed = landedSchema.parse(transaction);
   if (!landed) return "pending";
   const wallet = landed.transaction.message.accountKeys[0];
-  if (!isAddress(wallet)) throw new PlainError("Not a wallet's transaction.");
+  if (!isAddress(wallet)) throw new PlainError("This transaction wasn't signed by a wallet.");
 
   if (step === "withdraw") {
     withdrawalFromTransaction(transaction);
@@ -96,9 +96,9 @@ export async function recordHedgeStep(
   if (open.length === 0) {
     // A sale alone: what an earlier two-signature hedge left without its short.
     const held = [...hedges.closing, ...hedges.spotOnly].find((h) => h.symbol === symbol);
-    if (!held) throw new PlainError(`No open ${symbol} hedge to close in FundFlow's records.`);
+    if (!held) throw new PlainError(`FundFlow has no record of an open ${symbol} hedge to close.`);
     const state = await saveSpotSale(db, spotSaleFromTransaction(transaction, held.spotMint, await solPriceUsd()), symbol);
-    if (!state) throw new PlainError(`No ${symbol} waiting to be sold in FundFlow's records.`);
+    if (!state) throw new PlainError(`FundFlow has no record of ${symbol} waiting to be sold.`);
     return state;
   }
   const fill = await phoenixFill(wallet, signature, symbol);
@@ -107,7 +107,7 @@ export async function recordHedgeStep(
   // Phoenix may not have marked the position closed yet; loadPortfolio fills it in later.
   const realisedFundingUsd = await fundingOfPositionClosedAt(wallet, symbol, close.short.tradedAt);
   const state = await saveHedgeClose(db, close, realisedFundingUsd);
-  if (!state) throw new PlainError(`No open ${symbol} hedge to close in FundFlow's records.`);
+  if (!state) throw new PlainError(`FundFlow has no record of an open ${symbol} hedge to close.`);
   return state;
 }
 

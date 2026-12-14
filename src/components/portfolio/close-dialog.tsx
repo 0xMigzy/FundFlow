@@ -33,8 +33,8 @@ export function CloseDialog({
       title={<TokenTitle action={sale ? "Sell" : "Close"} symbol={symbol} />}
       description={
         sale
-          ? "Sells on Jupiter for USDC in one transaction, simulated before your wallet opens."
-          : "Buys back the short, withdraws from Phoenix and sells on Jupiter in one transaction, simulated before your wallet opens."
+          ? "Sells your coin for USDC on Jupiter in one transaction. FundFlow tests it before your wallet opens."
+          : "Buys back the short and withdraws your margin from Phoenix, then sells the coin on Jupiter. It's one transaction, tested before your wallet opens."
       }
       open={open}
       onOpenChange={onOpenChange}
@@ -82,7 +82,7 @@ function ClosePreview({ symbol, quote }: { symbol: string; quote: CloseQuote }) 
             </Leg>
             <Leg term="Withdraw from Phoenix">
               {usdc(quote.withdrawUnits)} USDC
-              <Sub>Margin and result at the worst allowed fill. Anything extra stays on Phoenix.</Sub>
+              <Sub>Your margin plus the short&apos;s result, if it fills at the worst allowed price. Anything extra stays on Phoenix.</Sub>
             </Leg>
             {sale}
           </dl>
@@ -105,7 +105,7 @@ export function WithdrawDialog({ open, onOpenChange, onRecorded }: { open: boole
       flow="withdraw"
       params={{ symbol: "USDC", amountUsd: 0, leverage: DEFAULT_LEVERAGE }}
       title="Withdraw"
-      description="Moves unused Phoenix USDC to your wallet in one transaction, simulated before your wallet opens."
+      description="Moves unused USDC from Phoenix to your wallet in one transaction. FundFlow tests it before your wallet opens."
       open={open}
       onOpenChange={onOpenChange}
       signLabel="Withdraw"

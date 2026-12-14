@@ -177,7 +177,7 @@ function activationCheck(activation: ExecutionReviewInput["activation"]): Review
     case "inactive":
       return { key: "activation", label, status: "failed", detail: "Activate this wallet on Phoenix before opening a short." };
     case "unknown":
-      return { key: "activation", label, status: "warning", detail: "Phoenix didn't answer; the build checks it again." };
+      return { key: "activation", label, status: "warning", detail: "Phoenix didn't answer. FundFlow checks again when it builds the transaction." };
   }
 }
 
@@ -209,14 +209,14 @@ function quoteChecks(input: ExecutionReviewInput): ReviewCheck[] {
     ageMs > QUOTE_MAX_AGE_MS
       ? { key: "quote", label: labels.quote, status: "failed", detail: `Quoted ${quoteAgeText(ageMs)} ago: too old. Review again for a fresh one.` }
       : ageMs > QUOTE_FRESH_MS
-        ? { key: "quote", label: labels.quote, status: "warning", detail: `Quoted ${quoteAgeText(ageMs)} ago; signing quotes again.` }
+        ? { key: "quote", label: labels.quote, status: "warning", detail: `Quoted ${quoteAgeText(ageMs)} ago. Signing gets a fresh quote.` }
         : { key: "quote", label: labels.quote, status: "passed", detail: `Quoted ${quoteAgeText(ageMs)} ago for ${formatUsd(amountUsd)}.` };
 
   const toleranceText = formatPercent(tolerance, { decimals: 2 });
   const impact = quote.priceImpactPct;
   const impactCheck: ReviewCheck =
     impact === null
-      ? { key: "impact", label: labels.impact, status: "unavailable", detail: `Jupiter gave no price impact; the swap fails past ${toleranceText} slippage.` }
+      ? { key: "impact", label: labels.impact, status: "unavailable", detail: `Jupiter gave no price impact. The swap fails if the price slips more than ${toleranceText}.` }
       : impact >= tolerance
         ? { key: "impact", label: labels.impact, status: "failed", detail: `${formatPercent(impact, { decimals: 2 })} impact reaches the ${toleranceText} tolerance: the swap would fail. Try a smaller size.` }
         : impact >= tolerance / 2
@@ -226,14 +226,14 @@ function quoteChecks(input: ExecutionReviewInput): ReviewCheck[] {
   const amount = formatTokenUsd(tokens, symbol, amountUsd);
   const filled = tokens > 0;
   const liquidityCheck: ReviewCheck = filled
-    ? { key: "liquidity", label: labels.liquidity, status: "passed", detail: `Jupiter routes the whole ${formatUsd(amountUsd)} buy.` }
+    ? { key: "liquidity", label: labels.liquidity, status: "passed", detail: `Jupiter can fill the whole ${formatUsd(amountUsd)} buy.` }
     : { key: "liquidity", label: labels.liquidity, status: "failed", detail: `Jupiter's route returns no ${symbol} for ${formatUsd(amountUsd)}.` };
   const sizeCheck: ReviewCheck = filled
     ? {
         key: "size",
         label: labels.size,
         status: "passed",
-        detail: `Short ≈ ${amount} in whole lots on Phoenix (rounded down); the buy matches the short's notional.`,
+        detail: `Short ≈ ${amount} on Phoenix, rounded down to whole lots. The buy is the same dollar size as the short.`,
       }
     : { key: "size", label: labels.size, status: "unavailable", detail: "Needs a quote that fills." };
 
@@ -253,7 +253,7 @@ function quoteChecks(input: ExecutionReviewInput): ReviewCheck[] {
               key: "basis",
               label: labels.basis,
               status: "warning",
-              detail: `${prices}: the short starts below spot${days === null ? "" : `, ≈ ${formatDecimalDays(days)} of funding`}.`,
+              detail: `${prices}: the short starts below spot${days === null ? "" : `, a gap worth ≈ ${formatDecimalDays(days)} of funding`}.`,
             }
           : { key: "basis", label: labels.basis, status: "passed", detail: `${prices}.` };
   }
@@ -289,7 +289,7 @@ function fundsChecks(input: ExecutionReviewInput): ReviewCheck[] {
   const idle = collateral.status === "ready" ? collateral.idleMarginUsd : null;
   const marginUsd = usdcMarginUsd(input.amountUsd, input.leverage);
   const neededUsd = walletUsdcNeededUsd(input.amountUsd, marginUsd, idle);
-  const covered = idle === null ? (collateral.status === "error" ? " Free Phoenix collateral unknown, so the full margin counts." : "") : ` ${formatUsd(Math.min(idle, marginUsd))} of the margin from free Phoenix collateral.`;
+  const covered = idle === null ? (collateral.status === "error" ? " Free Phoenix collateral is unknown, so this counts the full margin." : "") : ` ${formatUsd(Math.min(idle, marginUsd))} of the margin comes from free Phoenix collateral.`;
   const parts = `Needs ${formatUsd(neededUsd)}: ${formatUsd(input.amountUsd)} spot + ${formatUsd(marginUsd)} margin.${covered}`;
   const usdc: ReviewCheck =
     balances.usdc < neededUsd
@@ -305,7 +305,7 @@ function leverageCheck(input: ExecutionReviewInput): ReviewCheck {
     return { key: "leverage", label, status: "failed", detail: `${lev} is over the ${formatLeverage(input.marketMax)} Phoenix allows at this size.` };
   }
   if (!input.limitsKnown) {
-    return { key: "leverage", label, status: "warning", detail: `${lev}; Phoenix doesn't publish this market's limits, so the build checks it.` };
+    return { key: "leverage", label, status: "warning", detail: `${lev}. Phoenix doesn't publish this market's limits, so FundFlow checks when it builds the transaction.` };
   }
   return { key: "leverage", label, status: "passed", detail: `${lev}, within the ${formatLeverage(input.marketMax)} allowed at this size.` };
 }
@@ -314,7 +314,7 @@ export const BUILD_CHECK: ReviewCheck = {
   key: "build",
   label: "Final transaction",
   status: "pending",
-  detail: "Rebuilt with a fresh quote and simulated right before your wallet opens.",
+  detail: "Rebuilt with a fresh quote and tested right before your wallet opens.",
 };
 
 /** The execution checks (Jupiter, Phoenix, Solana); building and simulating stays Pending until the signing dialog does it. */

@@ -28,7 +28,7 @@ const DASH = (
 );
 
 export const GROSS_APR_NOTE =
-  "Funding spread annualised on one leg's size. Both legs need margin, so the return on total capital at 1× is about half. Before trading fees, slippage, borrowing costs and collateral requirements.";
+  "The funding spread as a yearly rate on one leg's size. Both legs need margin, so the return on your total capital at 1× is about half this. It's before trading fees, slippage, borrowing costs and collateral requirements.";
 
 function Figure({ label, hint, children }: { label: string; hint?: string; children: React.ReactNode }) {
   return (
@@ -284,7 +284,7 @@ function SelectedRoute({ market, route, venues, titleId }: { market: ScanMarket;
             COLLECTING
           )}
         </Figure>
-        <Figure label="Funding volatility" hint={route.volatilityApr !== null ? "Std. deviation of the hourly spread, as APR" : undefined}>
+        <Figure label="Funding volatility" hint={route.volatilityApr !== null ? "How much the hourly spread moves (standard deviation), as APR" : undefined}>
           {route.volatilityApr === null ? COLLECTING : `±${formatPercent(route.volatilityApr)}`}
         </Figure>
         <Figure label="Price basis" hint="Short price vs long price">
@@ -321,7 +321,7 @@ function SelectedRoute({ market, route, venues, titleId }: { market: ScanMarket;
               </dd>
             </div>
           </dl>
-          <p className="mt-1 text-xs text-muted-foreground">An example, not a forecast: funding changes every hour. Excludes slippage and borrowing costs.</p>
+          <p className="mt-1 text-xs text-muted-foreground">This is only an example: funding changes every hour. It leaves out slippage and borrowing costs.</p>
         </section>
       )}
 
@@ -337,7 +337,7 @@ function SelectedRoute({ market, route, venues, titleId }: { market: ScanMarket;
             ))}
           </ul>
         )}
-        <p className="text-xs text-muted-foreground">Lower risk means fewer warning signs, not zero risk.</p>
+        <p className="text-xs text-muted-foreground">Lower risk means fewer warning signs. It never means no risk.</p>
       </section>
 
       <MedianComparison market={market} route={route} venues={venues} />

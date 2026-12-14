@@ -112,7 +112,7 @@ function Loaded({ h }: { h: FundingHistory }) {
         <p className="tabular-nums">
           {formatInteger(h.daysWithData)}/{formatInteger(h.days.length)} days with data · {h.from} – {h.to} UTC
         </p>
-        <p>Each bar is that day&apos;s hourly funding, annualised. Days without data are left blank.</p>
+        <p>Each bar shows that day&apos;s funding as a yearly rate. Days without data are blank.</p>
       </div>
     </>
   );

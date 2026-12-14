@@ -151,7 +151,7 @@ function CarryCard({ row, updated }: { row: SpotRow; updated: React.ReactNode })
       <div className="flex flex-col gap-1">
         <p className="text-xs text-pretty text-muted-foreground">
           Estimates only. Funding changes every hour and can turn negative. The {formatPercent(fundingAprOf(row), { decimals: 0 })} APR is earned on
-          the short; your capital also covers the spot and margin.
+          the short. Your capital also covers the spot and margin.
         </p>
         {updated}
       </div>

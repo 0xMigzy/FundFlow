@@ -282,7 +282,7 @@ function TransactionReview({
           <p className="font-medium tabular-nums">
             Buy ≈ {tokens} for ≈ {formatUsd(amountUsd)} USDC
           </p>
-          <p className="text-xs text-muted-foreground">The same notional as the short.</p>
+          <p className="text-xs text-muted-foreground">The same dollar size as the short.</p>
         </li>
         <li className="rounded-md border p-3">
           <span className="text-xs font-semibold text-muted-foreground">Leg 2 · Phoenix</span>
@@ -313,9 +313,9 @@ function TransactionReview({
       <div className="flex flex-col gap-1.5 rounded-md bg-muted p-3 text-sm text-pretty">
         <p className="font-semibold">{ATOMIC_NOTE}</p>
         <ul className="list-disc pl-5 text-[13px] text-muted-foreground">
-          <li>Signing gets a fresh quote and simulates again. Your wallet opens only if that passes.</li>
+          <li>When you sign, FundFlow gets a fresh quote and tests the transaction again. Your wallet opens only if that test passes.</li>
           <li>{NETWORK_FEE_NOTE}</li>
-          <li>Funding can flip, and then the short pays.</li>
+          <li>Funding can turn negative. Then the short pays instead of earning.</li>
           <li>
             {p.liquidation
               ? `A rise to about ${formatUsd(p.liquidation.priceUsd)} liquidates the short at ${formatLeverage(leverage)}.`

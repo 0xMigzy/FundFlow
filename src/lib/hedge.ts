@@ -315,7 +315,7 @@ export function exitLiquidityRefusal(input: { token: string; amountUsd: number; 
 /** Phoenix's funding read now (fundingRefusal); "unavailable" when Phoenix doesn't report it. */
 async function fundingCheck(symbol: string, deps: Pick<HedgeDeps, "fundingRate">): Promise<HedgeFailure | null> {
   const hourlyRate = await deps.fundingRate(symbol);
-  if (hourlyRate === null) return fail("unavailable", `Phoenix isn't reporting ${symbol}'s funding right now, so FundFlow can't check this hedge still pays.`);
+  if (hourlyRate === null) return fail("unavailable", `Phoenix isn't reporting ${symbol}'s funding right now, so FundFlow can't check that this hedge still pays.`);
   return fundingRefusal({ symbol, hourlyRate });
 }
 
@@ -356,7 +356,7 @@ export function matchedExposure(input: {
   if (Math.abs(expected) > MAX_HEDGE_MISMATCH) {
     return fail(
       "mismatch",
-      `Jupiter's quote buys ${formatPercent(Math.abs(expected), { decimals: 1 })} ${expected < 0 ? "less" : "more"} ${input.symbol} than the short covers, so the hedge wouldn't be price-neutral. Try again in a moment.`
+      `Jupiter's quote buys ${formatPercent(Math.abs(expected), { decimals: 1 })} ${expected < 0 ? "less" : "more"} ${input.symbol} than the short covers, so the two legs wouldn't cancel out price moves. Try again in a moment.`
     );
   }
   return { expected, worst };

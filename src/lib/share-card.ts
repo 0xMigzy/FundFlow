@@ -170,7 +170,7 @@ export function shareCaption(subject: ShareSubject, toggles: ShareToggles, host:
       toggles.capital && `on ${formatUsd(subject.capitalUsd)}`,
       toggles.leverage && subject.leverage !== null && `at ${formatLeverage(subject.leverage)}`,
       toggles.held && `over ${formatHeld(subject.heldSeconds)}`,
-      subject.fundingPending && "before pending funding",
+      subject.fundingPending && "not counting funding still pending",
     ]
       .filter(Boolean)
       .join(" ") + ".";

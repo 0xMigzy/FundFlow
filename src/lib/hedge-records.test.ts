@@ -153,7 +153,7 @@ describe("atomicHedgeOpen", () => {
     expect(() => atomicHedgeOpen({ transaction: failed, fill: openFill, solPriceUsd: SOL_PRICE, spot: SOL_SPOT, leverage: 1 })).toThrow("failed on-chain");
     expect(() => atomicHedgeOpen({ transaction: openTx, fill: { ...openFill, baseDelta: 0.16 }, solPriceUsd: SOL_PRICE, spot: SOL_SPOT, leverage: 1 })).toThrow("didn't sell");
     expect(() => atomicHedgeOpen({ transaction: openTx, fill: openFill, solPriceUsd: SOL_PRICE, spot: { ...SOL_SPOT, spotMint: JUP }, leverage: 1 })).toThrow(
-      "isn't a USDC buy"
+      "doesn't buy this market's token"
     );
   });
 });
@@ -205,7 +205,7 @@ describe("spotSaleFromTransaction", () => {
   });
 
   it("refuses a swap whose output didn't reach the wallet as USDC", () => {
-    expect(() => spotSaleFromTransaction(buySolTx, SOL_MINT, SOL_PRICE)).toThrow("isn't a sale");
+    expect(() => spotSaleFromTransaction(buySolTx, SOL_MINT, SOL_PRICE)).toThrow("doesn't sell this market's token");
   });
 });
 

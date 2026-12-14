@@ -20,7 +20,7 @@ describe("Will it last", () => {
   it("fails the grade only when the rate is Phoenix's alone, saying so via CoinGecko", () => {
     const only = hedgeChecks({ ...base, ...inputs({ median: { medianApr: 0.02, venues: 9 } }) });
     expect(only.lasting).toEqual({ verdict: "phoenixOnly", medianApr: 0.02, venues: 9 });
-    expect(failedChecks(only)[0].reason).toBe("Phoenix only: pays over 2× the Market median 2.0% APR across 9 venues (via CoinGecko).");
+    expect(failedChecks(only)[0].reason).toBe("Phoenix only: pays over 2× what other venues pay. Market median 2.0% APR across 9 venues (via CoinGecko).");
     expect(failedChecks(hedgeChecks({ ...base, ...inputs({ median: { medianApr: 0.07, venues: 9 } }) }))).toEqual([]);
     expect(hedgeChecks({ ...base, ...NO_CHECK_INPUTS }).lasting).toBeNull();
   });

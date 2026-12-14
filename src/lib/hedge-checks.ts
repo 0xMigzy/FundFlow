@@ -104,7 +104,7 @@ export function basisText(b: NonNullable<HedgeChecks["basis"]>): string {
 export function failedChecks(c: HedgeChecks): FailedCheck[] {
   const failed: FailedCheck[] = [];
   if (c.lasting?.verdict === "phoenixOnly") {
-    failed.push({ check: "lasting", reason: `Phoenix only: pays over ${formatInteger(PHOENIX_ONLY_RATIO)}× the ${medianText(c.lasting)}${VIA}.` });
+    failed.push({ check: "lasting", reason: `Phoenix only: pays over ${formatInteger(PHOENIX_ONLY_RATIO)}× what other venues pay. ${medianText(c.lasting)}${VIA}.` });
   }
   if (c.exitLiquidity?.thin) {
     const { liquidityUsd, share } = c.exitLiquidity;

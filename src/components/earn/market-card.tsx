@@ -75,7 +75,7 @@ export function MarketSummary({
       <dl className="grid grid-cols-1 divide-y rounded-md border sm:grid-cols-[1.4fr_1fr_1fr] sm:divide-x sm:divide-y-0">
         <Stat
           label="Est. net ROC"
-          tip="Yearly return on everything the hedge ties up (spot plus margin) at this leverage, after the round trip's fees, if held 7 days at the 7-day average funding."
+          tip="Yearly return on all the money the hedge ties up (spot plus margin) at this leverage. Assumes a 7-day hold at the 7-day average funding, after the fees to open and close."
           value={roc === null ? DASH : formatPercent(roc)}
           tone={roc === null ? undefined : roc < 0 ? "negative" : "positive"}
           note={`at ${formatLeverage(leverage)} · 7-day example`}
@@ -83,7 +83,7 @@ export function MarketSummary({
         />
         <Stat
           label="Funding APR"
-          tip="What the short is paid, as a yearly rate on its size: the average of Phoenix's hourly funding. Not a return on your capital."
+          tip="The yearly rate the short is paid on its size, averaged from Phoenix's hourly funding. This isn't your return on capital."
           value={formatPercent(aprs.average)}
           tone={aprs.average < 0 ? "negative" : undefined}
           note={`${basis === "now" ? "Current rate (no history yet)" : `${basis} average`} · next hour ${formatPercent(aprs.nextHour)}`}
@@ -98,7 +98,7 @@ export function MarketSummary({
 
       <p className="flex gap-2 text-[13px] text-muted-foreground">
         <Activity aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" />
-        Estimates from the {basis === "now" ? "current rate" : `${basis} average`}. Funding changes every hour.
+        Estimates use the {basis === "now" ? "current rate" : `${basis} average`}. Funding changes every hour.
       </p>
     </section>
   );
@@ -187,7 +187,7 @@ export function MarketRisk({ row }: { row: SpotRow }) {
         )}
 
         <dl className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-          <Fact label="CoinGecko median funding" source={lasting ? `${lastingLabel(row.lasting)} · across ${formatInteger(lasting.venues)} venues` : "CoinGecko"} missing="Under 3 ranked venues list this market.">
+          <Fact label="CoinGecko median funding" source={lasting ? `${lastingLabel(row.lasting)} · across ${formatInteger(lasting.venues)} venues` : "CoinGecko"} missing="Fewer than 3 ranked venues list this market.">
             {lasting ? `${formatPercent(lasting.medianApr)} APR` : null}
           </Fact>
           <Fact label="Price basis (perp vs spot)" source={basis ? basisText(basis) : "CoinGecko"} missing="CoinGecko has no spot price to compare.">
@@ -200,7 +200,7 @@ export function MarketRisk({ row }: { row: SpotRow }) {
 
         <RiskLine />
         <p className="text-[13px] text-muted-foreground">
-          The short can be liquidated if the price rises far enough. The ticket shows where at your leverage.
+          The short can be liquidated if the price rises far enough. The ticket shows the liquidation price at your leverage.
         </p>
       </div>
     </section>

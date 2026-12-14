@@ -188,8 +188,8 @@ function CarryEmpty({
   if (filters.hedgeableOnly && carryRows(data.rows, { ...filters, hedgeableOnly: false }, watched, DEFAULT_CARRY_SORT).length > 0) {
     return (
       <EmptyState action={{ label: "Turn off Hedgeable only", onClick: () => onFilters({ hedgeableOnly: false, hedgeableAuto: false }) }}>
-        Every market matching these filters has a warning right now (thin book, funding flipped in the last day or market closed), and Hedgeable only hides
-        markets with warnings.
+        Every market that matches these filters has a warning right now: thin book, funding changed direction in the last day, or market closed. Hedgeable only hides markets
+        with warnings.
       </EmptyState>
     );
   }

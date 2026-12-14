@@ -248,7 +248,7 @@ describe("buildOpen (one transaction: swap, deposit and short)", () => {
     expect(await buildOpen(open, d)).toEqual({
       ok: false,
       kind: "mismatch",
-      message: "Jupiter's quote buys 2.9% more SOL than the short covers, so the hedge wouldn't be price-neutral. Try again in a moment.",
+      message: "Jupiter's quote buys 2.9% more SOL than the short covers, so the two legs wouldn't cancel out price moves. Try again in a moment.",
     });
     expect(calls.simulated).toBe(0);
   });

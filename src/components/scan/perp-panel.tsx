@@ -183,7 +183,7 @@ export function PerpPanel({ initial, focusKey, onFocused }: { initial: ScanWire 
         />
       )}
       <p className="text-[13px] text-pretty text-muted-foreground">
-        View only: trade each leg on its venue. Rates are per 8 hours; Gross APR is per leg, before fees.{" "}
+        View only. You trade each leg on its own venue. Rates are per 8 hours. Gross APR is per leg, before fees.{" "}
         <Link href="/methodology" className="inline-flex items-center text-foreground underline underline-offset-2 max-sm:min-h-11">
           Data &amp; methodology
         </Link>
@@ -214,7 +214,7 @@ function PerpEmpty({
   if (selection.supported.length === 0) {
     return (
       <EmptyState action={{ label: "Select all", onClick: onSelectAll }}>
-        Select at least one hedge venue above: every route includes Phoenix, BULK, Pacifica or Backpack.
+        Select at least one hedge venue above. Every route includes Phoenix, BULK, Pacifica or Backpack.
       </EmptyState>
     );
   }
@@ -226,8 +226,8 @@ function PerpEmpty({
   if (!filters.showOutliers && lists({ ...filters, showOutliers: true })) {
     return (
       <EmptyState action={{ label: "Show outliers", onClick: () => onFilters({ showOutliers: true }) }}>
-        Only routes above {formatPercent(SCAN_OUTLIER_APR, { decimals: 0 })} Gross APR match these filters. They&apos;re hidden: rates that high are usually a venue
-        data error or a market about to be delisted.
+        Only routes above {formatPercent(SCAN_OUTLIER_APR, { decimals: 0 })} Gross APR match these filters. They&apos;re hidden because rates that high usually mean a
+        venue data error or a market about to be delisted.
       </EmptyState>
     );
   }

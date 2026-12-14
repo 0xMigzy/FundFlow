@@ -628,7 +628,7 @@ function routeSummary(
 
 const STATUS_UNAVAILABLE: Record<Exclude<VenueStatus, "ranked">, string> = {
   noData: "No perps with a funding rate right now.",
-  intervalUnverified: "Its funding intervals aren't verified yet, so its rates can't be normalised.",
+  intervalUnverified: "Its funding intervals aren't verified yet, so its rates can't be converted to 8 hours.",
   lowPrecision: "It rounds its hourly funding rates (no finer than ±0.44% APR), so its routes aren't hedgeable.",
 };
 

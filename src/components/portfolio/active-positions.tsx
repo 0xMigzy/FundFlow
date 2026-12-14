@@ -216,7 +216,7 @@ function PositionCard({
       <dl className="grid grid-cols-6 gap-x-4 gap-y-3 px-4 py-3 max-lg:grid-cols-3 max-sm:grid-cols-2">
         <Detail term="Net PnL (unrealised)" tone={toneOf(card.netPnlUsd)}>
           <span className="text-base font-semibold">
-            {card.netPnlUsd === null ? <Missing reason="Missing a price or the short" /> : formatUsdFine(card.netPnlUsd, { signed: true })}
+            {card.netPnlUsd === null ? <Missing reason="A price or the short is missing" /> : formatUsdFine(card.netPnlUsd, { signed: true })}
           </span>
           <span className="block text-xs text-muted-foreground">
             {card.netReturn === null ? "ROC once priced" : `${formatPercent(card.netReturn, { signed: true, decimals: 2 })} ROC`}
@@ -285,7 +285,7 @@ function PositionCard({
             <Detail term="Funding pays back fees in">
               {card.breakEvenDays === null ? "Never at today's rate" : card.breakEvenDays === 0 ? "Paid back" : formatDecimalDays(card.breakEvenDays)}
             </Detail>
-            <Detail term="Yearly return so far">{card.returnOnCapital === null ? "After a full day" : `${formatPercent(card.returnOnCapital)} a year after fees`}</Detail>
+            <Detail term="Yearly return so far">{card.returnOnCapital === null ? "Shown after a full day" : `${formatPercent(card.returnOnCapital)} a year after fees`}</Detail>
             <Detail term="Net delta">
               {card.netDeltaUnits >= 0 ? "+" : "−"}
               {formatTokenUsd(Math.abs(card.netDeltaUnits), symbol, card.netDeltaUsd === null ? null : Math.abs(card.netDeltaUsd))}

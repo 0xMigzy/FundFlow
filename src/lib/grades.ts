@@ -56,8 +56,8 @@ function steady(history: readonly number[], route: boolean): FailedCheck | null 
     const needs = formatPercent(STEADY_MIN_POSITIVE_SHARE, { decimals: 0 });
     problems.push(
       route
-        ? `The spread favoured this direction in ${share} of the last 7 days' hours (needs ${needs}).`
-        : `Shorts were paid in ${share} of the last 7 days (needs ${needs}).`
+        ? `The spread favoured this direction in ${share} of hours over the last 7 days (needs ${needs}).`
+        : `Shorts were paid in ${share} of hours over the last 7 days (needs ${needs}).`
     );
   }
   if (swing > STEADY_MAX_APR_STDDEV) {

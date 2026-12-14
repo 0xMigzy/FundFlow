@@ -27,7 +27,7 @@ function explain({ grade, status, failed, note, summary }: GradeState): string[]
   const lines = failed.map((f) => f.reason);
   const first = [...(summary ? [summary] : []), ...(note ? [note] : [])];
   if (status === "building") {
-    return [...(summary ? [summary] : []), note ?? "Grades need 7 days of hourly funding history; FundFlow is still collecting it.", ...lines];
+    return [...(summary ? [summary] : []), note ?? "Grades need 7 days of hourly funding history. FundFlow is still collecting it.", ...lines];
   }
   if (grade === "A") return [...first, "Passes every check."];
   return [...first, ...lines];

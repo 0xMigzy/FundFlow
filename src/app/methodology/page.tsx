@@ -117,7 +117,7 @@ function workedExamples() {
     {
       term: "Net APR",
       formula: `(${hold} days of earnings − fees) ÷ amount × 365 ÷ ${hold}`,
-      plain: `What you keep over a ${hold}-day hold, as a yearly figure. On Earn, the hourly rate is the average of Phoenix's hourly payments over the last 7 days (or the hours stored so far, labelled with their span). The live rate shows as the next-hour estimate and isn't used in the yield.`,
+      plain: `What you keep over a ${hold}-day hold, as a yearly figure. On Earn, the hourly rate is the average of Phoenix's hourly payments over the last 7 days (or the hours stored so far, labelled with their span). The live rate shows as the next-hour estimate and isn't used in this figure.`,
       example: `(${formatUsd(week)} − ${formatUsd(fees)}) ÷ ${formatUsd(amount)} × 365 ÷ ${hold} ≈ ${formatPercent(
         netApr({ amountUsd: amount, hourlyRate, feesUsd: fees, holdDays: EXAMPLE_HOLD_DAYS })
       )}`,
@@ -200,7 +200,7 @@ const SOURCES = [
           name: "Jupiter",
           endpoint: "Swap API /build",
           use: "A live quote and the swap instructions for the Jupiter leg of each hedge transaction (the buy when you open, the sale when you close)",
-          refresh: "When you open Earn or close, again every 30 seconds",
+          refresh: "When you open Earn or close a hedge, then every 30 seconds",
         },
         {
           name: "Phoenix API",
@@ -261,7 +261,7 @@ const SOURCES = [
   {
     name: "FundFlow snapshots",
     endpoint: "CoinGecko /derivatives, stored hourly",
-    use: "The Funding flipped flag (each market's rate 24 hours ago), and the hourly rates of every other venue's market on an asset a Solana venue lists",
+    use: "The warning that funding changed direction in the last day (each market's rate 24 hours ago), and the hourly rates of every other venue's market on an asset a Solana venue lists",
     refresh: "Hourly",
   },
 ];
@@ -295,7 +295,7 @@ const COINGECKO_CHECKS = [
   },
   {
     name: "Entry basis",
-    text: `Phoenix's mark price against CoinGecko's price of the spot token, shown in days of funding. A short that starts below spot gives the gap back as prices converge; that fails the check when it's worth over ${formatDays(MAX_BASIS_DAYS)} of funding.`,
+    text: `Phoenix's mark price against CoinGecko's price of the spot token, shown in days of funding. If the short starts below spot, you give that gap back as the two prices meet. The check fails when the gap is worth more than ${formatDays(MAX_BASIS_DAYS)} of funding.`,
   },
   {
     name: "Stock peg",
@@ -305,8 +305,8 @@ const COINGECKO_CHECKS = [
 
 const GRADES = [
   { grade: "A", rule: "passes every check" },
-  { grade: "B", rule: "one issue" },
-  { grade: "C", rule: "two or more" },
+  { grade: "B", rule: "fails one check" },
+  { grade: "C", rule: "fails two or more" },
 ] as const;
 
 /** Where each figure on FundFlow comes from, in one place; pages link here instead of labelling cells. */
@@ -443,7 +443,7 @@ export default function MethodologyPage() {
         <ul className="mt-2 flex list-disc flex-col gap-1.5 pl-5 text-sm">
           <li>
             <b className="font-semibold">Supported venues.</b> Every route has at least one leg on {supportedNames}; the
-            other leg is one of those or any other tracked venue. Routes between two other venues (Binance and Bybit, say)
+            other leg is one of those or any other tracked venue. Routes between two other venues (for example Binance and Bybit)
             are never built. A CEX ↔ CEX route always has Backpack as one leg.
           </li>
           <li>
@@ -611,7 +611,7 @@ export default function MethodologyPage() {
         </h2>
         <p className={LEAD}>
           Every hedge gets four checks, plus four from CoinGecko. The grade counts the failures. Its tooltip explains
-          them in plain words, e.g. &ldquo;B: funding paid 6 of 7 days, exit liquidity $2.1M, peg gap 0.3%&rdquo;. A
+          them in plain words, for example &ldquo;Funding paid 6 of 7 days, exit liquidity $2.1M, peg gap 0.3%&rdquo;. A
           failed check warns you before you sign but never blocks a hedge.
         </p>
         <ul className="mb-4 flex list-disc flex-col gap-1.5 pl-5">
@@ -662,7 +662,7 @@ export default function MethodologyPage() {
               has activated, opening a hedge is one Solana v0 transaction and one wallet signature: a Jupiter swap from
               USDC to the coin, a USDC margin deposit on Phoenix (skipped when your idle Phoenix margin already covers it)
               and a Phoenix market short at 1× to {formatInteger(MAX_HEDGE_LEVERAGE)}×, capped by Phoenix&apos;s live
-              leverage tiers. Both legs in one transaction. If any part fails, neither leg executes; a failed
+              leverage tiers. Both legs go in one transaction, so if any part fails, neither leg executes. A failed
               transaction can still cost its network fee. The short is the size you enter at Phoenix&apos;s mark,
               rounded down to whole lots, and must fill completely within{" "}
               {formatPercent(HEDGE_SLIPPAGE_BPS / 10_000, { decimals: 0 })} of the mark; the swap buys that notional of
@@ -678,7 +678,7 @@ export default function MethodologyPage() {
               signs: FundFlow sends through its own RPC with preflight checks, never sends a signature twice, and
               doesn&apos;t send one that waited in your wallet longer than{" "}
               {formatInteger(WALLET_MAX_MS / 1000)} seconds. If a send&apos;s outcome is unclear, it checks the chain
-              before any retry; a pool that fails is routed around on Try again.
+              before any retry. On Try again, the route avoids the pool that failed.
             </li>
           )}
           {ONE_CLICK && (
@@ -742,7 +742,7 @@ export default function MethodologyPage() {
         <h2 id="method-roadmap" className={H2}>
           Roadmap (not live)
         </h2>
-        <p className={LEAD}>Planned, not part of FundFlow today.</p>
+        <p className={LEAD}>These are planned. FundFlow doesn&apos;t do them yet.</p>
         <ul className="mt-2 flex list-disc flex-col gap-2 pl-5 text-sm text-muted-foreground">
           <li>Atomic position rebalancing.</li>
           <li>Leverage adjustments up to 5× where the venue supports it.</li>
@@ -758,7 +758,7 @@ export default function MethodologyPage() {
           </h2>
           <ul className="mt-2 flex list-disc flex-col gap-2 pl-5 text-sm text-muted-foreground">
             <li>
-              <b className="font-semibold text-foreground">Funding can flip.</b> If shorts start paying longs, the hedge
+              <b className="font-semibold text-foreground">Funding can turn negative.</b> If shorts start paying longs, the hedge
               loses money until you close it.
             </li>
             <li>

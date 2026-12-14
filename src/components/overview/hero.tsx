@@ -9,7 +9,7 @@ import { SUPPORTED_VENUE_IDS } from "@/lib/scan-routes";
 import { VENUES } from "@/lib/venues";
 
 const STATS = [
-  { value: VENUES.length, label: "tracked venues", note: "Perp funding read from each venue or via CoinGecko" },
+  { value: VENUES.length, label: "tracked venues", note: "Perp funding comes from each venue or from CoinGecko" },
   { value: SUPPORTED_VENUE_IDS.length, label: "perp-to-perp hedge venues", note: "Phoenix, BULK, Pacifica and Backpack" },
 ] as const;
 

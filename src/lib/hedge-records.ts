@@ -227,7 +227,7 @@ export function spotSaleFromTransaction(transaction: unknown, spotMint: string, 
   };
   const spotUnits = -tokenChange(tx, spotMint) + (spotMint === WRAPPED_SOL_MINT ? lamportsSold() : BigInt(0));
   if (proceedsUnits <= BigInt(0) || spotUnits <= BigInt(0) || tokenChange(tx, USDC_MINT) <= BigInt(0)) {
-    throw new UnrecordableError("The transaction isn't a sale of this market's token for USDC.");
+    throw new UnrecordableError("This transaction doesn't sell this market's token for USDC.");
   }
   return {
     signature: tx.transaction.signatures[0],
@@ -273,7 +273,7 @@ export function atomicHedgeOpen(input: {
   const out = jupiterOutUnits(tx.meta.logMessages);
   const spotUnits = input.spot.spotMint === WRAPPED_SOL_MINT ? out : tokenChange(tx, input.spot.spotMint);
   const costUnits = -tokenChange(tx, USDC_MINT) - short.usdcUnits;
-  if (spotUnits <= BigInt(0) || costUnits <= BigInt(0)) throw new UnrecordableError("The transaction isn't a USDC buy of this market's token with its short.");
+  if (spotUnits <= BigInt(0) || costUnits <= BigInt(0)) throw new UnrecordableError("This transaction doesn't buy this market's token with USDC and open its short.");
   return {
     signature: short.signature,
     wallet: short.wallet,
@@ -308,7 +308,7 @@ export function atomicHedgeClose(input: { transaction: unknown; fill: PhoenixFil
     return pre === undefined || post === undefined ? BigInt(0) : BigInt(pre - post - tx.meta.fee);
   };
   const spotUnits = -tokenChange(tx, input.spotMint) + (input.spotMint === WRAPPED_SOL_MINT ? lamportsSold() : BigInt(0));
-  if (proceedsUnits <= BigInt(0) || spotUnits <= BigInt(0)) throw new UnrecordableError("The transaction isn't a sale of this market's token with its buy-back.");
+  if (proceedsUnits <= BigInt(0) || spotUnits <= BigInt(0)) throw new UnrecordableError("This transaction doesn't sell this market's token and buy back its short.");
   return {
     short,
     sale: { signature: short.signature, wallet: short.wallet, soldAt: short.tradedAt, spotUnits, proceedsUnits, feesUsd: 0, networkFeeLamports: 0 },

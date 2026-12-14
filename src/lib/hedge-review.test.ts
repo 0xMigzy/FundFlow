@@ -109,13 +109,13 @@ describe("executionReviewChecks", () => {
   it("passes everything but the final transaction, which stays Pending until Sign rebuilds and simulates it", () => {
     const checks = executionReviewChecks(execution());
     expect(checks.filter((c) => c.status !== "passed").map((c) => [c.key, c.status])).toEqual([["build", "pending"]]);
-    expect(byKey(checks, "build")).toMatchObject({ label: "Final transaction", detail: "Rebuilt with a fresh quote and simulated right before your wallet opens." });
+    expect(byKey(checks, "build")).toMatchObject({ label: "Final transaction", detail: "Rebuilt with a fresh quote and tested right before your wallet opens." });
     expect(reviewVerdict(checks)).toEqual({ state: "clear" });
   });
 
   it("sizes the short in whole lots and matches the buy to it", () => {
     expect(byKey(executionReviewChecks(execution()), "size").detail).toBe(
-      "Short ≈ 5.0000 SOL ($1,000) in whole lots on Phoenix (rounded down); the buy matches the short's notional."
+      "Short ≈ 5.0000 SOL ($1,000) on Phoenix, rounded down to whole lots. The buy is the same dollar size as the short."
     );
   });
 

@@ -7,7 +7,7 @@ export function RiskLine({ className }: { className?: string }) {
     <p className={cn("flex gap-2 text-sm text-muted-foreground", className)}>
       <TriangleAlert aria-hidden="true" className="mt-0.5 size-4 flex-none text-warning" />
       <span>
-        <b className="font-semibold text-foreground">Price-neutral isn&apos;t risk-free.</b> Funding can flip, and venues or tokens
+        <b className="font-semibold text-foreground">Price-neutral isn&apos;t risk-free.</b> Funding can turn negative, and venues or tokens
         can fail.
       </span>
     </p>

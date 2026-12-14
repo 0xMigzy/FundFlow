@@ -175,7 +175,7 @@ export function Ticket({
             </dd>
           </div>
           <p className="text-xs text-muted-foreground text-pretty">
-            The buy matches the short&apos;s notional.{" "}
+            The buy is the same dollar size as the short.{" "}
             {ATOMIC_NOTE}
           </p>
         </dl>
@@ -206,10 +206,10 @@ export function Ticket({
           Estimated fees
         </h3>
         <dl className="flex flex-col divide-y rounded-md border text-[13px]">
-          <Line label="Phoenix taker, in and out" tip="Phoenix's taker fee to open and later close the short, with its spread.">
+          <Line label="Phoenix taker, in and out" tip="Phoenix's taker fee to open and later close the short, plus its spread.">
             <Flash>{v(formatUsdFine(fees.perpFeesUsd))}</Flash>
           </Line>
-          <Line label="Jupiter round trip" tip="Buying and later selling the spot on Jupiter, from FundFlow's hourly $1,000 round-trip quotes.">
+          <Line label="Jupiter round trip" tip="The cost to buy the spot on Jupiter now and sell it later. FundFlow estimates it from a $1,000 round-trip quote it takes every hour.">
             <Flash>{v(formatUsdFine(fees.spotFeesUsd))}</Flash>
           </Line>
           <Line label="Total trading fees">
@@ -222,7 +222,7 @@ export function Ticket({
               <Flash>{formatPercent(q.priceImpactPct, { signed: true, decimals: 2 })}</Flash>
             )}
           </Line>
-          <Line label="Slippage tolerance" tip="The most the swap and the short may slip; past it the transaction fails.">
+          <Line label="Slippage tolerance" tip="How far the swap and short prices may move against you. If they move further, the transaction fails.">
             {formatPercent(slippageBps / 10_000, { decimals: 2 })}
           </Line>
           <p className="px-3 py-2 text-xs text-muted-foreground text-pretty">

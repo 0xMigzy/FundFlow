@@ -28,12 +28,12 @@ export function Confirmations({
   return (
     <div role="note" className="flex flex-col gap-2 text-pretty">
       <p className="text-destructive">
-        At {formatLeverage(leverage)} a rise of about {liquidation === null ? "a few percent" : formatPercent(liquidation.rise, { decimals: 0 })} liquidates your
-        short. Watch it in Portfolio.
+        At {formatLeverage(leverage)}, a price rise of {liquidation === null ? "a few percent" : `about ${formatPercent(liquidation.rise, { decimals: 0 })}`} liquidates
+        your short. Watch it in Portfolio.
       </p>
       <label className="flex min-h-11 cursor-pointer items-center gap-2.5 font-medium text-foreground">
         <input type="checkbox" checked={liquidationAck} onChange={(e) => onLiquidationAck(e.target.checked)} className="size-5 accent-primary" />
-        I understand
+        I understand the liquidation risk
       </label>
     </div>
   );
@@ -105,8 +105,8 @@ export function OpenPreview({
       </dl>
 
       <p className="text-[13px] text-pretty">
-        <b className="font-semibold">Matched exposure.</b> Spot covers the short within {formatPercent(Math.abs(quote.mismatch), { decimals: 2 })} (worst case{" "}
-        {formatPercent(Math.abs(quote.worstMismatch), { decimals: 2 })} at the minimum output).
+        <b className="font-semibold">Matched sizes.</b> The spot you buy matches the short within {formatPercent(Math.abs(quote.mismatch), { decimals: 2 })} (
+        {formatPercent(Math.abs(quote.worstMismatch), { decimals: 2 })} at worst, if the swap returns the minimum).
         {quote.notionalUsd < p.amountUsd && (
           <span className="text-muted-foreground">
             {" "}

@@ -34,7 +34,7 @@ export function hedgeCheckList(
       label: "Will it last",
       short: "Lasts",
       state: lasting ? (lasting.verdict === "phoenixOnly" ? "warn" : "pass") : "none",
-      detail: lasting ? `${LASTING_LABEL[lasting.verdict]}. ${medianText(lasting)}.` : "No data: under 3 ranked venues list it.",
+      detail: lasting ? `${LASTING_LABEL[lasting.verdict]}. ${medianText(lasting)}.` : "No data: fewer than 3 ranked venues list it.",
     },
     {
       key: "exit",

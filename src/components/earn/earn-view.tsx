@@ -94,7 +94,7 @@ export function EarnView({ initial, initialCoin, slippageBps }: { initial: EarnD
         </div>
       ) : markets.length === 0 ? (
         <p className={cn(CARD, "p-5 text-muted-foreground")}>
-          No Phoenix market with a verified Jupiter spot token is listed right now. Markets return when Phoenix and Jupiter report them.
+          No Phoenix market has a verified Jupiter spot token right now. Markets show up here again once Phoenix and Jupiter report them.
         </p>
       ) : !row && !unknownCoin ? (
         <div className={cn(CARD, "flex flex-col items-start gap-3 p-5 max-sm:p-4")}>
