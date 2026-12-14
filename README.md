@@ -173,7 +173,7 @@ flowchart LR
   V --> P2[Other venue APIs]
   V -->|/api/rpc proxy| RPC[Solana RPC]
   V <--> T[(Turso)]
-  CJ[cron-job.org, hourly] -->|/api/cron/snapshot| V
+  CR[Crontab on FundFlow's server, hourly] -->|/api/cron/snapshot| V
   GH[GitHub Actions, :17 and :41 backup] -->|/api/cron/snapshot| V
 ```
 
@@ -192,7 +192,7 @@ flowchart LR
   - Jupiter spot quotes
   - recorded hedges, closes and hourly portfolio equity
   - per-IP rate limits
-- **Hourly cron.** cron-job.org calls `/api/cron/snapshot` every hour, and GitHub Actions ([`.github/workflows/snapshot.yml`](.github/workflows/snapshot.yml)) calls it at minutes 17 and 41 as a backup (GitHub's schedule is best effort). Both authenticate with `CRON_SECRET`. A call answers `202 { started: true }` at once and runs the snapshot after responding (the run takes 1–2 minutes, longer than cron-job.org waits). The first run to finish an hour records it (`cron_runs`); later calls that hour return `{ skipped: true }`, and every write is keyed by the hour, so two runs never store an hour twice. A run that misses the other venues' hour leaves it for the backup. Every authorised call is logged in `cron_calls` (caller User-Agent, started / skipped / completed / failed, and the error), so a missed hour can be traced to its scheduler; a `started` with no `completed` or `failed` after it ran out of time. Each run does six things:
+- **Hourly snapshots: a crontab on FundFlow's server; GitHub Actions as backup.** The crontab calls `/api/cron/snapshot` at the start of every hour, and GitHub Actions ([`.github/workflows/snapshot.yml`](.github/workflows/snapshot.yml)) calls it at minutes 17 and 41 as a backup (GitHub's schedule is best effort). Both authenticate with `CRON_SECRET`. A call answers `202 { started: true }` at once and runs the snapshot after responding (the run takes 1–2 minutes, longer than a scheduler should wait). The first run to finish an hour records it (`cron_runs`); later calls that hour return `{ skipped: true }`, and every write is keyed by the hour, so two runs never store an hour twice. A run that misses the other venues' hour leaves it for the backup. Every authorised call is logged in `cron_calls` (caller User-Agent, started / skipped / completed / failed, and the error), so a missed hour can be traced to its scheduler; a `started` with no `completed` or `failed` after it ran out of time. Each run does six things:
   - stores every Solana perp's funding rate, from the venues' own APIs
   - reads every per-market funding interval (18 venues)
   - tops up 7 days of hourly funding from the four Solana venues
