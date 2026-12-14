@@ -94,7 +94,7 @@ export async function snapshotNear(
 }
 
 // ---------------------------------------------------------------------------
-// Cron runs: two schedulers (cron-job.org, GitHub Actions as a backup) call the
+// Cron runs: two schedulers (a crontab on FundFlow's server, GitHub Actions as a backup) call the
 // snapshot route; the first run that completes an hour records it, later calls
 // in that hour skip. Every write is keyed by the hour anyway, so a rerun only
 // costs time, never duplicates.
@@ -125,7 +125,7 @@ export async function markHourCompleted(db: Client, hour: number, finishedAt: nu
 /**
  * Every authorised call to the snapshot route and how it ended, so a missed
  * hour can be traced to its scheduler without Vercel's short log retention:
- * `caller` is the request's User-Agent (cron-job.org's names itself),
+ * `caller` is the request's User-Agent (curl for the crontab and GitHub's backup),
  * `outcome` "started" | "skipped" | "completed" | "failed". Keeps 8 days.
  */
 export type CronCall = { calledAt: number; hour: number; caller: string; outcome: "started" | "skipped" | "completed" | "failed"; detail: string | null };

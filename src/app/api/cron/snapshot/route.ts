@@ -11,15 +11,14 @@ import { recordOtherVenueHour, refreshFundingIntervals, refreshHistory, refreshS
 import { hourBucket, hourCompleted, markHourCompleted, migrate, recordCronCall, recordSnapshot, type CronCall } from "@/lib/snapshot-store";
 import { fetchSolanaFunding, withVenueFunding } from "@/lib/solana-funding";
 
-// Called hourly by cron-job.org, and at minutes 17 and 41 by the GitHub workflow as a
-// backup (.github/workflows/snapshot.yml):
+// Called hourly by a crontab on FundFlow's server (/root/fundflow-cron.sh), and at
+// minutes 17 and 41 by the GitHub workflow as a backup (.github/workflows/snapshot.yml):
 //   GET /api/cron/snapshot  with  Authorization: Bearer <CRON_SECRET>
 // Once a run has completed an hour, later calls in that hour return
 // { skipped: true } without calling any API. Otherwise it answers 202
 // { takenAt, started: true } at once and does the work after responding
 // (next/server after(), up to maxDuration): the run takes 1–2 minutes, longer
-// than cron-job.org waits for an answer (30 s), and a scheduler that keeps
-// timing out stops calling. Every write is keyed by the hour, so two runs
+// than a scheduler should wait for an answer. Every write is keyed by the hour, so two runs
 // racing in the same hour still store each hour once.
 // Reads every per-market funding interval (18 venues), stores every Solana
 // venue perp's rate (from the venues' own APIs), tops up their 7 days of
