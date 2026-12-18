@@ -20,6 +20,31 @@ Hedges opened and closed on mainnet from the live site. Each took one wallet sig
 
 The 9 Dec pair is also listed under Real transactions on [`/methodology`](https://fundflow-sol.vercel.app/methodology).
 
+## Tech stack
+
+- **Front end:** Next.js (App Router), React, TypeScript, Tailwind CSS, shadcn/ui
+- **Solana:** Wallet Adapter (Wallet Standard), Solana Kit and web3.js, Jupiter (spot leg), Phoenix through its Rise SDK (short leg), Helius RPC
+- **Data:** CoinGecko API, Turso (libSQL), Zod
+- **Hosting:** Vercel (serverless), with an hourly snapshot cron and GitHub Actions as its backup
+- **Quality:** Vitest, ESLint, GitHub Actions CI, gitleaks
+
+## Architecture
+
+```mermaid
+flowchart LR
+  B[Browser + wallet] -->|pages, /api/*| V[Next.js on Vercel]
+  V --> CG[CoinGecko API]
+  V --> PX[Phoenix API]
+  V --> J[Jupiter API]
+  V --> P2[Other venue APIs]
+  V -->|/api/rpc proxy| RPC[Solana RPC]
+  V <--> T[(Turso)]
+  CR[Crontab on FundFlow's server, hourly] -->|/api/cron/snapshot| V
+  GH[GitHub Actions, :17 and :41 backup] -->|/api/cron/snapshot| V
+```
+
+The browser talks only to the Next.js app. The server fetches market data, builds each hedge as one unsigned transaction and proxies the Solana RPC; the wallet is the only signer. Hourly snapshots of funding rates go to Turso. More in [Architecture in detail](#architecture-in-detail).
+
 ## Setup
 
 Requires Node 20.9 or later.
@@ -162,20 +187,7 @@ Each hedge gets four checks ([`src/lib/grades.ts`](src/lib/grades.ts), tested in
 
 **A** passes every check, **B** fails one, **C** fails two or more. The app shows them as Low risk, Elevated risk and High risk, with the reasons in one line ("High risk: thin book, market closed"). A market without 7 days of history shows "Collecting history (N of 168 h)" instead.
 
-## Architecture
-
-```mermaid
-flowchart LR
-  B[Browser + wallet] -->|pages, /api/*| V[Next.js on Vercel]
-  V --> CG[CoinGecko API]
-  V --> PX[Phoenix API]
-  V --> J[Jupiter API]
-  V --> P2[Other venue APIs]
-  V -->|/api/rpc proxy| RPC[Solana RPC]
-  V <--> T[(Turso)]
-  CR[Crontab on FundFlow's server, hourly] -->|/api/cron/snapshot| V
-  GH[GitHub Actions, :17 and :41 backup] -->|/api/cron/snapshot| V
-```
+## Architecture in detail
 
 - **Vercel (Next.js App Router, serverless).** Pages render on the server. API routes:
   - `/api/hedge` (open), `/api/hedge/close` and `/api/hedge/withdraw` each build and check one atomic transaction.
